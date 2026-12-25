@@ -1,0 +1,3 @@
+# start.bat needs Windows line endings, including in Download ZIP archives
+* text=auto
+*.bat text eol=crlf

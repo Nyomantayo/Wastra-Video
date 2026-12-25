@@ -1,0 +1,26 @@
+# Personal footage, projects, and exports: never upload these
+workspace/
+sc_video/
+*.insv
+*.insp
+*.lrv
+*.mp4
+*.mov
+
+# Restored by npm install and npm run setup-...
+node_modules/
+.venv/
+.cache/
+dist/
+tools/
+assets/voices/
+assets/models/**/*.onnx
+assets/models/**/*.bin
+
+# Local notes and temporary files
+PROGRESS.md
+.claude/
+.env*
+*.log
+__pycache__/
+*.pyc
