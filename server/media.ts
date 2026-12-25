@@ -14,7 +14,7 @@ import { mediaDir, mediaFile, type Tech } from './lib/mediadata.ts';
 import { lensBlock, NEUTRAL_SEAM } from './lib/params.ts';
 import { DIR, DISK_RESERVE, freeBytes, ROOT } from './lib/paths.ts';
 import { computeMotion } from './lib/stabilize.ts';
-import { findMedia, listMedia, saveMedia } from './lib/store.ts';
+import { findMedia, insideWorkspace, listMedia, saveMedia } from './lib/store.ts';
 
 const VIDEO = ['.insv', '.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'], IMAGE = ['.jpg', '.jpeg', '.png', '.webp', '.bmp'], AUDIO = ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.flac', '.weba'];
 export const SUPPORTED = [...VIDEO, ...IMAGE, ...AUDIO];
@@ -33,9 +33,13 @@ export function library() {
 
 interface Prepared { media: Media; prepare: () => Promise<void> }
 
-async function identify(path: string, name: string, extra: Partial<Media>, force: boolean): Promise<Prepared> {
+const same = (a: string, b: string) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
+/** File yang ikut pindah bersama tempat penyimpanan tetap memakai id lamanya. */
+const movedId = (path: string, size: number) => (insideWorkspace(path) ? listMedia().find((m) => m.size === size && same(m.path, path))?.id : undefined);
+
+async function identify(path: string, name: string, extra: Partial<Media>, force: boolean, fixed?: string): Promise<Prepared> {
   const st = statSync(path);
-  const id = `med_${createHash('sha1').update(`${resolve(path).toLowerCase()}|${st.size}|${Math.round(st.mtimeMs)}`).digest('hex').slice(0, 12)}`;
+  const id = fixed ?? movedId(path, st.size) ?? `med_${createHash('sha1').update(`${resolve(path).toLowerCase()}|${st.size}|${Math.round(st.mtimeMs)}`).digest('hex').slice(0, 12)}`;
   const old = findMedia(id);
   if (old && old.status !== 'error' && !force) return { media: old, prepare: async () => {} };
 
@@ -170,13 +174,13 @@ async function prepare(m: Media, v: any, info: any): Promise<void> {
 
 let chain: Promise<void> = Promise.resolve();
 /** Daftarkan file; penyiapan berjalan berurutan di latar belakang. `wait` menunggu sampai siap. */
-export async function importFile(path: string, o: { name?: string; transcript?: string; is360?: boolean; wait?: boolean; force?: boolean } = {}): Promise<Media> {
+export async function importFile(path: string, o: { name?: string; transcript?: string; is360?: boolean; wait?: boolean; force?: boolean; id?: string } = {}): Promise<Media> {
   if (!existsSync(path) || !statSync(path).isFile()) throw new UserError(`File tidak ditemukan: ${path}`, 404);
   const name = o.name ?? basename(path), ext = extname(path).toLowerCase();
   if (ext === '.lrv') throw new UserError('File .lrv hanya pratinjau kecil dari kamera. Impor file .insv dengan nama yang sama untuk kualitas penuh.');
   if (ext === '.insp') throw new UserError('Foto .insp belum bisa dibuka langsung. Ekspor dulu ke JPG 360 lewat aplikasi Insta360, lalu masukkan JPG-nya.');
   if (!SUPPORTED.includes(ext)) throw new UserError(`Format ${ext || '(tanpa ekstensi)'} belum didukung. Yang bisa: ${SUPPORTED.join(' ')}`);
-  const { media, prepare: run } = await identify(path, name, { ...(o.transcript && { transcript: o.transcript }), ...(o.is360 !== undefined && { is360: o.is360 }) }, !!o.force);
+  const { media, prepare: run } = await identify(path, name, { ...(o.transcript && { transcript: o.transcript }), ...(o.is360 !== undefined && { is360: o.is360 }) }, !!o.force, o.id);
   if (media.status !== 'processing' || findMedia(media.id) === media) return media;
   const before = findMedia(media.id);
   saveMedia(media);
@@ -198,6 +202,6 @@ export async function importFile(path: string, o: { name?: string; transcript?: 
 export function resumeImports(): void {
   for (const m of listMedia()) if (m.status === 'processing') {
     m.status = 'error'; m.error = 'Terputus';
-    if (existsSync(m.path)) void importFile(m.path, { name: m.name, transcript: m.transcript }).catch((e) => console.error(e));
+    if (existsSync(m.path)) void importFile(m.path, { name: m.name, transcript: m.transcript, id: m.id }).catch((e) => console.error(e));
   }
 }

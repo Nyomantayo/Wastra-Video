@@ -5,7 +5,7 @@ import { clamp, DEG } from '../../../shared/math.ts';
 import type { Media } from '../../../shared/project.ts';
 import type { Current } from '../lib/actions.ts';
 import { cameraMode, keyNear, setCameraOps } from '../lib/camera-edit.ts';
-import { commitDraft, setDraft } from '../state/editor.ts';
+import { commitDraft, setDraft, useEditor } from '../state/editor.ts';
 
 /** Kamera setelah pointer bergeser dx,dy piksel; longSide = sisi terpanjang bingkai di layar. */
 export function dragCamera(cam: CameraState, dx: number, dy: number, longSide: number): Pick<CameraState, 'yaw' | 'pitch'> {
@@ -23,6 +23,8 @@ export function dragFlat(c: Current & { media: Media }, cam: CameraState, dx: nu
 
 /** Keterangan singkat tentang apa yang sedang diubah, supaya keyframe otomatis tidak membingungkan. */
 export function editNote(c: Current): string {
+  // Pada video 360 hanya arah pembukanya yang dipakai, jadi itulah yang sedang diatur.
+  if (c.is360 && useEditor.getState().project?.output === '360') return 'Arah awal penonton';
   if (cameraMode(c.clip) === 'static') return c.is360 ? 'Pandangan seluruh klip' : 'Seluruh klip';
   return keyNear(c.clip, c.source) ? 'Mengubah keyframe' : 'Keyframe baru';
 }

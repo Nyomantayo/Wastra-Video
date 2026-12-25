@@ -291,6 +291,22 @@ void main() {
   color = vec4(mix(from, to, t), 1.0);
 }`;
 
+/** Layar datar yang berdiri di dunia 360 (teks, gambar, atau video biasa), dilihat dari pandangan penonton. */
+export const BOARD_FS = `${HEAD}
+in vec2 uv;
+out vec4 color;
+uniform sampler2D img;
+uniform vec2 dim, span;  // span = setengah lebar dan tinggi layar pada jarak 1
+uniform float rhalf, flip;
+uniform mat3 rot;        // arah pandang -> arah layar
+void main() {
+  vec3 v = rot * vec3((uv * dim - 0.5 * dim) / (0.5 * max(dim.x, dim.y)) * rhalf, 1.0);
+  if (v.z <= 1e-4) discard;
+  vec2 p = v.xy / v.z / span;
+  if (abs(p.x) > 1.0 || abs(p.y) > 1.0) discard;
+  color = textureLod(img, vec2(p.x, mix(p.y, -p.y, flip)) * 0.5 + 0.5, 0.0);
+}`;
+
 export const COPY_FS = `${HEAD}
 in vec2 uv;
 out vec4 color;

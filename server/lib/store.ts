@@ -1,13 +1,13 @@
 /** Penyimpanan proyek & daftar media sebagai file JSON biasa. */
 import { useFont } from './fonts.ts';
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { applyOps, createProject, newId, OpError, type OpInput } from '../../shared/ops.ts';
 import { CANVAS_PRESETS, Project, type CanvasPreset, type Media } from '../../shared/project.ts';
 import { projectDuration } from '../../shared/timeline.ts';
 import { UserError } from './errors.ts';
 import { publish } from './events.ts';
-import { DIR, WORKSPACE } from './paths.ts';
+import { DIR, WORKSPACE, workspaceReady } from './paths.ts';
 
 /** Tulis lewat file sementara lalu rename, supaya listrik mati di tengah jalan tidak merusak proyek. */
 function writeJson(file: string, data: unknown): void {
@@ -16,8 +16,14 @@ function writeJson(file: string, data: unknown): void {
 }
 
 // ---------- media ----------
-const MEDIA_FILE = join(WORKSPACE, 'media.json');
-const media = new Map<string, Media>((existsSync(MEDIA_FILE) ? (JSON.parse(readFileSync(MEDIA_FILE, 'utf8')) as Media[]) : []).map((m) => [m.id, m]));
+const media = new Map<string, Media>();
+/** Alamat relatif bila file ada di dalam tempat penyimpanan; selain itu null. */
+export function insideWorkspace(path: string): string | null {
+  const r = relative(WORKSPACE, path);
+  return !r || r === '..' || r.startsWith(`..${sep}`) || isAbsolute(r) ? null : r;
+}
+/** File di dalam tempat penyimpanan dicatat relatif, supaya foldernya bisa dipindah ke drive lain. */
+export const writeMedia = () => writeJson(join(WORKSPACE, 'media.json'), [...media.values()].map((m) => ({ ...m, path: insideWorkspace(m.path)?.replaceAll('\\', '/') ?? m.path })));
 
 export const listMedia = () => [...media.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 export const findMedia = (id: string) => media.get(id);
@@ -28,7 +34,7 @@ export function getMedia(id: string): Media {
 }
 export function saveMedia(m: Media, persist = true): Media {
   media.set(m.id, m);
-  if (persist) writeJson(MEDIA_FILE, [...media.values()]);
+  if (persist) writeMedia();
   publish('media', m);
   return m;
 }
@@ -37,7 +43,7 @@ export function removeMedia(id: string): void {
   const used = listProjects().filter((p) => p.clips.some((c) => c.mediaId === id) || p.audio.some((a) => a.mediaId === id) || p.overlays.some((o) => o.type !== 'text' && o.mediaId === id));
   if (used.length) throw new UserError(`Media masih dipakai di proyek: ${used.map((p) => p.name).join(', ')}`, 409);
   media.delete(id);
-  writeJson(MEDIA_FILE, [...media.values()]);
+  writeMedia();
   publish('media-removed', { id });
 }
 
@@ -45,15 +51,23 @@ export function removeMedia(id: string): void {
 interface Entry { project: Project; undo: Project[]; redo: Project[] }
 const UNDO_LIMIT = 200;
 const projects = new Map<string, Entry>();
-for (const f of readdirSync(DIR.projects)) {
-  if (!f.endsWith('.json')) continue;
-  try {
-    const project = Project.parse(JSON.parse(readFileSync(join(DIR.projects, f), 'utf8')));
-    projects.set(project.id, { project, undo: [], redo: [] });
-  } catch (e) {
-    console.error(`Proyek ${f} dilewati karena rusak:`, (e as Error).message);
+/** Baca semua data dari tempat penyimpanan yang sedang dipakai. */
+export function loadStore(): void {
+  const file = join(WORKSPACE, 'media.json'), list = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Media[]) : [];
+  media.clear();
+  projects.clear();
+  for (const m of list) media.set(m.id, { ...m, path: resolve(WORKSPACE, m.path) });
+  for (const f of readdirSync(DIR.projects)) {
+    if (!f.endsWith('.json')) continue;
+    try {
+      const project = Project.parse(JSON.parse(readFileSync(join(DIR.projects, f), 'utf8')));
+      projects.set(project.id, { project, undo: [], redo: [] });
+    } catch (e) {
+      console.error(`Proyek ${f} dilewati karena rusak:`, (e as Error).message);
+    }
   }
 }
+if (workspaceReady()) loadStore();
 const entry = (id: string) => { const e = projects.get(id); if (!e) throw new UserError(`Proyek "${id}" tidak ditemukan`, 404); return e; };
 const view = (e: Entry) => ({ project: e.project, canUndo: e.undo.length > 0, canRedo: e.redo.length > 0 });
 export type ProjectView = ReturnType<typeof view>;

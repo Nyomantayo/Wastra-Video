@@ -134,6 +134,9 @@
 .select-box .se { right: -6px; bottom: -6px; cursor: nwse-resize; }
 .hud { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 3px 10px; border-radius: 4px; background: rgb(12 14 15 / 78%); color: #fff; font-size: 12px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 180ms; }
 .hud[data-on='1'] { opacity: 1; }
+.look-bar { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 20px); padding: 5px 6px 5px 12px; border-radius: 99px; background: rgb(12 14 15 / 82%); color: #fff; font-size: 12px; white-space: nowrap; cursor: default; }
+.look-bar .num { min-width: 132px; color: rgb(255 255 255 / 75%); }
+.look-bar .btn { border-radius: 99px; }
 .buffering { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; pointer-events: none; }
 .stage-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 20px; text-align: center; background: var(--stage); }
 .stage-empty > svg { color: var(--text-3); margin-bottom: 4px; }

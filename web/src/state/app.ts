@@ -1,7 +1,8 @@
 /** Data milik server yang tidak terikat pada satu proyek: media, pekerjaan render, daftar proyek. */
 import { create } from 'zustand';
 import type { Job, Media } from '../../../shared/project.ts';
-import { api, type Health, type LibraryFile, type ProjectState, type ProjectSummary } from '../lib/api.ts';
+import { api, type Health, type LibraryFile, type ProjectState, type ProjectSummary, type StorageBrief, type StorageStatus } from '../lib/api.ts';
+import { toast } from './ui.ts';
 
 interface AppState {
   media: Media[];
@@ -10,9 +11,10 @@ interface AppState {
   projects: ProjectSummary[] | null;
   library: LibraryFile[] | null;
   health: Health | null;
+  storage: StorageStatus | null;
   online: boolean;
 }
-export const useApp = create<AppState>(() => ({ media: [], mediaLoaded: false, jobs: [], projects: null, library: null, health: null, online: true }));
+export const useApp = create<AppState>(() => ({ media: [], mediaLoaded: false, jobs: [], projects: null, library: null, health: null, storage: null, online: true }));
 const set = useApp.setState;
 
 export const getMedia = (id: string | null | undefined) => useApp.getState().media.find((m) => m.id === id);
@@ -38,13 +40,14 @@ export function listenProject(handler: typeof onProject, reconnect: typeof onRec
 
 export const refreshLibrary = () => api.library().then((library) => set({ library })).catch(() => set({ library: [] }));
 
-async function refresh() {
-  const [media, jobs, projects, health] = await Promise.allSettled([api.media(), api.jobs(), api.projects(), api.health()]);
+export async function refresh() {
+  const [media, jobs, projects, health, storage] = await Promise.allSettled([api.media(), api.jobs(), api.projects(), api.health(), api.storage()]);
   set({
     ...(media.status === 'fulfilled' ? { media: media.value, mediaLoaded: true } : {}),
     ...(jobs.status === 'fulfilled' ? { jobs: jobs.value } : {}),
     ...(projects.status === 'fulfilled' ? { projects: projects.value } : {}),
     ...(health.status === 'fulfilled' ? { health: health.value } : {}),
+    ...(storage.status === 'fulfilled' ? { storage: storage.value } : {}),
   });
 }
 
@@ -56,6 +59,16 @@ export function startSync() {
   on<Job>('job', putJob);
   on<ProjectSummary[]>('projects', (projects) => set({ projects }));
   on<ProjectEvent>('project', (e) => onProject?.(e));
+  on<StorageBrief>('storage', (now) => {
+    const before = useApp.getState().storage;
+    if (before) set({ storage: { ...before, ...now } });
+    // Selesai (atau gagal) dipindah: semua data dibaca lagi dari tempat yang sekarang dipakai.
+    if (now.moving) return;
+    const changed = !!before && before.path !== now.path;
+    if (changed) toast(`Selesai. Semua data sekarang disimpan di ${now.path}`, { tone: 'success', ms: 9000 });
+    else if (now.error && before?.moving) toast(now.error, { tone: 'error' });
+    void refresh().then(() => { if (changed) onReconnect?.(); });
+  });
   let dropped = false;
   source.onopen = () => {
     set({ online: true });

@@ -59,7 +59,7 @@ export function Home() {
 function ProjectCard({ p, onRename }: { p: ProjectSummary; onRename: () => void }) {
   const cover = useMedia(p.coverMediaId);
   const remove = async () => {
-    try { await api.deleteProject(p.id); toast(`“${p.name}” dipindah ke folder sampah proyek (workspace/trash)`); } catch (e) { toastError(e); }
+    try { await api.deleteProject(p.id); toast(`“${p.name}” dipindah ke folder trash di tempat penyimpanan`); } catch (e) { toastError(e); }
   };
   return (
     <article className="project" onContextMenu={(e) => menu(e)}>

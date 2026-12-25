@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { player } from '../engine/player.ts';
+import { stopLook } from '../preview/audience.ts';
 import { redo, select, undo } from '../state/editor.ts';
 import { setUi, useUi } from '../state/ui.ts';
 import { addMarker, duplicateSelection, jumpKey, removeSelection, splitAtPlayhead, toggleKey } from './actions.ts';
@@ -18,7 +19,7 @@ export const SHORTCUTS: { keys: string; label: string }[] = [
   { keys: 'Ctrl Shift Z', label: 'Ulangi' },
   { keys: 'Ctrl scroll', label: 'Perbesar atau perkecil timeline' },
   { keys: 'N', label: 'Nyalakan atau matikan magnet' },
-  { keys: 'Esc', label: 'Lepas pilihan' },
+  { keys: 'Esc', label: 'Lepas pilihan, atau keluar dari mode penonton' },
   { keys: '?', label: 'Buka daftar ini' },
 ];
 
@@ -47,7 +48,7 @@ export function useShortcuts() {
         player.step((key === 'arrowleft' ? -1 : 1) * (e.shiftKey ? Math.round(fps) : 1));
       } else if (key === 'home') { player.pause(); player.seek(0); }
       else if (key === 'end') { player.pause(); player.seek(player.duration); }
-      else if (key === 'escape') select(null);
+      else if (key === 'escape') { if (useUi.getState().looking) stopLook(); else select(null); }
       else if (key === '?') setUi({ dialog: 'shortcuts' });
       else return;
       e.preventDefault();

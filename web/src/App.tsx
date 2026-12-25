@@ -2,8 +2,9 @@ import { lazy, Suspense } from 'react';
 import { AgentDialog } from './home/AgentDialog.tsx';
 import { Convert } from './home/Convert.tsx';
 import { Home } from './home/Home.tsx';
-import { StorageDialog } from './home/StorageDialog.tsx';
+import { StorageDialog, StorageMissing } from './home/StorageDialog.tsx';
 import { useRoute } from './lib/route.ts';
+import { useApp } from './state/app.ts';
 import { setUi, useUi } from './state/ui.ts';
 import { Spinner } from './ui/kit.tsx';
 import { MenuHost } from './ui/Menu.tsx';
@@ -13,13 +14,13 @@ import { TooltipHost } from './ui/Tooltip.tsx';
 const Editor = lazy(() => import('./editor/Editor.tsx'));
 
 export function App() {
-  const route = useRoute(), dialog = useUi((s) => s.dialog), close = () => setUi({ dialog: null });
+  const route = useRoute(), dialog = useUi((s) => s.dialog), close = () => setUi({ dialog: null }), missing = useApp((s) => !!s.storage?.missing);
   return (
     <>
       {route.page === 'home' && <Home />}
       {route.page === 'convert' && <Convert />}
       {route.page === 'project' && <Suspense fallback={<div className="page-wait"><Spinner size={22} /></div>}><Editor key={route.id} id={route.id} /></Suspense>}
-      {dialog === 'storage' && <StorageDialog onClose={close} />}
+      {missing ? <StorageMissing /> : dialog === 'storage' && <StorageDialog onClose={close} />}
       {dialog === 'agent' && <AgentDialog onClose={close} />}
       <MenuHost />
       <Toasts />

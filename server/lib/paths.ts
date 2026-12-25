@@ -1,28 +1,56 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, statfsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statfsSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-/** Semua yang ditulis aplikasi berada di sini. */
-export const WORKSPACE = process.env.EDITOR_WORKSPACE ? resolve(process.env.EDITOR_WORKSPACE) : join(ROOT, 'workspace');
-export const DIR = {
-  uploads: join(WORKSPACE, 'uploads'),
-  inbox: join(WORKSPACE, 'inbox'),
-  samples: join(ROOT, 'sc_video'),
-  media: join(WORKSPACE, 'media'),
-  projects: join(WORKSPACE, 'projects'),
-  trash: join(WORKSPACE, 'trash'),
-  exports: join(WORKSPACE, 'exports'),
-  render: join(WORKSPACE, 'render-cache'),
+
+// ---------- tempat penyimpanan ----------
+/** Huruf drive dibuat besar hanya di sini, untuk ditampilkan. ROOT dibiarkan apa adanya: Node menganggap c:/ dan C:/ dua modul berbeda. */
+export const DEFAULT_WORKSPACE = join(ROOT, 'workspace').replace(/^[a-z]:/, (d) => d.toUpperCase());
+/** Lokasi dari variabel lingkungan (tes, server tambahan) tidak bisa diganti lewat aplikasi. */
+export const LOCKED = !!process.env.EDITOR_WORKSPACE;
+/** WASTRA_SETTINGS hanya dipakai tes, supaya tidak menyentuh pengaturan yang asli. */
+const SETTINGS = process.env.WASTRA_SETTINGS ? resolve(process.env.WASTRA_SETTINGS) : join(ROOT, 'storage.json');
+/** Salinan yang ditinggalkan setelah pindah. files = [alamat relatif, ukuran, waktu ubah] saat isinya dicocokkan. */
+export interface OldCopy { path: string; to: string; bytes: number; files: [string, number, number][] }
+export interface Settings { path?: string; old?: OldCopy[] }
+export function readSettings(): Settings {
+  if (LOCKED || !existsSync(SETTINGS)) return {};
+  try { return JSON.parse(readFileSync(SETTINGS, 'utf8').replace(/^\uFEFF/, '')) as Settings; } catch {
+    // Diam-diam kembali ke folder bawaan akan terlihat seperti semua proyek hilang.
+    throw new Error(`Pengaturan tempat penyimpanan rusak: ${SETTINGS}. Perbaiki isinya, atau hapus file itu untuk kembali ke ${DEFAULT_WORKSPACE}.`);
+  }
+}
+export function writeSettings(s: Settings): void {
+  writeFileSync(`${SETTINGS}.tmp`, JSON.stringify(s));
+  renameSync(`${SETTINGS}.tmp`, SETTINGS);
+}
+
+const INSIDE = {
+  uploads: 'uploads', inbox: 'inbox', media: 'media', projects: 'projects', trash: 'trash', exports: 'exports', render: 'render-cache',
   /** font tambahan milik pengguna */
-  myFonts: join(WORKSPACE, 'fonts'),
+  myFonts: 'fonts',
   /** file LUT (.cube) milik pengguna */
-  luts: join(WORKSPACE, 'luts'),
-  fonts: join(ROOT, 'assets', 'fonts'),
-  web: join(ROOT, 'web', 'dist'),
-};
-for (const [k, d] of Object.entries(DIR)) if (!['samples', 'fonts', 'web'].includes(k)) mkdirSync(d, { recursive: true });
+  luts: 'luts',
+} as const;
+/** Semua yang ditulis aplikasi berada di sini. Bisa berubah saat aplikasi berjalan, jadi jangan disalin ke konstanta. */
+export let WORKSPACE = '';
+export const DIR = { samples: join(ROOT, 'sc_video'), fonts: join(ROOT, 'assets', 'fonts'), web: join(ROOT, 'web', 'dist') } as Record<keyof typeof INSIDE | 'samples' | 'fonts' | 'web', string>;
+export function setWorkspace(path: string): void {
+  WORKSPACE = path;
+  for (const [k, name] of Object.entries(INSIDE)) DIR[k as keyof typeof INSIDE] = join(path, name);
+}
+export function makeFolders(): void {
+  for (const name of Object.values(INSIDE)) mkdirSync(join(WORKSPACE, name), { recursive: true });
+  mkdirSync(join(DIR.render, 'img'), { recursive: true });
+}
+/** false = drive-nya sedang tidak tersambung, atau foldernya dipindah/dihapus. */
+export const workspaceReady = () => existsSync(WORKSPACE);
+
+setWorkspace(process.env.EDITOR_WORKSPACE ? resolve(process.env.EDITOR_WORKSPACE) : readSettings().path ?? DEFAULT_WORKSPACE);
+// Folder pilihan pengguna yang tidak ditemukan tidak dibuat ulang: itu akan terlihat seperti semua proyek hilang.
+if (LOCKED || WORKSPACE === DEFAULT_WORKSPACE || workspaceReady()) makeFolders();
 
 export const freeBytes = () => { const s = statfsSync(WORKSPACE); return s.bavail * s.bsize; };
 /** Sisa disk yang selalu dijaga; pekerjaan yang akan melewatinya ditolak dengan pesan jelas. */

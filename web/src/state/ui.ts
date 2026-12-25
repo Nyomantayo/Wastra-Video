@@ -24,6 +24,8 @@ interface UiState {
   /** klip yang animasi kameranya sudah dimulai lewat tombol keyframe */
   armed: Record<string, true>;
   guides: { v: number | null; h: number | null };
+  /** mode penonton: pandangan video 360 digeser bebas, proyek tidak berubah */
+  looking: boolean;
   /** id video kecil yang sedang diarahkan dengan menggeser isinya */
   aim: string | null;
   /** naik setiap kali kolom isi teks perlu difokuskan */
@@ -42,6 +44,7 @@ export const useUi = create<UiState>(() => ({
   toasts: [],
   armed: {},
   guides: { v: null, h: null },
+  looking: false,
   aim: null,
   focusText: 0,
   voiceMode: 'record',

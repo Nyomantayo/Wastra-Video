@@ -5,7 +5,7 @@ import { DEG, type Mat3 } from '../../../shared/math.ts';
 import { clipBox, flatView } from '../../../shared/layers.ts';
 import { Grade, TRANSITIONS, type Background, type ChromaKey, type Clip, type ColorPlus, type Fx, type Media } from '../../../shared/project.ts';
 import { createTable, createTexture, Program, Target, type Uniform } from './gl.ts';
-import { BLUR_FS, COPY_FS, FILL_FS, FLAT_FS, FX_FS, KEY_FS, MIX_FS, QUAD_VS, SHARP_FS, VIEW_FS } from './shaders.ts';
+import { BLUR_FS, BOARD_FS, COPY_FS, FILL_FS, FLAT_FS, FX_FS, KEY_FS, MIX_FS, QUAD_VS, SHARP_FS, VIEW_FS } from './shaders.ts';
 
 export interface Picture { tex: WebGLTexture; width: number; height: number }
 /** Satu gambar bergerak: klip utama atau video kecil. */
@@ -24,7 +24,11 @@ export interface Content {
   censors: readonly number[];
 }
 export interface Table { tex: WebGLTexture; size: number }
+/** Layar datar di dunia 360: rot = arah pandang -> arah layar. */
+export interface Board { tex: WebGLTexture; rot: Mat3 }
 export interface Scene extends Content {
+  /** mode penonton: video biasa berdiri di layar ini, bukan memenuhi pandangan */
+  wall: { rot: Mat3; fov: number } | null;
   /** detik sejak klip mulai, dan nomor framenya */
   since: number;
   frame: number;
@@ -40,6 +44,10 @@ export interface Scene extends Content {
 type Rect = [x: number, y: number, w: number, h: number];
 
 const FULL: Rect = [0, 0, 1, 1];
+/** Setengah lebar dan tinggi layar 16:9 di depan penonton, sama dengan PANO_SCREEN di server/lib/graph.ts. */
+const SPAN = [Math.tan(50 * DEG), (Math.tan(50 * DEG) * 9) / 16];
+/** Ukuran gambar untuk layar itu bila pandangannya selebar W piksel. */
+export const boardSize = (W: number): [number, number] => { const w = Math.round(Math.min(1920, Math.max(640, W * 1.2)) / 16) * 16; return [w, (w * 9) / 16]; };
 const PLAIN = { ...Grade.parse({}), censorN: { int: 0 }, tableN: 0 };
 const active = (f: Fx) => f.blur + f.glow + f.split + f.grain + f.glitch + f.shake > 0;
 export const hexToRgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -62,6 +70,9 @@ export class Renderer {
   private flat: Program;
   private fill: Program;
   private copy: Program;
+  private board: Program;
+  private boardTex: WebGLTexture[] = [];
+  private wall: Target;
   private blur: Program;
   private sharp: Program;
   private fx: Program;
@@ -93,6 +104,8 @@ export class Renderer {
     this.flat = make(FLAT_FS);
     this.fill = make(FILL_FS);
     this.copy = make(COPY_FS);
+    this.board = make(BOARD_FS);
+    this.wall = new Target(gl);
     this.blur = make(BLUR_FS);
     this.sharp = make(SHARP_FS);
     this.fx = make(FX_FS);
@@ -176,8 +189,34 @@ export class Renderer {
     this.fill.draw({ rect: FULL, from, to, dim: [W, H], angle: (bg.type === 'gradient' ? bg.angle : 180) * DEG });
   }
 
+  /** Menyimpan gambar untuk layar nomor i; dipasang saat draw(). */
+  upload(i: number, source: HTMLCanvasElement): WebGLTexture {
+    const { gl } = this, tex = (this.boardTex[i] ??= createTexture(gl));
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    return tex;
+  }
+  private stand({ tex, rot }: Board, fov: number, W: number, H: number, flip: number) {
+    const { gl } = this;
+    gl.enable(gl.BLEND);
+    this.board.draw({ rect: FULL, dim: [W, H], img: { tex }, span: SPAN, rhalf: projectionRadius(fov, 0), rot: { mat3: rot }, flip });
+    gl.disable(gl.BLEND);
+  }
+
   private scene(s: Scene, target: Target, W: number, H: number) {
     const { gl } = this;
+    if (s.wall) {
+      this.scene({ ...s, wall: null }, this.wall, ...boardSize(W));
+      target.bind(W, H);
+      gl.disable(gl.BLEND);
+      const around = hexToRgb(s.background.type === 'color' ? s.background.color : '#101314');
+      this.fill.draw({ rect: FULL, from: around, to: around, dim: [W, H], angle: 0 });
+      this.stand({ tex: this.wall.tex, rot: s.wall.rot }, s.wall.fov, W, H, 1);
+      return;
+    }
     const { width, height } = clipBox(s.clip, s.size, W, H), corner = s.clip.radius * Math.min(width, height), sharp = s.grade.sharpness > 0 && !!s.picture;
     const rect: Rect = [0.5 + s.clip.x - width / W / 2, 0.5 + s.clip.y - height / H / 2, width / W, height / H];
     const fx = !!s.picture && active(s.clip.fx), effect = (r: Rect, round: number) => this.fx.draw({ rect: r, dim: [width, height], corner: round, img: { tex: this.soft.tex }, ...s.clip.fx, time: s.since, frame: { int: s.frame }, ...this.toneOf(s.table) });
@@ -197,7 +236,8 @@ export class Renderer {
     gl.disable(gl.BLEND);
   }
 
-  draw(from: Scene | null, to: Scene | null, progress: number) {
+  /** boards = teks dan gambar di dunia 360 untuk mode penonton, dengan sudut pandang fov. */
+  draw(from: Scene | null, to: Scene | null, progress: number, boards: readonly Board[] = [], fov = 90) {
     const { gl } = this, W = this.canvas.width, H = this.canvas.height;
     if (to) this.scene(to, this.sceneB, W, H);
     if (from) this.scene(from, this.sceneA, W, H);
@@ -207,6 +247,7 @@ export class Renderer {
       const type = TRANSITIONS.indexOf(to.clip.transition.type);
       this.mix.draw({ rect: FULL, a: { tex: this.sceneA.tex }, b: { tex: this.sceneB.tex }, type: { int: type }, progress: 1 - progress, dim: [W, H] });
     } else this.copy.draw({ rect: FULL, img: { tex: to ? this.sceneB.tex : this.blank }, dim: 0 });
+    for (const b of boards) this.stand(b, fov, W, H, 0);
   }
 
   /** Video kecil ke pojok kiri bawah kanvas; disalin ke kanvas overlay sebelum frame utama digambar. */

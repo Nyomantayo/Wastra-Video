@@ -172,8 +172,8 @@ export function createMcpServer(baseUrl: string): McpServer {
         }
       });
   }
-  const say = (text: string, data?: Record<string, unknown>): CallToolResult => ({ content: [{ type: 'text', text }], ...(data ? { structuredContent: data } : {}) });
-  /** Hasil bergambar sengaja tanpa structuredContent: sebagian klien lalu hanya menampilkan datanya dan membuang gambarnya. */
+  /** Data mentah ada di _meta, bukan di structuredContent: Claude Code lalu hanya memperlihatkan datanya kepada AI dan membuang teksnya (isi ucapan, teks terjemahan, saran langkah berikutnya). */
+  const say = (text: string, data?: Record<string, unknown>): CallToolResult => ({ content: [{ type: 'text', text }], ...(data ? { _meta: { 'wastra-video/data': data } } : {}) });
   const show = (jpeg: Buffer, text: string): CallToolResult => ({ content: [{ type: 'text', text }, { type: 'image', data: jpeg.toString('base64'), mimeType: 'image/jpeg' }] });
   const progress = async (extra: Extra, done: number, total: number, message: string) => {
     const progressToken = extra._meta?.progressToken;
@@ -746,7 +746,7 @@ export function createMcpServer(baseUrl: string): McpServer {
       ops = [{ op: 'overlay.update', id: item!.id, patch: { start, duration: Math.max(0.1, r2(end - start)), x: 0.5, y: 0.36, anchor: { clipId: c.id, keys: thin(keys, 0.25).slice(0, 5000) } } }]; note = `${item!.id} now sticks just above it; shift it with update_item x,y (0.5,0.5 = exactly on it).`;
     }
     const { project, result } = await commit(p, media, ops, { note: `${note} ${path}` }), at = findScene(project, c.id), f = await framesOf(project, media, spots(at, project, 3), 900);
-    return { ...result, ...show(f.jpeg, `${note} ${path}\n${f.text}`), structuredContent: undefined };
+    return { ...result, ...show(f.jpeg, `${note} ${path}\n${f.text}`) };
   });
 
   tool('censor', {

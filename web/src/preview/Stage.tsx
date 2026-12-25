@@ -14,6 +14,8 @@ import { setUi, toast, useUi } from '../state/ui.ts';
 import { AddMedia } from '../ui/AddMedia.tsx';
 import { track } from '../ui/drag.ts';
 import { Button, Spinner } from '../ui/kit.tsx';
+import { lookBy, lookNow, looksAround, lookZoom, stopLook } from './audience.ts';
+import { LookBar } from './LookBar.tsx';
 import { dragCamera, dragFlat, editNote, finishZoom, viewAt, wheelZoom } from './look.ts';
 import { StageTools } from '../features/smart/StageTools.tsx';
 import { MiniMap } from './MiniMap.tsx';
@@ -28,7 +30,7 @@ export function Stage() {
   const width = useEditor((s) => s.project!.canvas.width), height = useEditor((s) => s.project!.canvas.height), empty = useEditor((s) => !s.project!.clips.length);
   const room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), hud = useRef<HTMLDivElement>(null), hudTimer = useRef(0);
   const [size, setSize] = useState({ w: 0, h: 0, side: 0, below: 0 }), [error, setError] = useState(''), [grab, setGrab] = useState<'look' | 'move' | null>(null);
-  const buffering = usePlayback((s) => s.buffering), failed = usePlayback((s) => s.failed), minimap = useUi((s) => s.minimap), guides = useUi((s) => s.guides);
+  const buffering = usePlayback((s) => s.buffering), failed = usePlayback((s) => s.failed), minimap = useUi((s) => s.minimap), guides = useUi((s) => s.guides), looking = useUi((s) => s.looking), pano = useEditor((s) => s.project!.output === '360');
   const editing = useEditor((s) => (s.selection?.kind === 'overlay' ? s.selection.id : null));
 
   useEffect(() => {
@@ -56,6 +58,8 @@ export function Stage() {
     player.resize(Math.round(size.w * k), Math.round(size.h * k));
   }, [size, width, height]);
   useEffect(() => { player.editing = editing; player.invalidate(); }, [editing]);
+  useEffect(() => { if (looking && (!pano || empty)) stopLook(); }, [looking, pano, empty]);
+  useEffect(() => stopLook, []);
 
   const say = (text: string) => {
     const el = hud.current!;
@@ -71,8 +75,10 @@ export function Stage() {
       const c = currentClip();
       if (!c?.media || player.keepAlive) return;
       e.preventDefault();
+      const delta = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      if (looksAround()) { lookZoom(delta); return; }
       player.pause();
-      const z = wheelZoom(c, e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY);
+      const z = wheelZoom(c, delta);
       say(`${z.note} · zoom ${c.is360 ? `${Math.round(z.fov)}°` : `${(100 / z.fov).toFixed(1).replace('.', ',')}×`}`);
     };
     el.addEventListener('wheel', wheel, { passive: false });
@@ -85,6 +91,17 @@ export function Stage() {
     const r = host.current!.getBoundingClientRect(), canvas = host.current!.querySelectorAll('canvas')[1]!, k = canvas.width / r.width;
     const id = player.hit((e.clientX - r.left) * k, (e.clientY - r.top) * k), project = useEditor.getState().project!;
     const overlay = id ? project.overlays.find((o) => o.id === id) : undefined;
+    if (looksAround()) {
+      const from = lookNow();
+      setGrab('look');
+      track(e, (dx, dy) => lookBy(from, dx, dy, Math.max(r.width, r.height)), (moved) => {
+        setGrab(null);
+        // Hanya diklik: memilih seperti biasa.
+        if (moved || player.look) return;
+        if (overlay) { player.pause(); select({ kind: 'overlay', id: overlay.id }); } else { const on = currentClip(); if (on) select({ kind: 'clip', id: on.clip.id }); }
+      });
+      return;
+    }
     if (overlay) { player.pause(); select({ kind: 'overlay', id: overlay.id }); dragOverlay(e, overlay, r); return; }
     const c = currentClip();
     if (!c) { select(null); return; }
@@ -146,6 +163,7 @@ export function Stage() {
     }, (moved) => { setGrab(null); setUi({ guides: { v: null, h: null } }); if (moved) commitDraft(); });
   };
   const dbl = () => {
+    if (looking) return;
     const s = useEditor.getState();
     if (s.selection?.kind === 'overlay' && s.project!.overlays.find((o) => o.id === s.selection!.id)?.type === 'text') setUi((u) => ({ focusText: u.focusText + 1 }));
   };
@@ -153,18 +171,20 @@ export function Stage() {
   return (
     <div className="stage" ref={room} onPointerDown={(e) => { if (e.target === e.currentTarget) select(null); }}>
       <div className="screen" ref={host} data-grab={grab ?? ''} style={{ width: size.w, height: size.h }} onPointerDown={down} onDoubleClick={dbl}>
-        <SharpFrame />
+        {!looking && <SharpFrame />}
         {guides.v !== null && <i className="guide v" style={{ left: `${guides.v * 100}%` }} />}
         {guides.h !== null && <i className="guide h" style={{ top: `${guides.h * 100}%` }} />}
-        <SelectionBox />
-        <StageTools />
-        <CensorBox />
+        {looking ? <LookBar /> : <>
+          <SelectionBox />
+          <StageTools />
+          <CensorBox />
+        </>}
         <div className="hud num" ref={hud} role="status" />
         {buffering && <div className="buffering"><Spinner size={22} /></div>}
       </div>
       {empty && !error && <EmptyStage />}
       {(error || failed) && <div className="stage-error">{error || 'Video ini tidak bisa diputar di browser. Coba “Siapkan ulang preview” dari menu media.'}</div>}
-      {!empty && minimap && <MiniMap size={size} />}
+      {!empty && minimap && !looking && <MiniMap size={size} />}
     </div>
   );
 }

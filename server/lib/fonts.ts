@@ -81,6 +81,8 @@ function scan(): FontFamily[] {
   return [...mine, ...system];
 }
 export const allFonts = (): FontFamily[] => [...BUILTIN_FONTS, ...(extra ??= scan())];
+/** Font milik pengguna ikut berpindah saat tempat penyimpanan diganti. */
+export const rescanFonts = () => { extra = null; };
 
 const loaded = new Set<string>();
 /** Siapkan font sebelum dipakai menggambar. false = font itu tidak ada di komputer ini. */
