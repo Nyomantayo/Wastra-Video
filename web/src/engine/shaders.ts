@@ -92,6 +92,7 @@ out vec4 color;
 uniform sampler2D img;
 uniform float proj, rhalf, lens;
 uniform mat3 rot;
+uniform vec3 still[4];
 uniform int ss;
 ${GRADE}
 ${TABLE}
@@ -111,8 +112,15 @@ vec3 screenRay(vec2 px) {
   }
   return v;
 }
+// Ayunan langkah dan rolling shutter; sama dengan steady() di server/kernel/reframe.cl.
+vec3 steady(vec3 b) {
+  b = normalize(b - still[0] * (1.0 + dot(b, still[1])));
+  float side = length(b.xy), row = side > 1e-5 ? acos(min(abs(b.z), 1.0)) * b.y / side : 0.0;
+  vec3 r = row * (still[2] + row * still[3]);
+  return normalize(b - cross(r, b - 0.5 * cross(r, b)));
+}
 vec2 toUv(vec3 v) {
-  vec3 b = rot * v;
+  vec3 b = steady(rot * v);
   return vec2(atan(b.x, b.z) / (2.0 * PI) + 0.5, asin(clamp(b.y, -1.0, 1.0)) / PI + 0.5);
 }
 // Catmull-Rom lewat 9 sampel bilinear, sama dengan cubic() di kernel. Tanpa mipmap, jadi sambungan u = 0/1 tidak bergaris.

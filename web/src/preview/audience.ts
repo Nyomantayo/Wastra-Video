@@ -24,7 +24,7 @@ export function lookNow(): Look {
   const c = currentClip();
   if (!c?.is360) return FRONT;
   const cam = viewAt(c);
-  return { yaw: wrapDeg(cam.yaw - player.frontOf(c.clip.id)), pitch: cam.pitch, fov: clamp(cam.fov, 35, 110) };
+  return { yaw: wrapDeg(cam.yaw - player.frontOf(c.clip, c.source)), pitch: cam.pitch, fov: clamp(cam.fov, 35, 110) };
 }
 export const lookBy = (from: Look, dx: number, dy: number, longSide: number) => startLook(turn(from, dx, dy, longSide));
 export const lookZoom = (delta: number) => startLook(zoom(lookNow(), delta));

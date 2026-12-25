@@ -1,9 +1,11 @@
 /** Data turunan per media (gerakan, sambungan, info teknis) yang dibuat saat impor. */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { MOTION_FILE } from '../../shared/camera.ts';
 import type { Media } from '../../shared/project.ts';
 import type { SeamTrack } from './calibrate.ts';
 import { DIR } from './paths.ts';
+import { upgradeMotion } from './stabilize.ts';
 
 export interface Tech {
   /** blok parameter lensa siap pakai (insv) */
@@ -30,8 +32,8 @@ function memo<T>(load: (id: string) => T) {
 }
 const loadTech = memo((id) => JSON.parse(readFileSync(mediaFile(id, 'tech.json'), 'utf8')) as Tech);
 const loadMotion = memo((id) => {
-  const f = mediaFile(id, 'motion.bin');
-  if (!existsSync(f)) return null;
+  const f = mediaFile(id, MOTION_FILE);
+  if (!existsSync(f)) return upgradeMotion(mediaDir(id));
   const b = readFileSync(f);
   return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
 });

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
+import { MOTION_FILE } from '../shared/camera.ts';
 import { Clip, type Media, type MediaKind } from '../shared/project.ts';
 import type { SeamTrack } from './lib/calibrate.ts';
 import { UserError } from './lib/errors.ts';
@@ -13,7 +14,7 @@ import { readInsv } from './lib/insv.ts';
 import { mediaDir, mediaFile, type Tech } from './lib/mediadata.ts';
 import { lensBlock, NEUTRAL_SEAM } from './lib/params.ts';
 import { DIR, DISK_RESERVE, freeBytes, ROOT } from './lib/paths.ts';
-import { computeMotion } from './lib/stabilize.ts';
+import { computeMotion, upgradeMotion, writeMotion } from './lib/stabilize.ts';
 import { findMedia, insideWorkspace, listMedia, saveMedia } from './lib/store.ts';
 
 const VIDEO = ['.insv', '.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'], IMAGE = ['.jpg', '.jpeg', '.png', '.webp', '.bmp'], AUDIO = ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.flac', '.weba'];
@@ -107,7 +108,7 @@ async function prepare(m: Media, v: any, info: any): Promise<void> {
     if (!insv?.lenses) throw new UserError('Data kalibrasi lensa tidak ditemukan di file .insv ini. Pastikan filenya disalin utuh dari kamera, bukan hasil konversi.');
     m.camera = insv.model;
     const motion = computeMotion(insv, m.frames, exactFps(m.fps));
-    if (motion) { writeFileSync(file('motion.bin'), new Uint8Array(motion.buffer)); m.hasMotion = true; }
+    if (motion) { writeMotion(mediaDir(m.id), motion); m.hasMotion = true; }
     report(0.03, true);
     // Bila penyetelan gagal (mis. gambar gelap total), kalibrasi pabrik tetap dipakai.
     const seam = await new Promise<SeamTrack>((res, rej) => {
@@ -199,6 +200,18 @@ export async function importFile(path: string, o: { name?: string; transcript?: 
 }
 
 /** Impor yang terputus karena server dimatikan dilanjutkan saat menyala lagi. */
+/**
+ * Rekaman yang diimpor sebelum stabilisasi diperbarui: hitung lagi gerakannya dari file asli. Hanya ujung file yang dibaca,
+ * jadi 1-2 detik per rekaman. Bila file aslinya sedang tidak ada, data lama tetap dipakai.
+ */
+export async function refreshMotion(list: Media[] = listMedia()): Promise<void> {
+  for (const m of list) if (m.hasMotion && m.status === 'ready' && !existsSync(mediaFile(m.id, MOTION_FILE))) {
+    try {
+      const info = existsSync(m.path) ? await readInsv(m.path) : null, motion = (info && computeMotion(info, m.frames, exactFps(m.fps))) ?? upgradeMotion(mediaDir(m.id));
+      if (motion) writeMotion(mediaDir(m.id), motion);
+    } catch (e) { console.error(`Data stabilisasi ${m.name} belum bisa diperbarui:`, (e as Error).message); }
+  }
+}
 export function resumeImports(): void {
   for (const m of listMedia()) if (m.status === 'processing') {
     m.status = 'error'; m.error = 'Terputus';

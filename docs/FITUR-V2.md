@@ -54,7 +54,7 @@ Aturan umum
 - Urutan per klip: `grade` -> `fx` -> `color` -> denoise -> pertajam.
 - Video dan foto biasa memakai `clip.camera`: `yaw`/`pitch` = persen dari tengah gambar, `fov` = persen gambar yang terlihat, `roll` = kemiringan. `flatView()` menjaga tepi kosong tidak pernah terlihat.
 - `overlay.keys` menggantikan `x`, `y`, `rotation`, `opacity`; `scale` mengalikan ukuran; `t` = detik sejak overlay mulai. Di UI ubah lewat `web/src/lib/overlay-keys.ts`.
-- Arah depan klip 360 di hasil 360 = `fronts()` di `shared/timeline.ts`: arah pembuka kameranya. Klip yang kameranya bergerak lalu dibelah atau dipotong mendapat `clip.take` yang sama, dan semua potongannya memakai depan potongan pertama. Mengarahkan ulang pembuka sebuah potongan mengosongkan `take`-nya.
+- Arah depan klip 360 di hasil 360 = `fronts()` di `shared/timeline.ts`: arah pembuka kameranya. Klip yang kameranya bergerak lalu dibelah atau dipotong mendapat `clip.take` yang sama, dan semua potongannya memakai depan potongan pertama. Mengarahkan ulang pembuka sebuah potongan mengosongkan `take`-nya. Bila `clip.turnFront` menyala, arah depan mengikuti yaw kamera sepanjang klip (`frontAt()`); miring, zoom, dan lensanya tetap tidak dipakai. Dipakai untuk rekaman berjalan yang berbelok, supaya penonton selalu melihat ke arah jalan.
 - Media biasa di hasil 360 menjadi layar datar yang melayang di depan (`Graph.screen`).
 - JPEG selalu dibuat lewat `Graph.jpeg()`; tanpa itu warnanya bergeser karena JPEG memakai matriks BT.601.
 

@@ -6,6 +6,7 @@ import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import { MOTION_FILE } from '../../../shared/camera.ts';
 import type { Media } from '../../../shared/project.ts';
 import { UserError } from '../errors.ts';
 import type { JobContext } from '../jobs.ts';
@@ -41,7 +42,7 @@ function start(): Worker {
 
 /** Data media yang dibutuhkan pekerja. */
 export function source(m: Media) {
-  const motion = mediaFile(m.id, 'motion.bin');
+  const motion = mediaFile(m.id, MOTION_FILE);
   return { proxy: mediaFile(m.id, 'proxy.mp4'), motion: m.hasMotion && existsSync(motion) ? motion : null, fps: m.fps, frames: m.frames, is360: m.is360 };
 }
 

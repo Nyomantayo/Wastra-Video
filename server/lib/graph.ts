@@ -3,9 +3,9 @@
  * Setiap lapisan klip menghasilkan aliran yuv420p seukuran kanvas, fps tetap, mulai dari waktu 0.
  */
 import { Clip, TRANSITIONS, type ChromaKey, type Fx, type Media, type Project } from '../../shared/project.ts';
-import { cameraAt, projectionRadius, viewRotation } from '../../shared/camera.ts';
+import { cameraAt, projectionRadius, steadyAt, viewRotation } from '../../shared/camera.ts';
 import { anchorAt, anchorPoint, censorBlock, censorsFor, clipBox, flatView } from '../../shared/layers.ts';
-import { clipDuration, fronts, layoutClips, overlayState, sourceAt } from '../../shared/timeline.ts';
+import { clipDuration, frontAt, fronts, layoutClips, overlayState, sourceAt } from '../../shared/timeline.ts';
 import { DEG, IDENTITY } from '../../shared/math.ts';
 import { seamAt } from './calibrate.ts';
 import { colorFile } from './luts.ts';
@@ -73,7 +73,7 @@ export function retime(clip: Clip, srcFps: number, f0: number, seconds: number):
   };
 }
 
-interface LayerState { alpha: number; x: number; y: number; width: number; height: number; radius: number; border: number; color: [number, number, number]; turn?: number; yaw?: number; pitch?: number }
+interface LayerState { alpha: number; x: number; y: number; width: number; height: number; radius: number; border: number; color: [number, number, number]; soft?: number; turn?: number; yaw?: number; pitch?: number }
 type Row = (out: Float32Array, frame: number, row: number, rows: number, j: number) => void;
 
 export class Graph {
@@ -169,11 +169,11 @@ export class Graph {
         const flat = media.is360 ? undefined : flatView(cameraAt(clip.camera, tCam), crop, media);
         if (flat) f = { mode: 'flat', supersample: Math.max(1, Math.min(4, Math.ceil(((media.width * flat.w) / bw) * 0.8))), flat, rHalf: 1, lens: 0, rot: IDENTITY, censors: censorBlock(clip.censors, tCam, null, media.height / media.width) };
         else {
-          const cam = pano ? { ...cameraAt([], 0), yaw: front } : cameraAt(clip.camera, tCam), rHalf = projectionRadius(cam.fov, cam.lens);
+          const cam = pano ? { ...cameraAt([], 0), yaw: frontAt(clip, front, tCam) } : cameraAt(clip.camera, tCam), rHalf = projectionRadius(cam.fov, cam.lens);
           const ratio = pano ? density / (bw / (2 * Math.PI)) : (density * rHalf) / (long / 2);
           f = {
             mode: pano ? 'equirect' : 'view', supersample: Math.max(1, Math.min(4, Math.round(ratio))), rHalf, lens: cam.lens,
-            rot: viewRotation(cam, clip.stabilization, motion, tSrc, srcFps),
+            rot: viewRotation(cam, clip.stabilization, motion, tSrc, srcFps), steady: steadyAt(clip.stabilization, clip.stepDamping, motion, tSrc, srcFps),
             seamTable: dual && tech.seam ? seamAt(tech.seam, tSrc) : undefined,
             censors: clip.censors.length ? censorBlock(clip.censors, tCam, viewRotation(cam, 'off', null, 0, 1)) : undefined,
           };
@@ -191,7 +191,12 @@ export class Graph {
     this.add(`[${l}]split=${n}${out.map((x) => `[${x}]`).join('')}`);
     return out;
   }
-  private up(l: string) { const u = this.label('up'); this.add(`[${l}]hwupload[${u}]`); return u; }
+  /**
+   * Naikkan gambar ke GPU. Semua gambar yuv wajib bertanda rentang yang sama: FFmpeg menyamakan tanda semua masukan satu kernel
+   * dengan mengubah pikselnya diam-diam, jadi rekaman rentang penuh (kamera 360) akan memudar begitu ada teks di atasnya.
+   * Rentang asli rekaman tetap diurus kernel reframe lewat parameter `fullRange`.
+   */
+  private up(l: string, rgb = false) { const u = this.label('up'); this.add(`[${l}]${rgb ? '' : `${TAGS},`}hwupload[${u}]`); return u; }
   private down(l: string) {
     const o = this.label('cpu');
     this.add(`[${l}]hwdownload,format=nv12,format=yuv420p,${TAGS},setsar=1[${o}]`);
@@ -318,12 +323,12 @@ export class Graph {
     for (const o of shown) {
       // Yang diperbesar lewat titik gerak digambar sebesar ukuran terbesarnya supaya tetap tajam.
       const top = Math.min(4, Math.max(1, ...o.keys.map((k) => k.scale)));
-      let x: number, y: number, width: number, height: number, kernel: string, inputs: string[], border = 0, color: [number, number, number] = [0, 0, 0], radius = 0;
+      let x: number, y: number, width: number, height: number, kernel: string, inputs: string[], border = 0, color: [number, number, number] = [0, 0, 0], radius = 0, soft = 0;
       if (o.type === 'video') {
         const m = findMedia(o.mediaId);
         if (!m || m.status !== 'ready') throw new UserError(`Video kecil "${m?.name ?? o.mediaId}" belum siap`);
         width = o.width * vw; height = width / o.aspect; x = o.x * vw - width / 2; y = o.y * vh - height / 2;
-        radius = o.radius * Math.min(width, height); border = (o.border?.width ?? 0) * Math.min(width, height); color = yuv(o.border?.color ?? '#ffffff');
+        radius = o.radius * Math.min(width, height); soft = (o.softness * Math.min(width, height)) / 2; border = (o.border?.width ?? 0) * Math.min(width, height); color = yuv(o.border?.color ?? '#ffffff');
         const clip: Clip = {
           ...Clip.parse({ id: o.id, mediaId: o.mediaId, in: o.in, out: Math.min(m.duration, o.in + o.duration * o.speed), speed: o.speed, camera: o.camera, stabilization: o.stabilization, grade: o.grade }),
           censors: censorsFor(project.clips, o.mediaId),
@@ -342,11 +347,11 @@ export class Graph {
       }
       cur = this.layer(cur, kernel, inputs, (t) => {
         const s = overlayState(o, t), k = s.scale;
-        const box = { x: x + (width * (1 - k)) / 2 + s.dx * vh + (s.pose.x - o.x) * vw, y: y + (height * (1 - k)) / 2 + s.dy * vh + (s.pose.y - o.y) * vh, width: width * k, height: height * k, radius: radius * k, border: border * k, color, turn: s.pose.rotation };
+        const box = { x: x + (width * (1 - k)) / 2 + s.dx * vh + (s.pose.x - o.x) * vw, y: y + (height * (1 - k)) / 2 + s.dy * vh + (s.pose.y - o.y) * vh, width: width * k, height: height * k, radius: radius * k, border: border * k, color, soft: soft * k, turn: s.pose.rotation };
         if (!o.anchor || !s.visible) return { alpha: s.alpha, ...box };
         if (pano) {
           const at = anchorAt(o, layout, t);
-          return at ? { alpha: s.alpha, ...box, yaw: at.yaw - front.get(at.clip.id)!, pitch: at.pitch } : { alpha: 0, ...box };
+          return at ? { alpha: s.alpha, ...box, yaw: at.yaw - frontAt(at.clip, front.get(at.clip.id)!, at.src), pitch: at.pitch } : { alpha: 0, ...box };
         }
         const at = anchorPoint(o, layout, t, findMedia, vw, vh)!;
         return at.visible ? { alpha: s.alpha, ...box, x: box.x + at.x - vw / 2, y: box.y + at.y - vh / 2 } : { alpha: 0, ...box };
@@ -370,7 +375,7 @@ export class Graph {
     this.add(`[${i}:v]format=gbrap,split[${a}][${b}]`);
     this.add(`[${a}]premultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv,format=nv12[${c}]`);
     this.add(`[${b}]colorchannelmixer=rr=0:ra=1:gg=0:ga=1:bb=0:ba=1,format=gbrp[${d}]`);
-    return [c, d].map((x) => { const l = this.label('spr'); this.add(`[${this.up(x)}]fps=${this.rate}:round=near:start_time=0[${l}]`); return l; });
+    return [c, d].map((x) => { const l = this.label('spr'); this.add(`[${this.up(x, x === d)}]fps=${this.rate}:round=near:start_time=0[${l}]`); return l; });
   }
   /** Layar hijau: video kecil di GPU -> [warna, alfa] seperti gambar bertransparansi. */
   private keyed(frame: string, c: ChromaKey): string[] {
@@ -380,7 +385,7 @@ export class Graph {
     this.add(`[${cpu}]scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=gbrap,despill=type=${blue ? 'blue' : 'green'}:mix=0.5:expand=0:${blue ? 'green=0:blue' : 'green'}=${-c.spill},split[${a}][${b}]`);
     this.add(`[${a}]premultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv,format=nv12[${col}]`);
     this.add(`[${b}]colorchannelmixer=rr=0:ra=1:gg=0:ga=1:bb=0:ba=1,format=gbrp[${msk}]`);
-    return [col, msk].map((x) => this.up(x));
+    return [col, msk].map((x) => this.up(x, x === msk));
   }
   private layer(base: string, kernel: string, inputs: string[], at: (t: number) => LayerState, v: { pano: boolean; vw: number; vh: number; t0: number }): string {
     this.rows.push((out, frame, row, rows, j) => {
@@ -388,7 +393,7 @@ export class Graph {
       writeRow(out, frame, row, rows, [
         v.pano ? 1 : 0, s.alpha, s.x, s.y, s.width, s.height, v.vw, v.vh, s.radius, s.border, ...s.color,
         Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch), Math.cos(yaw), 0, -Math.sin(yaw), Math.tan((PANO_SCREEN / 2) * DEG),
-        Math.cos((s.turn ?? 0) * DEG), Math.sin((s.turn ?? 0) * DEG),
+        Math.cos((s.turn ?? 0) * DEG), Math.sin((s.turn ?? 0) * DEG), s.soft ?? 0,
       ]);
     });
     const o = this.label('lay');

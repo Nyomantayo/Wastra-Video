@@ -1,4 +1,5 @@
 /** Cache gambar dan data gyro untuk preview. */
+import { MOTION_STRIDE } from '../../../shared/camera.ts';
 import { parseCube, type Lut } from '../../../shared/color.ts';
 import { mediaUrl } from '../lib/api.ts';
 import { createTexture } from './gl.ts';
@@ -51,7 +52,7 @@ export class Assets {
     this.motions.set(mediaId, null);
     void fetch(mediaUrl.motion(mediaId))
       .then((r) => (r.ok ? r.arrayBuffer() : null))
-      .then((b) => { if (b) { this.motions.set(mediaId, new Float32Array(b)); this.onLoad(); } })
+      .then((b) => { if (b && b.byteLength % (MOTION_STRIDE * 4) === 0) { this.motions.set(mediaId, new Float32Array(b)); this.onLoad(); } })
       .catch(() => { this.motions.delete(mediaId); });
     return null;
   }

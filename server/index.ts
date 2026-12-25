@@ -4,9 +4,10 @@ import { createWriteStream, existsSync, readdirSync, renameSync, statSync, unlin
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { basename, extname, join, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { MOTION_FILE } from '../shared/camera.ts';
 import type { OpInput } from '../shared/ops.ts';
 import { fontFile } from './lib/fonts.ts';
-import { library, importFile, resumeImports, SUPPORTED } from './media.ts';
+import { library, importFile, refreshMotion, resumeImports, SUPPORTED } from './media.ts';
 import { convertMedia, exportInfo, exportProject, FORMATS, freezeFrame, mediaFrame, projectFrame, savePhoto, type Format, type FrameView } from './render.ts';
 import { body, jpeg, json, num, on, oneOf, routes, sendFile, type Handler } from './http.ts';
 import { UserError } from './lib/errors.ts';
@@ -78,7 +79,7 @@ const derived = (name: (m: ReturnType<typeof store.getMedia>) => string) => ({ r
   sendFile(req, res, mediaFile(m.id, name(m)), { cache: 'private, max-age=0, must-revalidate' });
 };
 on('GET', '/api/media/:id/proxy', derived((m) => (m.kind === 'audio' ? 'audio.m4a' : m.kind === 'image' ? 'proxy.png' : 'proxy.mp4')));
-on('GET', '/api/media/:id/motion', derived(() => 'motion.bin'));
+on('GET', '/api/media/:id/motion', async (x) => { await refreshMotion([store.getMedia(x.p[0]!)]); derived(() => MOTION_FILE)(x); });
 on('GET', '/api/media/:id/thumbs', derived(() => 'thumbs.jpg'));
 on('GET', '/api/media/:id/thumbs.json', derived(() => 'thumbs.json'));
 on('GET', '/api/media/:id/peaks', derived(() => 'peaks.json'));
@@ -183,6 +184,7 @@ const server = createServer(async (req, res) => {
     else res.destroy();
   }
 });
+await refreshMotion();
 server.requestTimeout = 0; // unggahan video besar boleh lama
 server.listen(PORT, HOST, async () => {
   console.log(`Wastra Video siap: ${BASE}`);

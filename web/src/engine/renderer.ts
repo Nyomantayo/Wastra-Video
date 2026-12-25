@@ -12,7 +12,7 @@ export interface Picture { tex: WebGLTexture; width: number; height: number }
 export interface Content {
   picture: Picture | null;
   /** terisi untuk media 360 */
-  view: { rotation: Mat3; fov: number; lens: number } | null;
+  view: { rotation: Mat3; steady: readonly number[]; fov: number; lens: number } | null;
   /** zoom dan geser untuk media biasa */
   pan?: CameraState;
   /** warna di balik bagian gambar yang tembus pandang */
@@ -156,7 +156,7 @@ export class Renderer {
       const rhalf = projectionRadius(s.view.fov, s.view.lens);
       const texelsPerPixel = ((s.picture.width / (2 * Math.PI)) * rhalf) / (0.5 * Math.max(...dim));
       const ss = Math.max(1, Math.min(4, Math.round(texelsPerPixel)));
-      this.view.draw({ ...common, proj: 0, rhalf, lens: s.view.lens, rot: { mat3: s.view.rotation }, ss: { int: ss } });
+      this.view.draw({ ...common, proj: 0, rhalf, lens: s.view.lens, rot: { mat3: s.view.rotation }, still: s.view.steady, ss: { int: ss } });
     } else {
       this.flat.draw({ ...common, ...flatUniforms(s.picture, dim[0], dim[1], s.pan, s.under) });
     }
@@ -260,10 +260,10 @@ export class Renderer {
     else this.content(c, FULL, w, h, 0);
   }
   /** Panorama utuh ke pojok kiri bawah kanvas; dibaca peta mini sebelum frame utama digambar. */
-  panorama(picture: Picture, rotation: Mat3, w: number, h: number) {
+  panorama(picture: Picture, rotation: Mat3, steady: readonly number[], w: number, h: number) {
     const { gl } = this;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, w, h);
-    this.view.draw({ rect: FULL, dim: [w, h], corner: 0, img: { tex: picture.tex }, ...PLAIN, ...this.toneOf(null), proj: 1, rhalf: 1, lens: 0, rot: { mat3: rotation }, ss: { int: 2 } });
+    this.view.draw({ rect: FULL, dim: [w, h], corner: 0, img: { tex: picture.tex }, ...PLAIN, ...this.toneOf(null), proj: 1, rhalf: 1, lens: 0, rot: { mat3: rotation }, still: steady, ss: { int: 2 } });
   }
 }

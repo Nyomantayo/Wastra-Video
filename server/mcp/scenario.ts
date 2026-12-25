@@ -244,7 +244,7 @@ const keyText = (k: CameraKeyframe) => `t${r2(k.t)} yaw ${r2(k.yaw)} pitch ${r2(
 const zoomText = (k: CameraKeyframe) => `t${r2(k.t)} zoom ${r2(100 / k.fov)}x at x ${r2(k.yaw)} y ${r2(k.pitch)}${k.roll ? ` tilt ${r2(k.roll)}` : ''} ${k.ease}`;
 const PLAIN = Grade.parse({});
 const extras = (c: Clip) => [
-  c.speedCurve.length ? `speed ramp ${c.speedCurve.slice(0, 8).map((k) => `${r2(k.t)}s:${r2(k.speed)}x`).join(' ')}` : c.speed !== 1 && `speed ${c.speed}`, c.volume !== 1 && `clip volume ${c.volume}`, c.stabilization !== 'lock' && `stabilization ${c.stabilization}`, c.fit !== 'cover' && `fit ${c.fit}`,
+  c.speedCurve.length ? `speed ramp ${c.speedCurve.slice(0, 8).map((k) => `${r2(k.t)}s:${r2(k.speed)}x`).join(' ')}` : c.speed !== 1 && `speed ${c.speed}`, c.volume !== 1 && `clip volume ${c.volume}`, c.stabilization !== 'lock' && `stabilization ${c.stabilization}`, c.turnFront && 'front turns with the camera yaw in 360 output', c.stepDamping !== 1 && `step damping ${c.stepDamping}`, c.fit !== 'cover' && `fit ${c.fit}`,
   c.scale !== 1 && `scale ${c.scale}`, (c.x || c.y) && `offset ${c.x},${c.y}`, c.radius && `radius ${c.radius}`,
   c.motionBlur && `motion blur ${c.motionBlur}`, c.denoise && `denoise ${c.denoise}`, c.audioEnhance !== 'none' && `sound cleanup ${c.audioEnhance}`,
   Object.entries(c.grade).some(([k, v]) => v !== PLAIN[k as keyof Grade]) && `grade ${JSON.stringify(Object.fromEntries(Object.entries(c.grade).filter(([k, v]) => v !== PLAIN[k as keyof Grade])))}`,

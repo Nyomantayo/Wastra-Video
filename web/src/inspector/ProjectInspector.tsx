@@ -20,7 +20,7 @@ export function ProjectInspector({ project: p }: { project: Project }) {
             </button>
           ))}
         </div>
-        {p.output === '360' && <p className="hint">Arah kamera di awal tiap klip menjadi arah depan penonton. Teks dan video kecil melayang di depan mereka. Gerakan kamera, bingkai, dan latar hanya dipakai di video biasa.</p>}
+        {p.output === '360' && <p className="hint">Arah kamera di awal tiap klip menjadi arah depan penonton. Teks dan video kecil melayang di depan mereka. Gerakan kamera, bingkai, dan latar hanya dipakai di video biasa, kecuali klip yang arah depannya diatur ikut menoleh.</p>}
       </Section>
       <Section title="Kecepatan gambar" aside={`${fps} fps`}>
         <Segmented label="Frame per detik" value={String(fps)} options={['24', '25', '30', '60'].map((v) => ({ value: v, label: v }))} onChange={(v) => commit([{ op: 'project.update', canvas: { fps: Number(v) as Canvas['fps'] } }])} />

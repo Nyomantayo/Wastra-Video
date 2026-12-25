@@ -14,8 +14,9 @@ if not exist node_modules (
   echo Memasang komponen, hanya sekali di awal...
   call npm install || (pause & exit /b 1)
 )
-if not exist web\dist\index.html (
-  echo Menyiapkan tampilan, hanya sekali di awal...
+rem Tampilan dibuat saat pertama kali, lalu dibuat ulang setiap kali kodenya berubah.
+node scripts\web-current.ts || (
+  echo Menyiapkan tampilan terbaru...
   call npm run build || (pause & exit /b 1)
 )
 

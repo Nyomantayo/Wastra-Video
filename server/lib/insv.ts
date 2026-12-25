@@ -30,6 +30,8 @@ export interface InsvInfo {
   gyroRangeDps: number;
   /** jumlah sampel IMU; tiap sampel: tsMikrodetik, ax,ay,az (g), gx,gy,gz (rad/dtk) */
   imu: Float64Array | null;
+  /** per frame video: waktu sebenarnya (mikrodetik, jam gyro) dan lama pencahayaan (detik); null bila tidak tercatat */
+  shots: Float64Array | null;
 }
 
 type PbField = { wire: number; varint?: number; bytes?: Buffer; f64?: number };
@@ -138,14 +140,26 @@ export async function readInsv(path: string): Promise<InsvInfo | null> {
         }
       }
     }
+    // Waktu tiap frame. Laju sebenarnya sedikit berbeda dari fps di MP4: pada rekaman 19 menit selisihnya sampai 45 ms.
+    const firstFrameTs = pb.get(24)?.varint ?? 0, shotRec = records.get(4);
+    let shots: Float64Array | null = null;
+    if (shotRec && shotRec.len % 16 === 0 && firstFrameTs) {
+      const raw = await read(shotRec.off, shotRec.len), list: number[] = [];
+      for (let o = 0; o < raw.length; o += 16) {
+        const t = Number(raw.readBigUInt64LE(o)), e = raw.readDoubleLE(o + 8);
+        // Beberapa catatan pertama dibuat sebelum rekaman dimulai.
+        if (t >= firstFrameTs - 1000 && t < firstFrameTs + 1e12) list.push(t, e > 0 && e < 1 ? e : 0);
+      }
+      if (list.length && list[0]! - firstFrameTs < 1e6) shots = Float64Array.from(list);
+    }
     return {
       model: str(2), firmware: str(3),
       lenses: calib?.lenses ?? null, calibSize: calib?.size ?? 0,
       cropSrc: crop?.get(1)?.varint ?? calib?.size ?? 0,
       cropDst: crop?.get(3)?.varint ?? calib?.size ?? 0,
-      firstFrameTs: pb.get(24)?.varint ?? 0,
+      firstFrameTs,
       rollingShutterMs: pb.get(25)?.f64 ?? 0,
-      accelRangeG, gyroRangeDps, imu,
+      accelRangeG, gyroRangeDps, imu, shots,
     };
   } finally {
     await f.close();

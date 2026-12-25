@@ -70,10 +70,10 @@ def size_deg(w):
 
 # ---------- sumber gambar ----------
 class Motion:
-    """Isi motion.bin: orientasi kamera per frame. rot(i) = dunia terkunci -> badan kamera."""
+    """Isi motion2.bin (susunannya di shared/camera.ts): gerakan kamera per frame. rot(i) = dunia terkunci -> badan kamera."""
 
     def __init__(self, path, fps):
-        self.data = np.fromfile(path, np.float32).reshape(-1, 5).astype(np.float64) if path else None
+        self.data = np.fromfile(path, np.float32).reshape(-1, 14).astype(np.float64) if path else None
         self.fps = fps
 
     def _q(self, i):
@@ -95,6 +95,18 @@ class Motion:
         if stab == "follow":
             return rot_y(self.data[max(0, min(len(self.data) - 1, i)), 4])
         return self._q(i)
+
+    def shown(self, i, stab, v):
+        """Arah di dunia terkunci -> arah di gambar yang sudah diredam langkahnya, kebalikan steady() di server/kernel/reframe.cl."""
+        if self.data is None or stab == "off":
+            return v
+        d = self.data[max(0, min(len(self.data) - 1, i))]
+        b = self._q(i).T @ v
+        side = math.hypot(b[0], b[1])
+        row = math.acos(min(1.0, abs(b[2]))) * b[1] / side if side > 1e-5 else 0.0
+        v = self._q(i) @ (b + np.cross(row * (d[8:11] + row * d[11:14]), b))
+        v = v + d[5:8] * (0.3 + 0.2 * v[1])
+        return v / np.linalg.norm(v)
 
 
 class Video:

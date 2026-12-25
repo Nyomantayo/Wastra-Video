@@ -2,7 +2,7 @@ import { ArrowUpToLine, LocateFixed, MapPin } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { wrapDeg } from '../../../shared/math.ts';
 import type { Overlay, Project } from '../../../shared/project.ts';
-import { clipsAt, fronts, layoutClips, projectDuration, toSourceTime } from '../../../shared/timeline.ts';
+import { clipsAt, frontAt, fronts, layoutClips, projectDuration, toSourceTime } from '../../../shared/timeline.ts';
 import { player } from '../engine/player.ts';
 import { clock } from '../lib/format.ts';
 import { getMedia } from '../state/app.ts';
@@ -74,7 +74,7 @@ export function ViewerDialog({ onClose }: { onClose: () => void }) {
   const place = () => {
     const here = clipsAt(layoutClips(project.clips), t).to;
     if (!o || !here || !getMedia(here.clip.mediaId)?.is360) { toast('Arah hanya bisa dipilih di atas rekaman 360.'); return; }
-    const yaw = Math.round((look.yaw + fronts(project.clips).get(here.clip.id)!) * 100) / 100, others = project.clips.some((c) => c.mediaId !== here.clip.mediaId);
+    const yaw = Math.round((look.yaw + frontAt(here.clip, fronts(project.clips).get(here.clip.id)!, toSourceTime(here, t))) * 100) / 100, others = project.clips.some((c) => c.mediaId !== here.clip.mediaId);
     if (commit([{ op: 'overlay.update', id: o.id, patch: { x: 0.5, y: 0.5, anchor: { clipId: here.clip.id, keys: [{ t: toSourceTime(here, t), yaw, pitch: Math.round(look.pitch * 100) / 100 }] } } }])) toast(`${label(o)} sekarang ada di arah ini.${others ? ' Hanya tampil di klip dari rekaman yang sama.' : ''}`);
   };
   const front = () => { if (o && commit([{ op: 'overlay.update', id: o.id, patch: { x: 0.5, y: 0.5, anchor: null } }])) { setLook(FRONT); toast(`${label(o)} kembali ke depan.`); } };

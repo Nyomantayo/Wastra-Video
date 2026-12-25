@@ -4,11 +4,11 @@
  * hanya diperbarui saat perlu supaya panel tidak dirender ulang 60 kali per detik.
  */
 import { create } from 'zustand';
-import { cameraAt, viewRotation, type CameraState } from '../../../shared/camera.ts';
+import { cameraAt, steadyAt, viewRotation, type CameraState } from '../../../shared/camera.ts';
 import { anchorAt, captionAt, censorBlock, censorsFor } from '../../../shared/layers.ts';
 import { clamp, DEG, mul, transpose, type Mat3 } from '../../../shared/math.ts';
 import type { CameraKeyframe, Censor, Clip, ColorPlus, Grade, Media, Overlay, Project, VideoOverlay } from '../../../shared/project.ts';
-import { clipsAt, duckingGain, fronts, layoutClips, overlayState, projectDuration, speedAt, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
+import { clipsAt, duckingGain, frontAt, fronts, layoutClips, overlayState, projectDuration, speedAt, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
 import { getMedia } from '../state/app.ts';
 import type { Look } from '../viewer/sphere.ts';
 import { Assets } from './assets.ts';
@@ -170,7 +170,7 @@ class Player {
     this.dirty = true;
   }
   setLook(l: Look | null) { this.look = l; this.dirty = true; }
-  frontOf(clipId: string) { return this.fronts.get(clipId) ?? 0; }
+  frontOf(clip: Clip, src: number) { return frontAt(clip, this.fronts.get(clip.id) ?? 0, src); }
   get peeking() { return this.peekTime !== null; }
   /** Sisi terpanjang kanvas preview dalam piksel. */
   get longSide() { const c = this.overlayCtx?.canvas; return c ? Math.max(c.width, c.height) : 0; }
@@ -269,19 +269,19 @@ class Player {
 
   // ---- gambar ----
   /** Gambar milik klip atau video kecil. src = waktu sumber yang seharusnya tampil. */
-  private content(id: string, c: Pick<Clip, 'mediaId' | 'stabilization' | 'grade'> & { camera: readonly CameraKeyframe[]; censors?: readonly Censor[]; color?: ColorPlus }, src: number): Content {
+  private content(id: string, c: Pick<Clip, 'mediaId' | 'stabilization' | 'grade'> & { stepDamping?: number; camera: readonly CameraKeyframe[]; censors?: readonly Censor[]; color?: ColorPlus }, src: number): Content {
     const media = getMedia(c.mediaId), assets = this.assets!, slot = this.sources.get(id);
     const live = slot && slot.mediaId === c.mediaId && slot.frameTime >= 0 ? slot : null;
     const picture = media?.kind === 'image' ? assets.image(media.id, media.is360) : live;
     const marks = c.censors ?? [], table = c.color ? this.tableOf(c.color) : null;
     if (!media?.is360) { const at = live && this.playing ? live.frameTime : src; return { picture, view: null, pan: cameraAt(c.camera, at), grade: c.grade, table, censors: marks.length && media ? censorBlock(marks, at, null, media.height / media.width) : [] }; }
     // Gyro selalu memakai waktu frame yang benar-benar tampil; kamera ikut frame saat diputar dan ikut playhead saat berhenti.
-    const frame = live ? live.frameTime : src, at = this.playing ? frame : src, cam = cameraAt(c.camera, at);
-    return { picture, grade: c.grade, table, censors: marks.length ? censorBlock(marks, at, viewRotation(cam, 'off', null, 0, 1)) : [], view: { rotation: viewRotation(cam, c.stabilization, media.hasMotion ? assets.motion(media.id) : null, frame, media.fps), fov: cam.fov, lens: cam.lens } };
+    const frame = live ? live.frameTime : src, at = this.playing ? frame : src, cam = cameraAt(c.camera, at), motion = media.hasMotion ? assets.motion(media.id) : null;
+    return { picture, grade: c.grade, table, censors: marks.length ? censorBlock(marks, at, viewRotation(cam, 'off', null, 0, 1)) : [], view: { rotation: viewRotation(cam, c.stabilization, motion, frame, media.fps), steady: steadyAt(c.stabilization, c.stepDamping ?? 1, motion, frame, media.fps), fov: cam.fov, lens: cam.lens } };
   }
   private tableOf(c: ColorPlus) { return this.renderer!.table(c, c.lut ? this.assets!.lut(c.lut.name) : null); }
   private sceneFor(p: PlacedClip, t: number): Scene {
-    const { canvas } = this.project!, bg = canvas.background, { look } = this, is360 = !!getMedia(p.clip.mediaId)?.is360, clip = look ? this.seen(p.clip, look, is360) : p.clip;
+    const { canvas } = this.project!, bg = canvas.background, { look } = this, is360 = !!getMedia(p.clip.mediaId)?.is360, clip = look ? this.seen(p.clip, look, is360, toSourceTime(p, t)) : p.clip;
     return {
       wall: look && !is360 ? { rot: boardRotation(look, 0, 0), fov: look.fov } : null,
       ...this.content(clip.id, clip, toSourceTime(p, t)), clip, since: Math.max(0, t - p.start), frame: Math.max(0, Math.floor((t - p.start) * canvas.fps + 0.001)), size: getMedia(clip.mediaId) ?? { is360: false, width: 16, height: 9 },
@@ -289,9 +289,9 @@ class Player {
     };
   }
   /** Klip seperti pada hasil 360: tanpa bingkai dan gerakan kamera, dilihat ke arah penonton. Video biasa tampil utuh di layar depan. */
-  private seen(c: Clip, l: Look, is360: boolean): Clip {
+  private seen(c: Clip, l: Look, is360: boolean, src: number): Clip {
     if (!is360) return { ...c, fit: 'contain' };
-    return { ...c, scale: 1, x: 0, y: 0, radius: 0, fx: { ...c.fx, shake: 0 }, camera: [{ t: 0, yaw: this.frontOf(c.id) + l.yaw, pitch: l.pitch, roll: 0, fov: l.fov, lens: 0, ease: 'linear' }] };
+    return { ...c, scale: 1, x: 0, y: 0, radius: 0, fx: { ...c.fx, shake: 0 }, camera: [{ t: 0, yaw: this.frontOf(c, src) + l.yaw, pitch: l.pitch, roll: 0, fov: l.fov, lens: 0, ease: 'linear' }] };
   }
   /** Teks dan gambar untuk mode penonton: berdiri di layar depan, atau di arah jangkarnya. Urutannya sama dengan ekspor. */
   private boards(l: Look, t: number, shown: number): Board[] {
@@ -302,7 +302,7 @@ class Player {
       if (!overlayState(o, t).visible) continue;
       const at = o.anchor && anchorAt(o, this.layout, shown), last = groups.at(-1);
       if (o.anchor && !at) continue;
-      if (at) groups.push({ yaw: at.yaw - this.frontOf(at.clip.id), pitch: at.pitch, pinned: true, items: [{ ...o, anchor: null }] });
+      if (at) groups.push({ yaw: at.yaw - this.frontOf(at.clip, at.src), pitch: at.pitch, pinned: true, items: [{ ...o, anchor: null }] });
       else if (last && !last.pinned) last.items.push(o);
       else groups.push({ yaw: 0, pitch: 0, pinned: false, items: [o] });
     }
@@ -364,8 +364,8 @@ class Player {
     const out = this.minimap.canvas, main = this.renderer!.canvas;
     const w = Math.min(out.width, main.width), h = Math.min(out.height, main.height);
     const flat: CameraState = { yaw: 0, pitch: 0, roll: 0, fov: 90, lens: 0 };
-    const rotation = viewRotation(flat, p.clip.stabilization, media.hasMotion ? this.assets!.motion(media.id) : null, slot.frameTime, media.fps);
-    this.renderer!.panorama(slot, rotation, w, h);
+    const motion = media.hasMotion ? this.assets!.motion(media.id) : null, { stabilization } = p.clip;
+    this.renderer!.panorama(slot, viewRotation(flat, stabilization, motion, slot.frameTime, media.fps), steadyAt(stabilization, p.clip.stepDamping, motion, slot.frameTime, media.fps), w, h);
     this.minimap.drawImage(main, 0, main.height - h, w, h, 0, 0, out.width, out.height);
   }
 

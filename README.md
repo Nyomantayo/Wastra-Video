@@ -30,7 +30,7 @@ Open `.insv` files straight from an Insta360 camera, then cut, add titles, music
 
 ### A channel logo that stays put
 
-In a 360° video, a logo can be pinned to one direction. When viewers look away, it stays behind, like a sign standing in the scene. **Coba 360** ("Try 360") plays the video while you drag to look around, just as viewers will.
+In a 360° video, a logo can be pinned to one direction. When viewers look away, it stays behind, like a sign standing in the scene. On a walk that bends, the front can turn with the path, so viewers always start out facing the way ahead. **Coba 360** ("Try 360") plays the video while you drag to look around, just as viewers will.
 
 <p align="center">
   <img src="docs/images/logo-stays-put.webp" alt="Animation: the view turns right while the logo stays in place and leaves the screen" width="100%">
@@ -132,7 +132,7 @@ RAM figures do not include Windows or the editor window.
 
 | | |
 |---|---|
-| **360° camera** | Automatic horizon leveling from gyro data, keyframes, ready-made moves, tiny planet |
+| **360° camera** | Automatic horizon leveling and shake removal from the camera's own sensors (rotation, rolling shutter, walking sway), keyframes, ready-made moves, tiny planet |
 | **Edit by text** | Cut pauses, filler words, or whole sentences by deleting their text |
 | **Smart tools** | Object tracking, face blurring, color correction, and auto edit |
 | **Text** | 52 font families, animated titles, text pinned to a spot in 360°, automatic captions in 5 styles, SRT files |

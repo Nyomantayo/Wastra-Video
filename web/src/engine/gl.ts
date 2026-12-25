@@ -44,6 +44,7 @@ export class Program {
       else if ('mat3' in v) gl.uniformMatrix3fv(loc, true, v.mat3 as number[]);
       else if (v.length === 2) gl.uniform2fv(loc, v as number[]);
       else if (v.length === 3) gl.uniform3fv(loc, v as number[]);
+      else if (v.length === 12) gl.uniform3fv(loc, v as number[]);
       else gl.uniform4fv(loc, v as number[]);
     }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

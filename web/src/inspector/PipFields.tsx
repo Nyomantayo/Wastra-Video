@@ -73,6 +73,7 @@ export function PipFields({ o, set }: { o: VideoOverlay; set: Set }) {
         <More>
           <Slider label="Kecepatan" value={Math.log2(o.speed)} min={-3} max={4} step={0.01} origin={0} format={{ show: (v) => `${(2 ** v).toFixed(2).replace('.', ',')}×`, parse: (n) => Math.log2(Math.max(0.1, n)) }} onChange={(v, f) => set({ speed: Math.round(Math.min(16, Math.max(0.1, 2 ** v)) * 100) / 100 }, f)} />
           <Slider label="Sudut membulat" value={o.radius} min={0} max={0.5} step={0.005} mul={200} unit="%" onChange={(radius, f) => set({ radius }, f)} />
+          {!o.chroma && <Slider label="Tepi lembut" value={o.softness} min={0} max={1} mul={100} unit="%" onChange={(softness, f) => set({ softness }, f)} />}
           <Slider label="Kejelasan" value={poseNow(o).opacity} min={0} max={1} mul={100} unit="%" onChange={(opacity, f) => putPose(o, { opacity }, f)} />
           <span className="label">Warna</span>
           <select className="field" aria-label="Filter warna video kecil" value={lookOf(o.grade)?.id ?? ''} onChange={(e) => set({ grade: Grade.parse(LOOKS[e.target.value]?.grade ?? {}) })}>{!lookOf(o.grade) && <option value="">Diatur sendiri</option>}{Object.entries(LOOKS).filter(([, l]) => !l.color).map(([id, l]) => <option key={id} value={id}>{l.label}</option>)}</select>

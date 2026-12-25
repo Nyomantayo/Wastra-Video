@@ -55,6 +55,8 @@ export interface FrameParams {
   lens: number;
   /** arah pandang -> badan kamera */
   rot: Mat3;
+  /** hasil steadyAt(): ayunan langkah dan rolling shutter */
+  steady?: readonly number[];
   /** tabel paralaks pada waktu ini (radian, 36 bin) */
   seamTable?: number[];
   /** hasil censorBlock() */
@@ -103,6 +105,7 @@ export function writeParams(out: Float32Array, frame: number, row: number, rows:
   p[101] = s.grade.shadows;
   p[102] = s.grade.fade;
   p[103] = f.mode === 'equirect' ? 0 : s.grade.vignette;
+  if (f.steady) p.set(f.steady, 108);
   if (f.censors) p.set(f.censors, 128);
   out.copyWithin(offset + plane, offset, offset + PARAM_W);
   out.copyWithin(offset + 2 * plane, offset, offset + PARAM_W);

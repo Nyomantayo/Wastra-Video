@@ -78,6 +78,25 @@ function drawImage(ctx: CanvasRenderingContext2D, o: ImageOverlay, W: number, H:
   ctx.drawImage(a.image, b.x, b.y, b.width, b.height);
   return b;
 }
+const masks = new Map<string, HTMLCanvasElement>();
+let soft: CanvasRenderingContext2D | null = null;
+/** Topeng tepi lembut, dengan rumus yang sama seperti compose_video di server/kernel/compose.cl. */
+function softMask(aspect: number, radius: number, softness: number): HTMLCanvasElement {
+  const key = `${aspect.toFixed(3)} ${radius.toFixed(3)} ${softness.toFixed(3)}`, had = masks.get(key);
+  if (had) return had;
+  const w = Math.round(aspect >= 1 ? 256 : 256 * aspect), h = Math.round(aspect >= 1 ? 256 / aspect : 256), c = document.createElement('canvas'), m = Math.min(w, h), r = radius * m, s = (softness * m) / 2;
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d')!, img = ctx.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const ex = Math.abs(x + 0.5 - w / 2) - w / 2 + r, ey = Math.abs(y + 0.5 - h / 2) - h / 2 + r;
+    const d = Math.hypot(Math.max(ex, 0), Math.max(ey, 0)) + Math.min(Math.max(ex, ey), 0) - r, v = Math.min(1, Math.max(0, -d / s));
+    img.data[(y * w + x) * 4 + 3] = Math.round(255 * v * v * (3 - 2 * v));
+  }
+  ctx.putImageData(img, 0, 0);
+  if (masks.size > 40) masks.clear();
+  masks.set(key, c);
+  return c;
+}
 function drawVideo(ctx: CanvasRenderingContext2D, o: VideoOverlay, W: number, H: number, t: number, tools: OverlayTools): Area {
   const b = frame(ctx, o, W, H, o.aspect);
   // Bingkai yang lebih besar dari kanvas digambar lebih kecil dulu, lalu diperbesar.
@@ -85,7 +104,14 @@ function drawVideo(ctx: CanvasRenderingContext2D, o: VideoOverlay, W: number, H:
   const picture = tools.inset(o, w, h, t);
   ctx.save();
   if (!o.chroma) ctx.clip();
-  if (picture) ctx.drawImage(picture, 0, picture.height - h, w, h, b.x, b.y, b.width, b.height);
+  if (picture && o.softness > 0 && !o.chroma) {
+    soft ??= document.createElement('canvas').getContext('2d')!;
+    soft.canvas.width = w; soft.canvas.height = h;
+    soft.drawImage(picture, 0, picture.height - h, w, h, 0, 0, w, h);
+    soft.globalCompositeOperation = 'destination-in';
+    soft.drawImage(softMask(o.aspect, o.radius, o.softness), 0, 0, w, h);
+    ctx.drawImage(soft.canvas, 0, 0, w, h, b.x, b.y, b.width, b.height);
+  } else if (picture) ctx.drawImage(picture, 0, picture.height - h, w, h, b.x, b.y, b.width, b.height);
   else { ctx.fillStyle = '#1d2425'; ctx.fillRect(b.x, b.y, b.width, b.height); }
   if (o.border && o.border.width > 0 && !o.chroma) {
     // Garis tepi berada di dalam bingkai: tebalnya digandakan karena separuh luarnya terpotong clip.

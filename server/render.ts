@@ -25,6 +25,7 @@ interface Piece { from: number; count: number; a: PlacedClip | null; b: PlacedCl
 export function pieces(project: Project): { list: Piece[]; frames: number } {
   const fps = exactFps(project.canvas.fps), list: Piece[] = [], layout = layoutClips(project.clips), yaw = fronts(project.clips);
   const s = layout.map((p) => Math.round(p.start * fps)), e = layout.map((p) => Math.round(p.end * fps));
+  const small = [...new Set(project.overlays.flatMap((o) => (o.type === 'video' ? [Math.round(o.start * fps), Math.ceil((o.start + o.duration) * fps - 1e-6)] : [])))].sort((x, y) => x - y);
   layout.forEach((p, k) => {
     const front: Piece['front'] = [yaw.get(layout[k - 1]?.clip.id ?? '') ?? 0, yaw.get(p.clip.id)!];
     const prev = layout[k - 1], lap = prev ? Math.max(0, e[k - 1]! - s[k]!) : 0;
@@ -32,7 +33,12 @@ export function pieces(project: Project): { list: Piece[]; frames: number } {
     const from = s[k]! + lap, to = k + 1 < layout.length ? Math.max(from, Math.min(s[k + 1]!, e[k]!)) : e[k]!;
     // Pengurang bintik melihat frame sebelumnya, jadi klip itu dibiarkan utuh supaya tidak berkedip di sambungan.
     const step = p.clip.denoise > 0 ? Infinity : Math.round(20 * fps);
-    for (let f = from; f < to; f += step) list.push({ from: f, count: Math.min(step, to - f), a: null, b: p, aFirst: 0, bFirst: f - s[k]!, front });
+    // Setiap video kecil membuka rekamannya sendiri di GPU. Dipotong di awal dan akhirnya, hanya yang sedang tampil yang dibuka; tanpa ini hasil 8K bisa kehabisan memori.
+    const cuts = p.clip.denoise > 0 ? [] : small.filter((f) => f > from && f < to);
+    for (const [i, f0] of [from, ...cuts].entries()) {
+      const end = cuts[i] ?? to;
+      for (let f = f0; f < end; f += step) list.push({ from: f, count: Math.min(step, end - f), a: null, b: p, aFirst: 0, bFirst: f - s[k]!, front });
+    }
   });
   return { list, frames: e.at(-1) ?? 0 };
 }
