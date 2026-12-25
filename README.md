@@ -29,7 +29,7 @@ Open `.insv` files straight from an Insta360 camera, then cut, add titles, music
 
 ### A channel logo that stays put
 
-In a 360° video, a logo can be pinned to one direction. When viewers look away, it stays behind, like a sign standing in the scene. **Coba 360** ("Try 360") shows exactly what they will see.
+In a 360° video, a logo can be pinned to one direction. When viewers look away, it stays behind, like a sign standing in the scene. **Coba 360** ("Try 360") plays the video while you drag to look around, just as viewers will.
 
 <p align="center">
   <img src="docs/images/logo-stays-put.webp" alt="Animation: the view turns right while the logo stays in place and leaves the screen" width="100%">
@@ -113,7 +113,7 @@ RAM figures do not include Windows or the editor window.
 
 - **Without an NVIDIA card**, the processor encodes the final video, so exports take longer. AMD and Intel graphics have not been tested.
 - **Without OpenCL**, videos cannot be exported. Updating the graphics driver usually fixes this.
-- **Disk space fills up quickly.** One minute of 8K footage from an X5 is about 1.2 GB, and the 8K export is roughly the same size. The app always keeps 5 GB free.
+- **Disk space fills up quickly.** One minute of 8K footage from an X5 is about 1.2 GB, and the 8K export is roughly the same size. The app always keeps 5 GB free. If your system drive is small, click the free-space figure at the top right of the home page to move everything to another drive.
 - **With every optional feature installed**, the app itself takes about 1.5 GB.
 
 ### Supported files
@@ -142,13 +142,14 @@ RAM figures do not include Windows or the editor window.
 | **Green screen** | Remove a green or blue background from overlaid clips |
 | **Nadir patch** | Hide your hand, selfie stick, or tripod with your logo |
 | **YouTube** | Thumbnail, title, description, chapters, and a checklist before exporting |
+| **Storage** | Keep projects, media, and exports on any drive, and move them later from inside the app |
 | **Quick convert** | `.insv` to 360° MP4, 360° ProRes, or flat MP4 for other apps |
 | **AI agents** | Claude and other agents can edit the same project through [MCP](docs/AI-AGENT.md) |
 
 ## Privacy and security
 
 - Footage, speech recognition, AI voices, and object tracking are processed on your PC. The internet is only used during installation.
-- Original footage is never changed or deleted. Deleted projects move to `workspace/trash/`.
+- Original footage is never changed or deleted. Deleted projects move to the `trash` folder in your storage location, which is `workspace/` by default.
 - If you ask an **AI agent** to edit, it looks at some frames of your video. Those frames are sent to the AI service you use.
 - The editor can only be opened from the PC it runs on. It has no password, so do not expose it to a network or the internet.
 
