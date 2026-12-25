@@ -8,11 +8,11 @@ import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { ffmpeg } from './ffmpeg.ts';
+import { ROOT, TOOLS } from './paths.ts';
 import { normalizeEnglish, normalizeIndonesian, splitSegments } from './tts-text.ts';
 
-const ROOT = path.resolve(import.meta.dirname, '../..');
-export const VENV_PYTHON = path.join(ROOT, '.venv', ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
-export const VOICES_DIR = path.join(ROOT, 'assets', 'voices');
+export const VENV_PYTHON = path.join(TOOLS, '.venv', ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
+export const VOICES_DIR = path.join(TOOLS, 'assets', 'voices');
 const WORKER = path.join(ROOT, 'scripts', 'tts_worker.py');
 const TMP = path.join(ROOT, '.cache', 'tts');
 const IDLE_MS = 5 * 60_000;

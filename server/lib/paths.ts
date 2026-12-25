@@ -4,6 +4,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+/** Tempat model, suara AI, dan Python yang diunduh. Bisa dipakai bersama oleh beberapa salinan kode lewat WASTRA_TOOLS. */
+export const TOOLS = process.env.WASTRA_TOOLS ? resolve(process.env.WASTRA_TOOLS) : ROOT;
 
 // ---------- tempat penyimpanan ----------
 /** Huruf drive dibuat besar hanya di sini, untuk ditampilkan. ROOT dibiarkan apa adanya: Node menganggap c:/ dan C:/ dua modul berbeda. */

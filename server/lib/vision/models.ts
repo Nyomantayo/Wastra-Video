@@ -2,10 +2,10 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { UserError } from '../errors.ts';
-import { ROOT } from '../paths.ts';
+import { TOOLS } from '../paths.ts';
 
-export const MODELS_DIR = join(ROOT, 'assets', 'models');
-export const PYTHON = join(ROOT, '.venv', ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
+export const MODELS_DIR = join(TOOLS, 'assets', 'models');
+export const PYTHON = join(TOOLS, '.venv', ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
 export const PACKAGES = ['numpy==2.5.5', 'onnxruntime==1.32.0', 'opencv-python-headless==5.1.0.95'];
 const HF = 'https://huggingface.co/opencv';
 export const MODELS = [
@@ -16,5 +16,5 @@ export const MODELS = [
 ];
 export const HINT = 'Fitur penglihatan (lacak objek, deteksi wajah) belum dipasang. Buka terminal di folder project lalu jalankan: npm run setup-vision (sekali saja, unduhan sekitar 190 MB).';
 
-export const visionReady = () => existsSync(PYTHON) && existsSync(join(ROOT, '.venv', process.platform === 'win32' ? 'Lib/site-packages/cv2' : 'lib')) && MODELS.every((m) => existsSync(join(MODELS_DIR, m.name)));
+export const visionReady = () => existsSync(PYTHON) && existsSync(join(TOOLS, '.venv', process.platform === 'win32' ? 'Lib/site-packages/cv2' : 'lib')) && MODELS.every((m) => existsSync(join(MODELS_DIR, m.name)));
 export function requireVision(): void { if (!visionReady()) throw new UserError(HINT, 503); }
