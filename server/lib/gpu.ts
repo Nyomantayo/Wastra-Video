@@ -15,10 +15,12 @@ export const gpu = (): Promise<Gpu> => (cached ??= (async () => {
   return { opencl, nvenc, cuda, name: nvenc ? 'NVIDIA NVENC' : 'CPU (x264)' };
 })());
 
+/** NVENC menolak gambar yang sangat kecil. */
+const TINY = 160;
 export type Quality = 'high' | 'medium' | 'small';
 /** Argumen encoder untuk segmen; tanpa B-frame supaya segmen bisa disambung tanpa encode ulang. */
 export async function encoderArgs(width: number, height: number, quality: Quality, fps: number): Promise<string[]> {
-  const { nvenc } = await gpu(), hevc = width > 4096, g = String(Math.round(fps * 2));
+  const nvenc = (await gpu()).nvenc && Math.min(width, height) >= TINY, hevc = width > 4096, g = String(Math.round(fps * 2));
   const color = ['-color_range', 'tv', '-colorspace', 'bt709', '-color_trc', 'bt709', '-color_primaries', 'bt709', '-pix_fmt', 'yuv420p'];
   // Batas atas bitrate: cukup untuk detail 360 yang rapat, tanpa file yang membengkak.
   const cap = `${Math.max(4, Math.round((width * height * fps * { high: 0.32, medium: 0.16, small: 0.07 }[quality] * (hevc ? 0.5 : 1)) / 1e6))}M`, limit = ['-maxrate', cap, '-bufsize', cap];
@@ -28,8 +30,8 @@ export async function encoderArgs(width: number, height: number, quality: Qualit
 }
 
 /** Encoder proxy preview: keyframe rapat supaya geser timeline terasa instan, bitrate dibatasi agar hemat disk. */
-export async function proxyArgs(width: number): Promise<string[]> {
-  const { nvenc } = await gpu(), rate = width > 1920 ? '16M' : '6M';
+export async function proxyArgs(width: number, shortest = width): Promise<string[]> {
+  const nvenc = (await gpu()).nvenc && shortest >= TINY, rate = width > 1920 ? '16M' : '6M';
   return [...(nvenc ? ['-c:v', 'h264_nvenc', '-preset', 'p5', '-rc', 'vbr', '-cq', '29', '-b:v', '0', '-spatial-aq', '1'] : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27']),
     '-maxrate', rate, '-bufsize', rate, '-g', '15', '-bf', '0', '-pix_fmt', 'yuv420p', '-color_range', 'tv', '-colorspace', 'bt709', '-color_trc', 'bt709', '-color_primaries', 'bt709'];
 }

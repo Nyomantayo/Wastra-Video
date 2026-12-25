@@ -7,7 +7,7 @@ import { MOTION_FILE } from '../shared/camera.ts';
 import { Clip, type Media, type MediaKind } from '../shared/project.ts';
 import type { SeamTrack } from './lib/calibrate.ts';
 import { UserError } from './lib/errors.ts';
-import { ffmpeg, ffmpegFrames, probe } from './lib/ffmpeg.ts';
+import { ffmpeg, ffmpegFrames, packetTimes, probe } from './lib/ffmpeg.ts';
 import { gpu, proxyArgs } from './lib/gpu.ts';
 import { exactFps, Graph } from './lib/graph.ts';
 import { readInsv } from './lib/insv.ts';
@@ -34,6 +34,22 @@ export function library() {
 
 interface Prepared { media: Media; prepare: () => Promise<void> }
 
+/** Rekaman HP dan layar sering berjarak frame tidak tetap. Pilih laju tetap yang cukup rapat untuk bagian tercepatnya. */
+export function steadyRate(avg: number, real: number): number {
+  const rate = real >= avg * 0.98 && real <= 240 ? real : [24, 25, 30, 60].find((r) => r >= avg * 0.98) ?? 120;
+  return avg <= 61 ? Math.min(60, rate) : Math.min(120, rate);
+}
+/** Filter yang membuat gambar sumber tegak dan utuh: garis TV disatukan, piksel persegi, ukuran genap. */
+export function squareUp(v: any, width: number, height: number): { deinterlace: string; shape: string; width: number; height: number } {
+  const [a, b] = String(v.sample_aspect_ratio ?? '1:1').split(':').map(Number), turned = [90, 270].includes(Math.abs(Number(v.side_data_list?.find((d: any) => d.rotation !== undefined)?.rotation ?? 0)));
+  const sar = a && b ? (turned ? b / a : a / b) : 1, even = (n: number) => Math.max(2, Math.floor(n / 2) * 2);
+  const w = even(sar > 1.001 ? Math.round(width * sar) : width), h = even(sar < 0.999 ? Math.round(height / sar) : height);
+  return {
+    width: w, height: h, deinterlace: ['tt', 'bb', 'tb', 'bt'].includes(v.field_order) ? 'bwdif=mode=send_frame:deint=interlaced' : '',
+    shape: Math.abs(sar - 1) > 0.001 ? `scale=${w}:${h}:flags=lanczos,setsar=1` : w !== width || h !== height ? `crop=${w}:${h}:0:0` : '',
+  };
+}
+
 const same = (a: string, b: string) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
 /** File yang ikut pindah bersama tempat penyimpanan tetap memakai id lamanya. */
 const movedId = (path: string, size: number) => (insideWorkspace(path) ? listMedia().find((m) => m.size === size && same(m.path, path))?.id : undefined);
@@ -54,16 +70,28 @@ async function identify(path: string, name: string, extra: Partial<Media>, force
   let [width, height] = [v?.width ?? 0, v?.height ?? 0];
   const rotation = Math.abs(Number(v?.side_data_list?.find((d: any) => d.rotation !== undefined)?.rotation ?? 0));
   if (rotation === 90 || rotation === 270) [width, height] = [height, width];
-  const [fn, fd] = String(v?.avg_frame_rate && v.avg_frame_rate !== '0/0' ? v.avg_frame_rate : v?.r_frame_rate ?? '0/1').split('/').map(Number);
-  const fps = kind === 'image' || !v ? 0 : fn! / (fd || 1) || 30;
+  let seconds = 0, fps = 0, frames = 0;
 
   if (ext === '.insv') {
     if (videos.length === 2 && videos[1].width === width && width === height) kind = 'insv';
     else throw new UserError('File .insv ini hanya berisi satu lensa. Kamera lama (ONE X/X2) menyimpan dua file terpisah yang belum didukung; ekspor dulu lewat Insta360 Studio ke MP4 360.');
   } else if (kind === 'video' && width >= 1920 && (width === height * 2 || v.side_data_list?.some((d: any) => /spherical/i.test(d.side_data_type)))) kind = 'equirect';
 
-  const seconds = Number(v?.duration ?? audio?.duration ?? info.format.duration ?? 0) || Number(info.format.duration) || 0;
-  const frames = fps ? Number(v.nb_frames) || Math.max(1, Math.floor(seconds * fps)) : 0;
+  if (v && kind !== 'image') {
+    const ratio = (x: unknown) => { const [n, d] = String(x ?? '').split('/').map(Number); return n! / d! || 0; };
+    const from = Number(info.format.start_time) || 0;
+    let avg = ratio(v.avg_frame_rate), real = ratio(v.r_frame_rate);
+    seconds = Number(v.duration ?? info.format.duration) || 0;
+    // Rekaman browser (WebM) tidak mencatat panjang maupun laju framenya, jadi dihitung dari isinya.
+    if (!seconds || !avg || avg > 250) {
+      const times = await packetTimes(path);
+      if (times.length) { seconds = Math.max(times.at(-1)! - from + 1 / 30, 1 / 30); avg = times.length / seconds; real = avg > 0.98 * real || real > 250 ? 0 : real; }
+    } else if (kind !== 'insv' && v.duration) seconds += Math.max(0, (Number(v.start_time) || 0) - from);
+    const even = Math.abs(real - avg) <= avg * 0.002;
+    fps = kind === 'insv' || even ? avg || 30 : steadyRate(avg, real);
+    frames = ((kind === 'insv' || even) && Number(v.nb_frames)) || Math.max(1, Math.floor(seconds * fps + 1e-6));
+  } else if (kind === 'audio') seconds = Number(audio.duration ?? info.format.duration) || Number(info.format.duration) || 0;
+  if (kind === 'video') ({ width, height } = squareUp(v, width, height));
   const media: Media = {
     id, name, kind, is360: kind === 'insv' || kind === 'equirect' || (kind === 'image' && width >= 3000 && width === height * 2), path, size: st.size,
     duration: fps ? frames / fps : kind === 'image' ? 0 : seconds, width, height, fps, frames,
@@ -102,6 +130,10 @@ async function prepare(m: Media, v: any, info: any): Promise<void> {
   const { cuda } = await gpu(), hw = cuda ? ['-hwaccel', 'cuda'] : [];
   const pc = v?.color_range === 'pc' || /^yuvj/.test(v?.pix_fmt ?? '');
   const tech: Tech = { fullRange: pc && m.kind !== 'image', colorFix: m.kind === 'image' ? '' : colorFix(v), density: m.width / (2 * Math.PI) };
+  if (m.kind === 'video') {
+    const [w, h] = [90, 270].includes(Math.abs(Number(v.side_data_list?.find((d: any) => d.rotation !== undefined)?.rotation ?? 0))) ? [v.height, v.width] : [v.width, v.height], q = squareUp(v, w, h);
+    Object.assign(tech, { deinterlace: q.deinterlace, shape: q.shape });
+  }
 
   if (m.kind === 'insv') {
     const insv = await readInsv(m.path);
@@ -126,7 +158,9 @@ async function prepare(m: Media, v: any, info: any): Promise<void> {
   if (m.hasAudio) {
     // Salin tanpa encode ulang bila sudah AAC; selain itu ubah ke AAC supaya semua browser bisa memutar.
     const a = (info.streams as any[]).find((s) => s.codec_type === 'audio');
-    await ffmpeg({ args: ['-i', m.path, '-vn', '-map', '0:a:0', ...(a.codec_name === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '224k', '-ar', '48000']), '-movflags', '+faststart', file('part.audio.m4a')] });
+    // Suara yang mulai belakangan diberi hening di depannya; tanpa ini suaranya maju dan bibir tidak cocok.
+    const late = (Number(a.start_time) || 0) - (Number(info.format.start_time) || 0) > 0.02;
+    await ffmpeg({ args: ['-i', m.path, '-vn', '-map', '0:a:0', ...(a.codec_name === 'aac' && !late ? ['-c:a', 'copy'] : ['-af', 'aresample=48000:async=1:first_pts=0', '-c:a', 'aac', '-b:a', '224k']), '-movflags', '+faststart', file('part.audio.m4a')] });
     await commit('audio.m4a');
     const RATE = 50, peaks: number[] = [];
     await ffmpegFrames({
@@ -145,7 +179,7 @@ async function prepare(m: Media, v: any, info: any): Promise<void> {
     writeFileSync(file('thumbs.json'), JSON.stringify({ count: 1, cols: 1, tileW: THUMB.tileW, tileH: THUMB.tileH, interval: 1 }));
   } else if (m.kind !== 'audio') {
     const base = m.progress, onProgress = (s: number) => report(base + (0.93 - base) * (s / Math.max(0.1, m.duration)));
-    const h264 = await proxyArgs(m.is360 ? 2880 : 1280);
+    const h264 = await proxyArgs(m.is360 ? 2880 : 1280, m.is360 ? 1440 : Math.min(m.width, m.height) * Math.min(1, 1280 / Math.max(m.width, m.height)));
     const tail = [...(m.hasAudio ? ['-c:a', 'copy'] : []), '-movflags', '+faststart', file('part.proxy.mp4')];
     if (m.is360) {
       const g = await Graph.create(2880, 1440, m.fps, m.frames);
@@ -155,10 +189,10 @@ async function prepare(m: Media, v: any, info: any): Promise<void> {
       const { args, input } = g.build(out, [...h264, ...(a >= 0 ? ['-map', `${a}:a`] : []), ...tail]);
       await ffmpeg({ args, input, cwd: ROOT, onProgress });
     } else {
-      const fix = tech.colorFix ? `${tech.colorFix},` : '';
+      const step = (f?: string) => (f ? `${f},` : '');
       await ffmpeg({
         args: [...hw, '-i', m.path, ...(m.hasAudio ? ['-i', file('audio.m4a')] : []), '-map', '0:v:0', ...(m.hasAudio ? ['-map', '1:a'] : []),
-          '-vf', `${fix}scale='if(gte(iw,ih),min(1280,iw),-2)':'if(gte(iw,ih),-2,min(1280,ih))':out_range=tv,fps=${exactFps(m.fps)},format=yuv420p`, ...h264, ...tail],
+          '-vf', `${step(tech.deinterlace)}fps=${exactFps(m.fps)}:start_time=0,${step(tech.shape)}${step(tech.colorFix)}scale='if(gte(iw,ih),min(1280,iw),-2)':'if(gte(iw,ih),-2,min(1280,ih))':out_range=tv,format=yuv420p`, ...h264, ...tail],
         onProgress,
       });
     }

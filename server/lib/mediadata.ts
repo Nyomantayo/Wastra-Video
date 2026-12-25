@@ -15,6 +15,9 @@ export interface Tech {
   fullRange: boolean;
   /** filter normalisasi warna untuk sumber non-BT.709 / HDR; kosong bila tidak perlu */
   colorFix: string;
+  /** video biasa: penyatu garis TV, dan filter supaya pikselnya persegi dan ukurannya genap */
+  deinterlace?: string;
+  shape?: string;
   /** piksel per radian di tengah lensa, untuk memilih supersampling */
   density: number;
 }

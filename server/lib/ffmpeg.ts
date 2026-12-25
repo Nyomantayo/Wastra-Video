@@ -86,13 +86,22 @@ export async function ffmpegFrames(o: { args: string[]; frameBytes: number; onFr
   });
 }
 
-export async function probe(file: string): Promise<any> {
-  const p = spawn(FFPROBE, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], { windowsHide: true });
+async function ffprobe(args: string[]): Promise<{ out: string; err: string; code: number | null }> {
+  const p = spawn(FFPROBE, ['-v', 'error', ...args], { windowsHide: true });
   track(p);
   let out = '', err = '';
   p.stdout.on('data', (d) => (out += d));
   p.stderr.on('data', (d) => (err += d));
   const code = await new Promise<number | null>((res, rej) => { p.on('error', rej); p.on('close', res); });
+  return { out, err, code };
+}
+/** Waktu tampil semua frame video, berurutan (detik). */
+export async function packetTimes(file: string): Promise<number[]> {
+  const { out } = await ffprobe(['-select_streams', 'v:0', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', file]);
+  return out.split(/[\r\n,]+/).map(Number.parseFloat).filter(Number.isFinite).sort((a, b) => a - b);
+}
+export async function probe(file: string): Promise<any> {
+  const { out, err, code } = await ffprobe(['-print_format', 'json', '-show_format', '-show_streams', file]);
   if (code !== 0) {
     console.error(`ffprobe ${file}:`, err.trim().slice(-400));
     throw new UserError('File rusak, belum tersalin utuh, atau bukan file media yang dikenali.');

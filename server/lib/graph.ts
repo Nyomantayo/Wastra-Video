@@ -124,7 +124,13 @@ export class Graph {
     const offset = (k: number) => Math.round((lead / this.fps - o.shifts[k]!) * 1e6);
 
     // ---- input ----
-    const seek = f0 > 0 ? ['-ss', ((f0 - 0.5) / srcFps).toFixed(6)] : [];
+    // Batasi pembacaan: tanpa ini FFmpeg bisa mendekode sisa rekaman 8K yang tidak dipakai.
+    const need = still ? 0 : sourceAt(clip, (begin + this.count - lead) / this.fps + Math.max(...o.shifts)) - f0 / srcFps + 0.5;
+    // Jarak antarframe rekaman HP dan layar tidak tetap, jadi filter fps menatanya dulu ke laju media: frame ke-n selalu detik n/srcFps.
+    // Pembacaan dimulai dari keyframe sebelumnya (noaccurate_seek) supaya frame yang sedang tampil pada titik mulai ikut terbaca.
+    // Dua lensa .insv berlaju tetap dan harus cocok dengan data gerakan, jadi framenya dihitung langsung.
+    const count = media.kind === 'insv', steady = count ? '' : `${tech.deinterlace ? `${tech.deinterlace},` : ''}fps=${rational(srcFps).join('/')}:round=near:start_time=0,trim=end_frame=${Math.ceil(Math.max(0.5, need) * srcFps)},${tech.shape ? `${tech.shape},` : ''}`;
+    const seek = f0 <= 0 ? [] : count ? ['-ss', ((f0 - 0.5) / srcFps).toFixed(6)] : ['-noaccurate_seek', '-ss', (f0 / srcFps).toFixed(6)];
     const source = draft ? mediaFile(media.id, 'proxy.mp4') : media.path;
     const streams: string[][] = o.shifts.map(() => []);
     if (still) {
@@ -134,12 +140,11 @@ export class Graph {
       const l = this.still(source, `${media.is360 ? '' : solid}scale=${even(media.width * k)}:${even(media.height * k)}:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=nv12`);
       this.fan(l, n).forEach((x, i) => streams[i]!.push(x));
     } else {
-      // Batasi pembacaan: tanpa ini FFmpeg bisa mendekode sisa rekaman 8K yang tidak dipakai.
-      const need = sourceAt(clip, (begin + this.count - lead) / this.fps + Math.max(...o.shifts)) - f0 / srcFps + 0.5;
-      const i = this.input(...(this.hw ? ['-hwaccel', 'cuda'] : []), ...seek, '-t', Math.max(0.5, need).toFixed(3), '-an', '-i', source);
+      // `-t` dihitung dari frame pertama yang terbaca, jadi setelah noaccurate_seek batasnya dipasang di filter.
+      const i = this.input(...(this.hw ? ['-hwaccel', 'cuda'] : []), ...seek, ...(count ? ['-t', Math.max(0.5, need).toFixed(3)] : []), '-an', '-i', source);
       for (const v of dual ? [0, 1] : [0]) {
         const l = this.label('src');
-        this.add(`[${i}:v:${v}]${tech.colorFix && !draft ? `${tech.colorFix},` : ''}format=nv12,settb=1/1000000[${l}]`);
+        this.add(`[${i}:v:${v}]${steady}${tech.colorFix && !draft ? `${tech.colorFix},` : ''}format=nv12,settb=1/1000000[${l}]`);
         this.fan(l, n).forEach((x, k) => {
           const t = this.label('tim');
           // start_time=0 menahan frame pertama bila videonya baru mulai di tengah potongan.
