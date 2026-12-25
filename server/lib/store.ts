@@ -1,0 +1,117 @@
+/** Penyimpanan proyek & daftar media sebagai file JSON biasa. */
+import { useFont } from './fonts.ts';
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { applyOps, createProject, newId, OpError, type OpInput } from '../../shared/ops.ts';
+import { CANVAS_PRESETS, Project, type CanvasPreset, type Media } from '../../shared/project.ts';
+import { projectDuration } from '../../shared/timeline.ts';
+import { UserError } from './errors.ts';
+import { publish } from './events.ts';
+import { DIR, WORKSPACE } from './paths.ts';
+
+/** Tulis lewat file sementara lalu rename, supaya listrik mati di tengah jalan tidak merusak proyek. */
+function writeJson(file: string, data: unknown): void {
+  writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 1));
+  renameSync(`${file}.tmp`, file);
+}
+
+// ---------- media ----------
+const MEDIA_FILE = join(WORKSPACE, 'media.json');
+const media = new Map<string, Media>((existsSync(MEDIA_FILE) ? (JSON.parse(readFileSync(MEDIA_FILE, 'utf8')) as Media[]) : []).map((m) => [m.id, m]));
+
+export const listMedia = () => [...media.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+export const findMedia = (id: string) => media.get(id);
+export function getMedia(id: string): Media {
+  const m = media.get(id);
+  if (!m) throw new UserError(`Media "${id}" tidak ditemukan`, 404);
+  return m;
+}
+export function saveMedia(m: Media, persist = true): Media {
+  media.set(m.id, m);
+  if (persist) writeJson(MEDIA_FILE, [...media.values()]);
+  publish('media', m);
+  return m;
+}
+export function removeMedia(id: string): void {
+  getMedia(id);
+  const used = listProjects().filter((p) => p.clips.some((c) => c.mediaId === id) || p.audio.some((a) => a.mediaId === id) || p.overlays.some((o) => o.type !== 'text' && o.mediaId === id));
+  if (used.length) throw new UserError(`Media masih dipakai di proyek: ${used.map((p) => p.name).join(', ')}`, 409);
+  media.delete(id);
+  writeJson(MEDIA_FILE, [...media.values()]);
+  publish('media-removed', { id });
+}
+
+// ---------- proyek ----------
+interface Entry { project: Project; undo: Project[]; redo: Project[] }
+const UNDO_LIMIT = 200;
+const projects = new Map<string, Entry>();
+for (const f of readdirSync(DIR.projects)) {
+  if (!f.endsWith('.json')) continue;
+  try {
+    const project = Project.parse(JSON.parse(readFileSync(join(DIR.projects, f), 'utf8')));
+    projects.set(project.id, { project, undo: [], redo: [] });
+  } catch (e) {
+    console.error(`Proyek ${f} dilewati karena rusak:`, (e as Error).message);
+  }
+}
+const entry = (id: string) => { const e = projects.get(id); if (!e) throw new UserError(`Proyek "${id}" tidak ditemukan`, 404); return e; };
+const view = (e: Entry) => ({ project: e.project, canUndo: e.undo.length > 0, canRedo: e.redo.length > 0 });
+export type ProjectView = ReturnType<typeof view>;
+
+const listProjects = () => [...projects.values()].map((e) => e.project);
+export const projectSummaries = () => listProjects().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((p) => ({
+  id: p.id, name: p.name, updatedAt: p.updatedAt, duration: projectDuration(p), clips: p.clips.length,
+  width: p.canvas.width, height: p.canvas.height, coverMediaId: p.clips[0]?.mediaId ?? null,
+}));
+export const getProject = (id: string) => view(entry(id));
+
+function commit(e: Entry, next: Project, origin?: string): ProjectView {
+  e.project = { ...next, rev: e.project.rev + 1, updatedAt: new Date().toISOString() };
+  writeJson(join(DIR.projects, `${e.project.id}.json`), e.project);
+  const v = view(e);
+  publish('project', { ...v, origin: origin ?? null });
+  publish('projects', projectSummaries());
+  return v;
+}
+export function addProject(name: string, preset?: string): ProjectView {
+  if (preset && !(preset in CANVAS_PRESETS)) throw new UserError(`preset tidak dikenal. Pilihan: ${Object.keys(CANVAS_PRESETS).join(', ')}`);
+  const size = CANVAS_PRESETS[(preset ?? 'landscape-1080') as CanvasPreset];
+  const e: Entry = { project: createProject(name, { width: size.width, height: size.height }), undo: [], redo: [] };
+  projects.set(e.project.id, e);
+  return commit(e, e.project);
+}
+export function duplicateProject(id: string): ProjectView {
+  const src = entry(id).project;
+  const e: Entry = { project: { ...structuredClone(src), id: newId('prj'), name: `${src.name} (salinan)`, rev: 0, createdAt: new Date().toISOString() }, undo: [], redo: [] };
+  projects.set(e.project.id, e);
+  return commit(e, e.project);
+}
+export function editProject(id: string, ops: OpInput[], origin?: string): ProjectView {
+  const e = entry(id);
+  for (const o of ops) {
+    const font = o.op === 'overlay.add' ? (o.overlay as { font?: string }).font : o.op === 'overlay.update' || o.op === 'captions.update' ? o.patch.font : undefined;
+    if (typeof font === 'string' && !useFont(font)) throw new UserError(`Font "${font}" tidak ada di komputer ini. Lihat daftarnya di GET /api/fonts.`);
+  }
+  let next: Project;
+  try { next = applyOps(e.project, ops, findMedia); } catch (err) {
+    if (err instanceof OpError || (err as Error).name === 'ZodError') throw new UserError((err as Error).message);
+    throw err;
+  }
+  e.undo.push(e.project);
+  if (e.undo.length > UNDO_LIMIT) e.undo.shift();
+  e.redo = [];
+  return commit(e, next, origin);
+}
+export function stepHistory(id: string, dir: 'undo' | 'redo', origin?: string): ProjectView {
+  const e = entry(id), from = e[dir], to = e[dir === 'undo' ? 'redo' : 'undo'];
+  const target = from.pop();
+  if (!target) throw new UserError(dir === 'undo' ? 'Tidak ada yang bisa di-undo' : 'Tidak ada yang bisa di-redo', 409);
+  to.push(e.project);
+  return commit(e, target, origin);
+}
+export function trashProject(id: string): void {
+  entry(id);
+  renameSync(join(DIR.projects, `${id}.json`), join(DIR.trash, `${id}-${Date.now()}.json`));
+  projects.delete(id);
+  publish('projects', projectSummaries());
+}

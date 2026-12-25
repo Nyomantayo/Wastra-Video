@@ -1,0 +1,203 @@
+/** Impor media: mengenali jenis file, lalu menyiapkan proxy, thumbnail, gelombang suara, dan data gerakan. */
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { basename, extname, join, resolve } from 'node:path';
+import { Worker } from 'node:worker_threads';
+import { Clip, type Media, type MediaKind } from '../shared/project.ts';
+import type { SeamTrack } from './lib/calibrate.ts';
+import { UserError } from './lib/errors.ts';
+import { ffmpeg, ffmpegFrames, probe } from './lib/ffmpeg.ts';
+import { gpu, proxyArgs } from './lib/gpu.ts';
+import { exactFps, Graph } from './lib/graph.ts';
+import { readInsv } from './lib/insv.ts';
+import { mediaDir, mediaFile, type Tech } from './lib/mediadata.ts';
+import { lensBlock, NEUTRAL_SEAM } from './lib/params.ts';
+import { DIR, DISK_RESERVE, freeBytes, ROOT } from './lib/paths.ts';
+import { computeMotion } from './lib/stabilize.ts';
+import { findMedia, listMedia, saveMedia } from './lib/store.ts';
+
+const VIDEO = ['.insv', '.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'], IMAGE = ['.jpg', '.jpeg', '.png', '.webp', '.bmp'], AUDIO = ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.flac', '.weba'];
+export const SUPPORTED = [...VIDEO, ...IMAGE, ...AUDIO];
+export const THUMB = { cols: 10, tileW: 192, tileH: 108, max: 60 };
+
+const kindOfName = (name: string): MediaKind => {
+  const e = extname(name).toLowerCase();
+  return e === '.insv' ? 'insv' : IMAGE.includes(e) ? 'image' : AUDIO.includes(e) ? 'audio' : 'video';
+};
+export function library() {
+  const known = new Map(listMedia().map((m) => [resolve(m.path).toLowerCase(), m.id]));
+  return [DIR.samples, DIR.inbox].filter(existsSync).flatMap((d) => readdirSync(d, { withFileTypes: true })
+    .filter((f) => f.isFile() && SUPPORTED.includes(extname(f.name).toLowerCase()))
+    .map((f) => { const path = join(d, f.name); return { path, name: f.name, size: statSync(path).size, kind: kindOfName(f.name), mediaId: known.get(resolve(path).toLowerCase()) ?? null }; }));
+}
+
+interface Prepared { media: Media; prepare: () => Promise<void> }
+
+async function identify(path: string, name: string, extra: Partial<Media>, force: boolean): Promise<Prepared> {
+  const st = statSync(path);
+  const id = `med_${createHash('sha1').update(`${resolve(path).toLowerCase()}|${st.size}|${Math.round(st.mtimeMs)}`).digest('hex').slice(0, 12)}`;
+  const old = findMedia(id);
+  if (old && old.status !== 'error' && !force) return { media: old, prepare: async () => {} };
+
+  const info = await probe(path), all = info.streams as any[];
+  const videos = all.filter((s) => s.codec_type === 'video' && !s.disposition?.attached_pic), audio = all.find((s) => s.codec_type === 'audio');
+  const v = videos[0], ext = extname(name).toLowerCase();
+  const still = v && (IMAGE.includes(ext) || (['mjpeg', 'png', 'webp', 'bmp'].includes(v.codec_name) && !(Number(info.format.duration) > 0.1)));
+  if (!v && !audio) throw new UserError('File ini tidak berisi video, gambar, atau suara yang dikenali.');
+
+  let kind: MediaKind = !v ? 'audio' : still ? 'image' : 'video';
+  let [width, height] = [v?.width ?? 0, v?.height ?? 0];
+  const rotation = Math.abs(Number(v?.side_data_list?.find((d: any) => d.rotation !== undefined)?.rotation ?? 0));
+  if (rotation === 90 || rotation === 270) [width, height] = [height, width];
+  const [fn, fd] = String(v?.avg_frame_rate && v.avg_frame_rate !== '0/0' ? v.avg_frame_rate : v?.r_frame_rate ?? '0/1').split('/').map(Number);
+  const fps = kind === 'image' || !v ? 0 : fn! / (fd || 1) || 30;
+
+  if (ext === '.insv') {
+    if (videos.length === 2 && videos[1].width === width && width === height) kind = 'insv';
+    else throw new UserError('File .insv ini hanya berisi satu lensa. Kamera lama (ONE X/X2) menyimpan dua file terpisah yang belum didukung; ekspor dulu lewat Insta360 Studio ke MP4 360.');
+  } else if (kind === 'video' && width >= 1920 && (width === height * 2 || v.side_data_list?.some((d: any) => /spherical/i.test(d.side_data_type)))) kind = 'equirect';
+
+  const seconds = Number(v?.duration ?? audio?.duration ?? info.format.duration ?? 0) || Number(info.format.duration) || 0;
+  const frames = fps ? Number(v.nb_frames) || Math.max(1, Math.floor(seconds * fps)) : 0;
+  const media: Media = {
+    id, name, kind, is360: kind === 'insv' || kind === 'equirect' || (kind === 'image' && width >= 3000 && width === height * 2), path, size: st.size,
+    duration: fps ? frames / fps : kind === 'image' ? 0 : seconds, width, height, fps, frames,
+    hasAudio: !!audio && kind !== 'image', hasMotion: false, camera: '', createdAt: new Date().toISOString(), status: 'processing', progress: 0, ...extra,
+  };
+  return { media, prepare: () => prepare(media, v, info) };
+}
+
+/** Normalisasi warna sumber ke BT.709 rentang terbatas. */
+function colorFix(v: any): string {
+  if (!v) return '';
+  if (['smpte2084', 'arib-std-b67'].includes(v.color_transfer)) return 'zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv';
+  const space = v.color_space && v.color_space !== 'unknown' ? v.color_space : v.height >= 720 ? 'bt709' : 'smpte170m';
+  if (space === 'bt709') return '';
+  return `scale=in_color_matrix=${space.startsWith('bt2020') ? 'bt2020' : 'bt601'}:out_color_matrix=bt709`;
+}
+
+async function prepare(m: Media, v: any, info: any): Promise<void> {
+  mkdirSync(mediaDir(m.id), { recursive: true });
+  if (freeBytes() < DISK_RESERVE) throw new UserError('Sisa disk kurang dari 5 GB. Kosongkan ruang dulu sebelum menambah media.', 507);
+  let last = 0;
+  const report = (p: number, force = false) => {
+    m.progress = Math.max(m.progress, Math.min(0.99, p));
+    if (force || Date.now() - last > 250) { last = Date.now(); saveMedia(m, false); }
+  };
+  const file = (n: string) => mediaFile(m.id, n);
+  /** Windows menolak menimpa file yang sedang dibaca (preview/ekspor), jadi dicoba beberapa kali. */
+  const commit = async (n: string) => {
+    for (let i = 0; ; i++) {
+      try { return renameSync(file(`part.${n}`), file(n)); } catch (e) {
+        if (i >= 15) throw new UserError(`File ${n} sedang dipakai preview atau ekspor. Tutup dulu, lalu coba siapkan ulang. (${(e as NodeJS.ErrnoException).code})`, 409);
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+  };
+  const { cuda } = await gpu(), hw = cuda ? ['-hwaccel', 'cuda'] : [];
+  const pc = v?.color_range === 'pc' || /^yuvj/.test(v?.pix_fmt ?? '');
+  const tech: Tech = { fullRange: pc && m.kind !== 'image', colorFix: m.kind === 'image' ? '' : colorFix(v), density: m.width / (2 * Math.PI) };
+
+  if (m.kind === 'insv') {
+    const insv = await readInsv(m.path);
+    if (!insv?.lenses) throw new UserError('Data kalibrasi lensa tidak ditemukan di file .insv ini. Pastikan filenya disalin utuh dari kamera, bukan hasil konversi.');
+    m.camera = insv.model;
+    const motion = computeMotion(insv, m.frames, exactFps(m.fps));
+    if (motion) { writeFileSync(file('motion.bin'), new Uint8Array(motion.buffer)); m.hasMotion = true; }
+    report(0.03, true);
+    // Bila penyetelan gagal (mis. gambar gelap total), kalibrasi pabrik tetap dipakai.
+    const seam = await new Promise<SeamTrack>((res, rej) => {
+      const w = new Worker(new URL('./lib/calibrate-worker.ts', import.meta.url), { workerData: { file: m.path, duration: m.duration } });
+      w.once('message', res); w.once('error', rej);
+    }).catch((e): SeamTrack => { console.error('Setel sambungan gagal, pakai kalibrasi pabrik:', e); return { ...NEUTRAL_SEAM, times: [0], tables: [NEUTRAL_SEAM.table], matches: 0 }; });
+    tech.seam = seam;
+    tech.lensA = lensBlock(insv, 0, seam);
+    tech.lensB = lensBlock(insv, 1, seam);
+    tech.density = (tech.lensA[1]! * m.width) / (tech.lensA[0]! + 1);
+    report(0.1, true);
+  }
+  writeFileSync(file('tech.json'), JSON.stringify(tech));
+
+  if (m.hasAudio) {
+    // Salin tanpa encode ulang bila sudah AAC; selain itu ubah ke AAC supaya semua browser bisa memutar.
+    const a = (info.streams as any[]).find((s) => s.codec_type === 'audio');
+    await ffmpeg({ args: ['-i', m.path, '-vn', '-map', '0:a:0', ...(a.codec_name === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '224k', '-ar', '48000']), '-movflags', '+faststart', file('part.audio.m4a')] });
+    await commit('audio.m4a');
+    const RATE = 50, peaks: number[] = [];
+    await ffmpegFrames({
+      args: ['-i', file('audio.m4a'), '-ac', '1', '-ar', '8000', '-f', 's16le', '-'], frameBytes: (8000 / RATE) * 2,
+      onFrame: (b) => { let p = 0; for (let i = 0; i < b.length; i += 2) p = Math.max(p, Math.abs(b.readInt16LE(i))); peaks.push(Math.round((p / 32768) * 1000) / 1000); },
+    });
+    writeFileSync(file('peaks.json'), JSON.stringify({ rate: RATE, peaks }));
+    if (m.kind === 'audio' && !m.duration) m.duration = peaks.length / RATE;
+  }
+
+  if (m.kind === 'image') {
+    await ffmpeg({ args: ['-i', m.path, '-frames:v', '1', '-vf', `scale='min(${m.is360 ? 4096 : 2560},iw)':-2:flags=lanczos`, '-update', '1', file('part.proxy.png')] });
+    await commit('proxy.png');
+    await ffmpeg({ args: ['-i', file('proxy.png'), '-frames:v', '1', '-vf', `${m.is360 ? 'crop=iw*0.45:ih*0.506,' : ''}scale=${THUMB.tileW}:${THUMB.tileH}:force_original_aspect_ratio=increase,crop=${THUMB.tileW}:${THUMB.tileH}`, '-update', '1', file('part.thumbs.jpg')] });
+    await commit('thumbs.jpg');
+    writeFileSync(file('thumbs.json'), JSON.stringify({ count: 1, cols: 1, tileW: THUMB.tileW, tileH: THUMB.tileH, interval: 1 }));
+  } else if (m.kind !== 'audio') {
+    const base = m.progress, onProgress = (s: number) => report(base + (0.93 - base) * (s / Math.max(0.1, m.duration)));
+    const h264 = await proxyArgs(m.is360 ? 2880 : 1280);
+    const tail = [...(m.hasAudio ? ['-c:a', 'copy'] : []), '-movflags', '+faststart', file('part.proxy.mp4')];
+    if (m.is360) {
+      const g = await Graph.create(2880, 1440, m.fps, m.frames);
+      const clip = Clip.parse({ id: 'p', mediaId: m.id, in: 0, out: m.duration, stabilization: 'off' });
+      const out = await g.clip({ canvas: { width: 2880, height: 1440, fps: 30, background: { type: 'color', color: '#000000' } } }, clip, m, 0, { mode: '360' });
+      const a = m.hasAudio ? g.input('-i', file('audio.m4a')) : -1;
+      const { args, input } = g.build(out, [...h264, ...(a >= 0 ? ['-map', `${a}:a`] : []), ...tail]);
+      await ffmpeg({ args, input, cwd: ROOT, onProgress });
+    } else {
+      const fix = tech.colorFix ? `${tech.colorFix},` : '';
+      await ffmpeg({
+        args: [...hw, '-i', m.path, ...(m.hasAudio ? ['-i', file('audio.m4a')] : []), '-map', '0:v:0', ...(m.hasAudio ? ['-map', '1:a'] : []),
+          '-vf', `${fix}scale='if(gte(iw,ih),min(1280,iw),-2)':'if(gte(iw,ih),-2,min(1280,ih))':out_range=tv,fps=${exactFps(m.fps)},format=yuv420p`, ...h264, ...tail],
+        onProgress,
+      });
+    }
+    await commit('proxy.mp4');
+    const count = Math.max(1, Math.min(THUMB.max, Math.ceil(m.duration))), interval = m.duration / count;
+    const crop = m.is360 ? 'crop=iw*0.45:ih*0.506,' : '';
+    await ffmpeg({
+      args: ['-i', file('proxy.mp4'), '-an', '-vf', `fps=1/${interval.toFixed(5)}:round=up,${crop}scale=${THUMB.tileW}:${THUMB.tileH}:force_original_aspect_ratio=increase:out_color_matrix=bt601:out_range=pc,crop=${THUMB.tileW}:${THUMB.tileH},tile=${THUMB.cols}x${Math.ceil(count / THUMB.cols)}`, '-frames:v', '1', '-q:v', '4', '-update', '1', file('part.thumbs.jpg')],
+    });
+    await commit('thumbs.jpg');
+    writeFileSync(file('thumbs.json'), JSON.stringify({ count, cols: THUMB.cols, tileW: THUMB.tileW, tileH: THUMB.tileH, interval }));
+  }
+}
+
+let chain: Promise<void> = Promise.resolve();
+/** Daftarkan file; penyiapan berjalan berurutan di latar belakang. `wait` menunggu sampai siap. */
+export async function importFile(path: string, o: { name?: string; transcript?: string; is360?: boolean; wait?: boolean; force?: boolean } = {}): Promise<Media> {
+  if (!existsSync(path) || !statSync(path).isFile()) throw new UserError(`File tidak ditemukan: ${path}`, 404);
+  const name = o.name ?? basename(path), ext = extname(path).toLowerCase();
+  if (ext === '.lrv') throw new UserError('File .lrv hanya pratinjau kecil dari kamera. Impor file .insv dengan nama yang sama untuk kualitas penuh.');
+  if (ext === '.insp') throw new UserError('Foto .insp belum bisa dibuka langsung. Ekspor dulu ke JPG 360 lewat aplikasi Insta360, lalu masukkan JPG-nya.');
+  if (!SUPPORTED.includes(ext)) throw new UserError(`Format ${ext || '(tanpa ekstensi)'} belum didukung. Yang bisa: ${SUPPORTED.join(' ')}`);
+  const { media, prepare: run } = await identify(path, name, { ...(o.transcript && { transcript: o.transcript }), ...(o.is360 !== undefined && { is360: o.is360 }) }, !!o.force);
+  if (media.status !== 'processing' || findMedia(media.id) === media) return media;
+  const before = findMedia(media.id);
+  saveMedia(media);
+  const task = async () => {
+    try { await run(); Object.assign(media, { status: 'ready', progress: 1 }); } catch (e) {
+      console.error(`Impor ${name} gagal:`, e);
+      // Penyiapan ulang yang gagal tidak boleh merusak media yang tadinya sehat: data lamanya masih lengkap.
+      Object.assign(media, before?.status === 'ready' ? { ...before, createdAt: media.createdAt } : { status: 'error', error: (e as Error).message });
+    }
+    saveMedia(media);
+  };
+  // Audio ringan, jadi tidak perlu antre di belakang video besar.
+  const done = media.kind === 'audio' ? task() : (chain = chain.then(task));
+  if (o.wait) { await done; if (findMedia(media.id)?.status === 'error') throw new UserError(media.error ?? 'Media gagal diproses'); }
+  return media;
+}
+
+/** Impor yang terputus karena server dimatikan dilanjutkan saat menyala lagi. */
+export function resumeImports(): void {
+  for (const m of listMedia()) if (m.status === 'processing') {
+    m.status = 'error'; m.error = 'Terputus';
+    if (existsSync(m.path)) void importFile(m.path, { name: m.name, transcript: m.transcript }).catch((e) => console.error(e));
+  }
+}

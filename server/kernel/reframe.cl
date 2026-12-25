@@ -1,0 +1,243 @@
+/*
+ * reframe.cl - inti render video 360 (dipanggil lewat filter FFmpeg program_opencl).
+ *
+ * Tiap piksel output diubah menjadi arah pandang, diputar oleh kamera + stabilisasi, lalu
+ * langsung diambil dari video sumber asli. Hanya ada satu kali resampling dari 8K ke hasil akhir.
+ *
+ * Input terakhir selalu "gambar parameter": format gbrpf32, lebar 256, satu baris per frame.
+ * Tata letaknya didefinisikan di server/lib/params.ts dan harus sama dengan konstanta di bawah.
+ * Kernel dijalankan sekali per plane (Y lalu UV) sehingga semua koordinat dinormalisasi.
+ */
+#define P_PROJ      0   /* 0 = perspektif umum, 1 = equirect, 2 = video biasa (datar) */
+#define P_RHALF     1   /* jari-jari proyeksi pada setengah sisi terpanjang */
+#define P_LENS      2   /* 0 = lurus (rectilinear) .. 1 = stereografik (tiny planet) */
+#define P_FULLRANGE 3
+#define P_SS        4   /* supersampling per sumbu */
+#define P_SEAM      5   /* setengah lebar blending sambungan (radian) */
+#define P_GAIN_A    6
+#define P_GAIN_B    7
+#define P_ROT       8   /* 9: arah pandang -> badan kamera */
+#define P_LENS_A   17   /* 19: xi fx fy cx cy k1 k2 k3 p1 p2 R[9] */
+#define P_LENS_B   36
+#define P_EXPOSURE 55
+#define P_CONTRAST 56
+#define P_SAT      57
+#define P_TEMP     58
+#define P_TINT     59
+#define P_FLATW    60   /* mode datar: bagian gambar yang tampil, satuan lebar gambar (flatView di shared/layers.ts) */
+#define P_FLATH    61
+#define P_CENSOR_N 62   /* jumlah area sensor */
+#define P_TABLE    64   /* 36 bin: koreksi paralaks sambungan (radian) */
+#define TABLE_N    36
+#define P_HIGHLIGHT 100
+#define P_SHADOW   101
+#define P_FADE     102
+#define P_VIGNETTE 103
+#define P_FLATX    104  /* pusat bagian itu dari tengah gambar, lalu cos dan sin kemiringannya */
+#define P_FLATY    105
+#define P_FLATC    106
+#define P_FLATS    107
+#define P_CENSOR   128  /* per area 8 angka: arah tengah xyz, arah kanan xyz, jari-jari (tan), bentuk 0 bulat / 1 kotak */
+
+__constant sampler_t LIN = CLK_NORMALIZED_COORDS_TRUE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_LINEAR;
+__constant sampler_t LINX = CLK_NORMALIZED_COORDS_TRUE | CLK_ADDRESS_REPEAT | CLK_FILTER_LINEAR;
+__constant sampler_t NEAR = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
+
+static float prm(__read_only image2d_t p, int i) { return read_imagef(p, NEAR, (int2)(i, 0)).x; }
+
+/* Catmull-Rom 4x4 lewat 9 sampel bilinear: tajam saat gambar diperbesar. */
+static float4 cubic(__read_only image2d_t img, sampler_t s, float2 uv) {
+    float2 sz = convert_float2(get_image_dim(img));
+    float2 p = uv * sz - 0.5f, f = p - floor(p), c = floor(p) + 0.5f;
+    float2 w0 = f * (-0.5f + f * (1.0f - 0.5f * f));
+    float2 w1 = 1.0f + f * f * (-2.5f + 1.5f * f);
+    float2 w2 = f * (0.5f + f * (2.0f - 1.5f * f));
+    float2 w3 = f * f * (-0.5f + 0.5f * f);
+    float2 w12 = w1 + w2, t0 = (c - 1.0f) / sz, t3 = (c + 2.0f) / sz, t12 = (c + w2 / w12) / sz;
+    float4 r = read_imagef(img, s, (float2)(t0.x, t0.y)) * (w0.x * w0.y)
+             + read_imagef(img, s, (float2)(t12.x, t0.y)) * (w12.x * w0.y)
+             + read_imagef(img, s, (float2)(t3.x, t0.y)) * (w3.x * w0.y)
+             + read_imagef(img, s, (float2)(t0.x, t12.y)) * (w0.x * w12.y)
+             + read_imagef(img, s, (float2)(t12.x, t12.y)) * (w12.x * w12.y)
+             + read_imagef(img, s, (float2)(t3.x, t12.y)) * (w3.x * w12.y)
+             + read_imagef(img, s, (float2)(t0.x, t3.y)) * (w0.x * w3.y)
+             + read_imagef(img, s, (float2)(t12.x, t3.y)) * (w12.x * w3.y)
+             + read_imagef(img, s, (float2)(t3.x, t3.y)) * (w3.x * w3.y);
+    return clamp(r, 0.0f, 1.0f);
+}
+
+/* Posisi output (piksel plane) -> arah pada kerangka layar (sebelum diputar kamera). */
+static float3 screen_ray(float2 px, float2 dim, float proj, float rhalf, float d) {
+    float3 v;
+    if (proj > 0.5f) {
+        float lon = (px.x / dim.x - 0.5f) * 2.0f * M_PI_F, lat = (px.y / dim.y - 0.5f) * M_PI_F;
+        v = (float3)(cos(lat) * sin(lon), sin(lat), cos(lat) * cos(lon));
+    } else {
+        float2 q = (px - 0.5f * dim) / (0.5f * max(dim.x, dim.y)) * rhalf;
+        float r = length(q), rr = r / (1.0f + d);
+        float th = asin(clamp(rr * d / sqrt(1.0f + rr * rr), -1.0f, 1.0f)) + atan(rr);
+        float s = r > 1e-7f ? sin(th) / r : 0.0f;
+        v = (float3)(q.x * s, q.y * s, cos(th));
+    }
+    return v;
+}
+static float3 turn(float3 v, const float *m) {
+    return (float3)(m[0] * v.x + m[1] * v.y + m[2] * v.z,
+                    m[3] * v.x + m[4] * v.y + m[5] * v.z,
+                    m[6] * v.x + m[7] * v.y + m[8] * v.z);
+}
+
+/*
+ * Sensor: bila arah v masuk salah satu area, v digeser ke titik di dalam kotak mosaiknya.
+ * Titik contoh s (0..1) disebar ke seluruh kotak, jadi warnanya rata-rata dan bukan satu piksel asli.
+ * Video datar memakai v = (posisi pada gambar sumber dalam pecahan lebar, 1) dan jarak lurus pada gambar.
+ */
+#define CENSOR_CELLS 3.5f
+static bool censor(float3 *v, float2 s, bool flat, __read_only image2d_t p) {
+    int n = (int)prm(p, P_CENSOR_N);
+    for (int i = 0; i < n; i++) {
+        int o = P_CENSOR + i * 8;
+        float3 c = (float3)(prm(p, o), prm(p, o + 1), prm(p, o + 2)), r = (float3)(prm(p, o + 3), prm(p, o + 4), prm(p, o + 5));
+        float3 shift = flat ? (float3)(c.x, c.y, 0.0f) : (float3)(0.0f), w = *v - shift;
+        c -= shift;
+        float size = prm(p, o + 6), front = dot(w, c);
+        if (front <= 0.01f) continue;
+        float3 u = cross(c, r);
+        float2 q = (float2)(dot(w, r), dot(w, u)) / front;
+        bool in = prm(p, o + 7) > 0.5f ? max(fabs(q.x), fabs(q.y)) < size : length(q) < size;
+        if (!in) continue;
+        float cell = size / CENSOR_CELLS;
+        q = (floor(q / cell + 0.5f) - 0.5f + s) * cell;
+        w = c + r * q.x + u * q.y;
+        *v = flat ? w + shift : normalize(w);
+        return true;
+    }
+    return false;
+}
+
+/* Model lensa omnidirectional (Mei): arah -> koordinat gambar ternormalisasi. */
+static float2 lens_uv(float3 b, const float *l) {
+    float3 p = (float3)(l[10] * b.x + l[11] * b.y + l[12] * b.z,
+                        l[13] * b.x + l[14] * b.y + l[15] * b.z,
+                        l[16] * b.x + l[17] * b.y + l[18] * b.z);
+    float2 q = p.xy / (p.z + l[0]);
+    float r2 = dot(q, q), k = 1.0f + r2 * (l[5] + r2 * (l[6] + r2 * l[7]));
+    float2 t = (float2)(2.0f * l[8] * q.x * q.y + l[9] * (r2 + 2.0f * q.x * q.x),
+                        l[8] * (r2 + 2.0f * q.y * q.y) + 2.0f * l[9] * q.x * q.y);
+    q = q * k + t;
+    return (float2)(q.x * l[1] + l[3], q.y * l[2] + l[4]);
+}
+
+/* Koreksi warna di ruang YUV, sama dengan shader preview di browser. */
+static float4 grade(float4 c, bool luma, float2 at, __read_only image2d_t p) {
+    float e = prm(p, P_EXPOSURE), k = prm(p, P_CONTRAST), fade = prm(p, P_FADE);
+    /* tepi menggelap: 0 di tengah, 1 di sudut; tidak dipakai untuk hasil 360 */
+    float edge = 1.0f - 0.8f * prm(p, P_VIGNETTE) * smoothstep(0.35f, 1.0f, length(at - 0.5f) * 1.41421356f);
+    bool full = prm(p, P_FULLRANGE) > 0.5f;
+    if (luma) {
+        float y = full ? c.x : (c.x - 16.0f / 255.0f) * (255.0f / 219.0f);
+        y = clamp((y * e - 0.5f) * k + 0.5f, 0.0f, 1.0f);
+        float sh = prm(p, P_SHADOW), hi = prm(p, P_HIGHLIGHT);
+        y += (sh > 0.0f ? 1.6f : 0.9f) * sh * y * (1.0f - y) * (1.0f - y);
+        y += (hi > 0.0f ? 0.9f : 1.6f) * hi * y * y * (1.0f - y);
+        y = (y * (1.0f - 0.2f * fade) + 0.1f * fade) * edge;
+        c.x = y * (219.0f / 255.0f) + 16.0f / 255.0f;
+    } else {
+        float2 uv = (c.xy - 128.0f / 255.0f) * (full ? 1.0f : 255.0f / 224.0f);
+        float t = prm(p, P_TEMP), g = prm(p, P_TINT);
+        uv = uv * (e * k * prm(p, P_SAT)) + (float2)(-0.06f * t + 0.03f * g, 0.06f * t + 0.03f * g);
+        uv *= (1.0f - 0.2f * fade) * edge;
+        c.xy = clamp(uv, -0.5f, 0.5f) * (224.0f / 255.0f) + 128.0f / 255.0f;
+    }
+    return c;
+}
+
+#define LOAD_VIEW                                                             \
+    int2 xy = (int2)(get_global_id(0), get_global_id(1));                     \
+    float2 dim = convert_float2(get_image_dim(dst));                          \
+    bool luma = get_image_channel_order(dst) == CLK_R;                        \
+    float m[9];                                                               \
+    for (int i = 0; i < 9; i++) m[i] = prm(par, P_ROT + i);                   \
+    float proj = prm(par, P_PROJ), rh = prm(par, P_RHALF), d = prm(par, P_LENS); \
+    int ss = (int)prm(par, P_SS);
+
+/* Sumber .insv: dua gambar fisheye asli. */
+__kernel void reframe_dual(__write_only image2d_t dst, unsigned int index,
+                           __read_only image2d_t imgA, __read_only image2d_t imgB,
+                           __read_only image2d_t par) {
+    LOAD_VIEW
+    float la[19], lb[19], tab[TABLE_N];
+    for (int i = 0; i < 19; i++) { la[i] = prm(par, P_LENS_A + i); lb[i] = prm(par, P_LENS_B + i); }
+    float seam = prm(par, P_SEAM), ga = prm(par, P_GAIN_A), gb = prm(par, P_GAIN_B);
+    float black = prm(par, P_FULLRANGE) > 0.5f ? 0.0f : 16.0f / 255.0f;
+    float3 probe = screen_ray(convert_float2(xy) + 0.5f, dim, proj, rh, d);
+    bool masked = censor(&probe, (float2)(0.5f), false, par);
+    if (masked) ss = 4;
+    float4 sum = (float4)(0.0f);
+    for (int sy = 0; sy < ss; sy++) for (int sx = 0; sx < ss; sx++) {
+        float2 sub = ((float2)(sx, sy) + 0.5f) / (float)ss;
+        float3 v = screen_ray(convert_float2(xy) + (masked ? 0.5f : sub), dim, proj, rh, d);
+        if (masked) censor(&v, sub, false, par);
+        float3 b = turn(v, m);
+        float th = acos(clamp(b.z, -1.0f, 1.0f)), off = th - 0.5f * M_PI_F;
+        /* geser halus di sekitar sambungan supaya objek dari kedua lensa bertemu */
+        float w = 1.0f - smoothstep(0.0f, 0.55f, fabs(off));
+        float warp = 0.0f;
+        if (w > 0.0f) {
+            float a = (atan2(b.y, b.x) / (2.0f * M_PI_F) + 1.0f) * TABLE_N;
+            int i0 = (int)floor(a);
+            warp = 0.5f * w * mix(prm(par, P_TABLE + i0 % TABLE_N), prm(par, P_TABLE + (i0 + 1) % TABLE_N), a - floor(a));
+        }
+        float2 dir = fast_length(b.xy) > 1e-6f ? normalize(b.xy) : (float2)(1.0f, 0.0f);
+        float wa = 1.0f - smoothstep(-seam, seam, off);
+        float4 c = (float4)(0.0f);
+        if (wa > 0.0f) {
+            float t = th - warp;
+            float2 uv = lens_uv((float3)(dir * sin(t), cos(t)), la);
+            float4 s = cubic(imgA, LIN, uv);
+            if (luma) s.x = (s.x - black) * ga + black;
+            c += s * wa;
+        }
+        if (wa < 1.0f) {
+            float t = th + warp;
+            float2 uv = lens_uv((float3)(dir * sin(t), cos(t)), lb);
+            float4 s = cubic(imgB, LIN, uv);
+            if (luma) s.x = (s.x - black) * gb + black;
+            c += s * (1.0f - wa);
+        }
+        sum += c;
+    }
+    write_imagef(dst, xy, grade(sum / (float)(ss * ss), luma, (convert_float2(xy) + 0.5f) / dim, par));
+}
+
+static float3 flat_ray(float2 q, float2 centre, float c, float s) { return (float3)(c * q.x - s * q.y + centre.x, s * q.x + c * q.y + centre.y, 1.0f); }
+
+/* Satu gambar sumber: equirect (video 360 yang sudah di-stitch) atau video/gambar biasa. */
+__kernel void reframe_single(__write_only image2d_t dst, unsigned int index,
+                             __read_only image2d_t img, __read_only image2d_t par) {
+    LOAD_VIEW
+    bool flat = proj > 1.5f;
+    float2 window = (float2)(prm(par, P_FLATW), prm(par, P_FLATH)), centre = (float2)(prm(par, P_FLATX), prm(par, P_FLATY));
+    float fc = prm(par, P_FLATC), fs = prm(par, P_FLATS);
+    /* posisi pada gambar datar memakai satuan pecahan lebar supaya area sensor tidak gepeng */
+    float tall = (float)get_image_height(img) / (float)get_image_width(img);
+    #define FLAT_RAY(px) flat_ray(((px) / dim - 0.5f) * window, centre, fc, fs)
+    float2 mid = convert_float2(xy) + 0.5f;
+    float3 probe = flat ? FLAT_RAY(mid) : screen_ray(mid, dim, proj, rh, d);
+    bool masked = censor(&probe, (float2)(0.5f), flat, par);
+    if (masked) ss = 4;
+    float4 sum = (float4)(0.0f);
+    for (int sy = 0; sy < ss; sy++) for (int sx = 0; sx < ss; sx++) {
+        float2 sub = ((float2)(sx, sy) + 0.5f) / (float)ss, px = convert_float2(xy) + (masked ? 0.5f : sub);
+        float3 v = flat ? FLAT_RAY(px) : screen_ray(px, dim, proj, rh, d);
+        if (masked) censor(&v, sub, flat, par);
+        if (flat) {
+            sum += cubic(img, LIN, (v.xy / v.z) / (float2)(1.0f, tall) + 0.5f);
+            continue;
+        }
+        float3 b = turn(v, m);
+        float2 uv = (float2)(atan2(b.x, b.z) / (2.0f * M_PI_F) + 0.5f, asin(clamp(b.y, -1.0f, 1.0f)) / M_PI_F + 0.5f);
+        sum += cubic(img, LINX, uv);
+    }
+    write_imagef(dst, xy, grade(sum / (float)(ss * ss), luma, mid / dim, par));
+}

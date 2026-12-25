@@ -1,0 +1,437 @@
+/**
+ * Penyusun filtergraph FFmpeg untuk satu potongan output.
+ * Setiap lapisan klip menghasilkan aliran yuv420p seukuran kanvas, fps tetap, mulai dari waktu 0.
+ */
+import { Clip, TRANSITIONS, type ChromaKey, type Fx, type Media, type Project } from '../../shared/project.ts';
+import { cameraAt, projectionRadius, viewRotation } from '../../shared/camera.ts';
+import { anchorAt, anchorPoint, censorBlock, censorsFor, clipBox, flatView } from '../../shared/layers.ts';
+import { clipDuration, fronts, layoutClips, overlayState, sourceAt } from '../../shared/timeline.ts';
+import { DEG, IDENTITY } from '../../shared/math.ts';
+import { seamAt } from './calibrate.ts';
+import { colorFile } from './luts.ts';
+import { findMedia } from './store.ts';
+import { mediaFile, motionOf, techOf } from './mediadata.ts';
+import { NEUTRAL_SEAM, PARAM_FRAME_FLOATS, PARAM_W, writeParams, writeRow, type FrameParams, type StaticParams } from './params.ts';
+import { captionStrip, coverImage, gradientImage, imageSprite, maskImage, scriptFile, textSprite } from './raster.ts';
+import { UserError } from './errors.ts';
+import { gpu } from './gpu.ts';
+
+/** 29.97 -> 30000/1001, dst. */
+export function rational(fps: number): [number, number] {
+  for (const n of [24, 30, 60, 120]) if (Math.abs(fps - (n * 1000) / 1001) < 0.005) return [n * 1000, 1001];
+  return Number.isInteger(fps) ? [fps, 1] : [Math.round(fps * 1000), 1000];
+}
+export const exactFps = (fps: number) => { const [n, d] = rational(fps); return n / d; };
+
+export type OutputMode = 'flat' | '360';
+export interface LayerOptions {
+  mode: OutputMode;
+  /** pakai proxy sebagai sumber (cepat, untuk cuplikan kecil) */
+  draft?: boolean;
+  /** arah depan klip 360 pada hasil 360 (lihat `fronts`); bawaan: arah pembuka kameranya */
+  front?: number;
+}
+
+/** Lebar layar melayang untuk teks & gambar pada hasil 360, derajat. */
+const PANO_SCREEN = 100;
+/** Kerapatan proxy panorama 2880 piksel, piksel per radian. */
+const PROXY_DENSITY = 2880 / (2 * Math.PI);
+/** Sebagian filter bisa menghilangkan tanda warna; tanpa tanda ini gambar bisa jadi pudar saat diubah ke JPG. */
+const TAGS = 'setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709';
+const even = (v: number) => Math.max(2, Math.round(v / 2) * 2);
+type TransitionType = Clip['transition']['type'];
+const anyFx = (f: Fx, pano: boolean) => f.blur + f.glow + f.split + f.grain + f.glitch + (pano ? 0 : f.shake) > 0;
+/** Transisi yang dihitung kernel sendiri; sisanya memakai xfade FFmpeg. Di permukaan bola, lingkaran dan zoom juga perlu kernel supaya tidak gepeng. */
+const ownTransition = (type: TransitionType, pano: boolean) => TRANSITIONS.indexOf(type) >= TRANSITIONS.indexOf('blur') || (pano && (type === 'circleopen' || type === 'zoomin'));
+const XFADE: Partial<Record<TransitionType, string>> = { dissolve: 'fade' };
+/** Warna hex -> YUV BT.709 rentang terbatas, 0..1. */
+function yuv(hex: string): [number, number, number] {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number], y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return [(16 + 219 * y) / 255, (128 + (224 * (b - y)) / 1.8556) / 255, (128 + (224 * (r - y)) / 1.5748) / 255];
+}
+/**
+ * Waktu output (mikrodetik) untuk frame sumber ke-n setelah f0. Kurva kecepatan didekati garis patah;
+ * filter setpts dan perhitungan rotasi memakai angka yang sama persis, jadi gambar dan stabilisasi tidak pernah selisih.
+ */
+export function retime(clip: Clip, srcFps: number, f0: number, seconds: number): { expr: string; at: (n: number) => number } {
+  const keys = clip.speedCurve;
+  if (!keys.length) { const c = Number((1e6 / (srcFps * clip.speed)).toFixed(6)); return { expr: `N*${c}`, at: (n) => Math.trunc(n * c) }; }
+  const last = Math.ceil(sourceAt({ ...clip, in: f0 / srcFps }, seconds) * srcFps) - f0 + 2;
+  const marks = new Set([0, last]), inner = keys.map((k) => k.t * srcFps - f0).filter((n) => n > 0 && n < last), edges = [0, ...inner, last];
+  const steps = Math.max(2, Math.min(24, Math.floor(240 / edges.length)));
+  for (let i = 1; i < edges.length; i++) for (let k = 1; k <= steps; k++) marks.add(Math.min(last, Math.round(edges[i - 1]! + ((edges[i]! - edges[i - 1]!) * k) / steps)));
+  const n = [...marks].sort((a, b) => a - b), at = n.map((x) => clipDuration({ ...clip, in: f0 / srcFps, out: (f0 + x) / srcFps }) * 1e6);
+  const bends: { n: number; d: number }[] = [];
+  let slope = 0;
+  for (let i = 0; i < n.length - 1; i++) {
+    const next = (at[i + 1]! - at[i]!) / (n[i + 1]! - n[i]!), d = Number((next - slope).toFixed(4));
+    if (Math.abs(d) > 1e-3) { bends.push({ n: n[i]!, d }); slope += d; }
+  }
+  return {
+    expr: bends.map((b) => (b.n ? `max(0,N-${b.n})*${b.d}` : `N*${b.d}`)).join('+').replace(/\+-/g, '+-'),
+    at: (x) => Math.trunc(bends.reduce((s, b) => s + (b.n ? Math.max(0, x - b.n) : x) * b.d, 0)),
+  };
+}
+
+interface LayerState { alpha: number; x: number; y: number; width: number; height: number; radius: number; border: number; color: [number, number, number]; turn?: number; yaw?: number; pitch?: number }
+type Row = (out: Float32Array, frame: number, row: number, rows: number, j: number) => void;
+
+export class Graph {
+  readonly inputs: string[][] = [];
+  readonly filters: string[] = [];
+  readonly width: number;
+  readonly height: number;
+  readonly fps: number;
+  readonly count: number;
+  private rows: Row[] = [];
+  private labels = 0;
+  private hw: boolean;
+
+  private constructor(width: number, height: number, fps: number, count: number, hw: boolean) {
+    this.width = width; this.height = height; this.fps = exactFps(fps); this.count = count; this.hw = hw;
+  }
+  static async create(width: number, height: number, fps: number, count: number): Promise<Graph> {
+    const g = await gpu();
+    if (!g.opencl) throw new UserError('GPU dengan OpenCL tidak terdeteksi, padahal dibutuhkan untuk render 360. Perbarui driver kartu grafis lalu nyalakan ulang aplikasi.', 503);
+    return new Graph(width, height, fps, count, g.cuda);
+  }
+  label(p = 'v') { return `${p}${this.labels++}`; }
+  input(...args: string[]) { this.inputs.push(args); return this.inputs.length - 1; }
+  add(f: string) { this.filters.push(f); }
+  private get rate() { const [n, d] = rational(this.fps); return `${n}/${d}`; }
+
+  /** Gambar diam sepanjang `count` frame. */
+  private still(file: string, filter = 'null', count = this.count): string {
+    const i = this.input('-i', file), o = this.label('img');
+    this.add(`[${i}:v]${filter},loop=loop=-1:size=1,setpts=N/(${this.rate})/TB,fps=${this.rate},trim=end_frame=${count}[${o}]`);
+    return o;
+  }
+
+  /**
+   * Gambar satu klip seukuran bw x bh tanpa latar, sebagai aliran nv12 di GPU.
+   * `first` = nomor frame output pertama sejak awal klip (negatif = klip belum mulai, frame pertamanya ditahan).
+   */
+  private picture(clip: Clip, media: Media, bw: number, bh: number, first: number, crop: [number, number], o: { pano: boolean; draft: boolean; shifts: number[]; under?: string; front?: number }): string[] {
+    const tech = techOf(media), motion = motionOf(media), { pano, draft } = o, still = media.kind === 'image';
+    const srcFps = still ? this.fps : exactFps(media.fps), dual = media.kind === 'insv' && !draft, n = o.shifts.length;
+    const lead = Math.max(0, -first), begin = Math.max(0, first);
+
+    // ---- pemetaan frame output -> frame sumber ----
+    const f0 = still ? 0 : Math.min(media.frames - 1, Math.max(0, Math.floor(sourceAt(clip, begin / this.fps) * srcFps + 1e-6)));
+    const time = retime(clip, srcFps, f0, (this.count - lead) / this.fps + 1);
+
+    /** mikrodetik yang ditambahkan ke waktu output: jeda sebelum mulai dikurangi geseran buram gerak */
+    const offset = (k: number) => Math.round((lead / this.fps - o.shifts[k]!) * 1e6);
+
+    // ---- input ----
+    const seek = f0 > 0 ? ['-ss', ((f0 - 0.5) / srcFps).toFixed(6)] : [];
+    const source = draft ? mediaFile(media.id, 'proxy.mp4') : media.path;
+    const streams: string[][] = o.shifts.map(() => []);
+    if (still) {
+      const big = Math.max(media.width, media.height), near = Math.min(1, ...clip.camera.map((c) => c.fov / 100)), k = Math.min(1, pano || media.is360 ? 1 : (2 * Math.max(bw / crop[0], bh / crop[1])) / near / big, 8192 / big);
+      // Bagian tembus pandang (logo PNG) diisi warna latar; tanpa ini tepinya bergerigi karena nv12 tidak punya alpha.
+      const [a, b, c] = [this.label('alf'), this.label('alf'), this.label('alf')], solid = `format=rgba,split[${a}][${b}];[${a}]drawbox=c=${(o.under ?? '#000000').replace('#', '0x')}@1:t=fill:replace=1[${c}];[${c}][${b}]overlay=format=rgb,`;
+      const l = this.still(source, `${media.is360 ? '' : solid}scale=${even(media.width * k)}:${even(media.height * k)}:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=nv12`);
+      this.fan(l, n).forEach((x, i) => streams[i]!.push(x));
+    } else {
+      // Batasi pembacaan: tanpa ini FFmpeg bisa mendekode sisa rekaman 8K yang tidak dipakai.
+      const need = sourceAt(clip, (begin + this.count - lead) / this.fps + Math.max(...o.shifts)) - f0 / srcFps + 0.5;
+      const i = this.input(...(this.hw ? ['-hwaccel', 'cuda'] : []), ...seek, '-t', Math.max(0.5, need).toFixed(3), '-an', '-i', source);
+      for (const v of dual ? [0, 1] : [0]) {
+        const l = this.label('src');
+        this.add(`[${i}:v:${v}]${tech.colorFix && !draft ? `${tech.colorFix},` : ''}format=nv12,settb=1/1000000[${l}]`);
+        this.fan(l, n).forEach((x, k) => {
+          const t = this.label('tim');
+          // start_time=0 menahan frame pertama bila videonya baru mulai di tengah potongan.
+          this.add(`[${x}]setpts='${time.expr}+${offset(k)}',fps=${this.rate}:round=near:start_time=0[${t}]`);
+          streams[k]!.push(t);
+        });
+      }
+    }
+
+    // ---- parameter per frame ----
+    const st: StaticParams = {
+      fullRange: draft ? false : tech.fullRange, seamWidth: 2.5, seam: tech.seam ?? NEUTRAL_SEAM,
+      lensA: tech.lensA, lensB: tech.lensB, grade: clip.grade,
+    };
+    const density = draft ? PROXY_DENSITY : media.kind === 'insv' ? tech.density : media.width / (2 * Math.PI), long = Math.max(bw, bh);
+    const front = o.front ?? cameraAt(clip.camera, clip.in).yaw;
+    return streams.map((sources, k) => {
+      const shift = o.shifts[k]!;
+      let cursor = 0;
+      const sourceFrame = (j: number) => {
+        while (Math.round(((time.at(cursor + 1) + offset(k)) * this.fps) / 1e6) <= j) cursor++;
+        return Math.min(media.frames - 1, f0 + cursor);
+      };
+      this.rows.push((out, frame, row, rows, jj) => {
+        const j = Math.max(0, jj - lead), idx = still ? 0 : sourceFrame(jj), tSrc = idx / srcFps, tCam = sourceAt(clip, (begin + j) / this.fps + shift);
+        let f: FrameParams;
+        const flat = media.is360 ? undefined : flatView(cameraAt(clip.camera, tCam), crop, media);
+        if (flat) f = { mode: 'flat', supersample: Math.max(1, Math.min(4, Math.ceil(((media.width * flat.w) / bw) * 0.8))), flat, rHalf: 1, lens: 0, rot: IDENTITY, censors: censorBlock(clip.censors, tCam, null, media.height / media.width) };
+        else {
+          const cam = pano ? { ...cameraAt([], 0), yaw: front } : cameraAt(clip.camera, tCam), rHalf = projectionRadius(cam.fov, cam.lens);
+          const ratio = pano ? density / (bw / (2 * Math.PI)) : (density * rHalf) / (long / 2);
+          f = {
+            mode: pano ? 'equirect' : 'view', supersample: Math.max(1, Math.min(4, Math.round(ratio))), rHalf, lens: cam.lens,
+            rot: viewRotation(cam, clip.stabilization, motion, tSrc, srcFps),
+            seamTable: dual && tech.seam ? seamAt(tech.seam, tSrc) : undefined,
+            censors: clip.censors.length ? censorBlock(clip.censors, tCam, viewRotation(cam, 'off', null, 0, 1)) : undefined,
+          };
+        }
+        writeParams(out, frame, row, rows, st, f);
+      });
+      const ups = sources.map((x) => this.up(x)), out = this.label('pic');
+      this.add(`${ups.map((l) => `[${l}]`).join('')}[par${this.rows.length - 1}]program_opencl=source=server/kernel/reframe.cl:kernel=${dual ? 'reframe_dual' : 'reframe_single'}:inputs=${ups.length + 1}:size=${bw}x${bh}[${out}]`);
+      return out;
+    });
+  }
+  private fan(l: string, n: number): string[] {
+    if (n === 1) return [l];
+    const out = Array.from({ length: n }, () => this.label('fan'));
+    this.add(`[${l}]split=${n}${out.map((x) => `[${x}]`).join('')}`);
+    return out;
+  }
+  private up(l: string) { const u = this.label('up'); this.add(`[${l}]hwupload[${u}]`); return u; }
+  private down(l: string) {
+    const o = this.label('cpu');
+    this.add(`[${l}]hwdownload,format=nv12,format=yuv420p,${TAGS},setsar=1[${o}]`);
+    return o;
+  }
+
+  /** Lapisan satu klip lengkap dengan latar, mulai dari frame ke-`first` sejak awal klip. */
+  async clip(project: Pick<Project, 'canvas'>, clip: Clip, media: Media, first: number, opt: LayerOptions): Promise<string> {
+    const W = this.width, H = this.height, pano = opt.mode === '360' && media.is360, draft = !!opt.draft && media.kind === 'insv';
+    // Video atau foto biasa di hasil 360 menjadi layar datar yang melayang di depan penonton, bukan ditarik mengelilingi bola.
+    if (opt.mode === '360' && !media.is360) return this.screen(project, clip, media, first, opt);
+    const box = clipBox(clip, media, W, H), bw = pano ? W : even(box.width), bh = pano ? H : even(box.height);
+    const full = bw >= W && bh >= H && clip.radius === 0 && clip.x === 0 && clip.y === 0;
+
+    // Buram gerak: rata-rata beberapa saat di dalam selang satu frame.
+    const span = clip.motionBlur / this.fps, moving = Math.max(clip.speed, ...clip.speedCurve.map((k) => k.speed)) * clip.motionBlur;
+    const subs = opt.draft || clip.motionBlur <= 0 || media.kind === 'image' ? 1 : Math.max(3, Math.min(bw > 4096 ? 4 : 8, Math.ceil(moving * 1.5))); // hasil 5.7K/8K dibatasi supaya memori GPU cukup
+    const layers = this.picture(clip, media, bw, bh, first, box.crop, { pano, draft, front: opt.front, shifts: Array.from({ length: subs }, (_, k) => (span * k) / subs), under: project.canvas.background.type === 'color' ? project.canvas.background.color : undefined });
+    let gpuFrame = layers[0]!;
+    if (subs > 1) {
+      gpuFrame = this.label('avg');
+      this.add(`${layers.map((l) => `[${l}]`).join('')}program_opencl=source=server/kernel/compose.cl:kernel=mean${subs}:inputs=${subs}:size=${bw}x${bh}[${gpuFrame}]`);
+    }
+    if (anyFx(clip.fx, pano)) gpuFrame = this.effects(gpuFrame, clip.fx, bw, bh, first, pano);
+    let cur = this.down(gpuFrame);
+    const colors = colorFile(clip.color);
+    if (colors) {
+      const o = this.label('lut');
+      this.add(`[${cur}]scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=gbrp10le,lut3d=file=${colors}:interp=trilinear,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,${TAGS}[${o}]`);
+      cur = o;
+    }
+    const finish = [
+      clip.denoise > 0 && `hqdn3d=${(5 * clip.denoise).toFixed(2)}:${(4 * clip.denoise).toFixed(2)}:${(7 * clip.denoise).toFixed(2)}:${(6 * clip.denoise).toFixed(2)}`,
+      clip.grade.sharpness > 0 && `unsharp=${bh > 1500 ? '7:7' : '5:5'}:${(1.4 * clip.grade.sharpness).toFixed(3)}:3:3:0`,
+    ].filter(Boolean);
+    if (finish.length) {
+      const o = this.label('fin');
+      this.add(`[${cur}]${[...finish, TAGS].join(',')}[${o}]`);
+      cur = o;
+    }
+    if (full || pano) return cur;
+
+    // ---- background ----
+    const bg = project.canvas.background;
+    let back = this.label('bg');
+    if (bg.type === 'blur') {
+      const [a, b] = this.fan(cur, 2) as [string, string], sw = even(W / 8), sh = even(H / 8);
+      cur = a;
+      this.add(`[${b}]scale=${sw}:${sh}:force_original_aspect_ratio=increase:flags=area,crop=${sw}:${sh},gblur=sigma=${(1 + bg.amount * Math.min(sw, sh) * 0.09).toFixed(2)}:steps=2,scale=${W}:${H}:flags=bicubic,lutyuv=y='(val-16)*0.8+16'[${back}]`);
+    } else back = await this.backdrop(bg);
+    if (clip.radius > 0) {
+      const mask = this.still(await maskImage(bw, bh, clip.radius), 'format=gray'), r = this.label('rnd');
+      this.add(`[${cur}][${mask}]alphamerge[${r}]`);
+      cur = r;
+    }
+    const o = this.label('cmp');
+    this.add(`[${back}][${cur}]overlay=x=${Math.round(W * (0.5 + clip.x) - bw / 2)}:y=${Math.round(H * (0.5 + clip.y) - bh / 2)}:shortest=1:format=yuv420,format=yuv420p[${o}]`);
+    return o;
+  }
+  /** Klip biasa di hasil 360: latar menyelimuti bola, gambarnya melayang di depan selebar layar teks. */
+  private async screen(project: Pick<Project, 'canvas'>, clip: Clip, media: Media, first: number, opt: LayerOptions): Promise<string> {
+    const vw = even(this.width * (PANO_SCREEN / 360) * 1.25), vh = even((vw * 9) / 16), bg = project.canvas.background;
+    const back = await this.backdrop(bg.type === 'blur' ? { type: 'color', color: '#101314' } : bg);
+    const box = clipBox({ ...clip, fit: 'contain' }, media, vw, vh), bw = even(box.width), bh = even(box.height), g = new Graph(bw, bh, this.fps, this.count, this.hw);
+    // Gambarnya disusun seperti video biasa, jadi warna, efek, dan gerakannya tetap sama.
+    g.share(this);
+    const flat = await g.clip({ canvas: project.canvas }, { ...clip, fit: 'cover', scale: 1, x: 0, y: 0, radius: 0 }, media, first, { ...opt, mode: 'flat' });
+    this.labels = g.labels;
+    const cx = (0.5 + clip.x) * vw, cy = (0.5 + clip.y) * vh;
+    const out = this.layer(this.up(this.nv12(back)), 'compose_video', [this.up(this.nv12(flat))], () => ({ alpha: 1, x: cx - box.width / 2, y: cy - box.height / 2, width: box.width, height: box.height, radius: clip.radius * Math.min(box.width, box.height), border: 0, color: [0, 0, 0] }), { pano: true, vw, vh, t0: 0 });
+    return this.down(out);
+  }
+  /** Menulis ke susunan filter graph lain dengan ukuran kanvas sendiri. */
+  private share(other: Graph) {
+    Object.assign(this, { inputs: other.inputs, filters: other.filters, rows: other.rows, labels: other.labels });
+  }
+  private effects(frame: string, fx: Fx, w: number, h: number, first: number, pano: boolean): string {
+    this.rows.push((out, f, row, rows, j) => {
+      const n = first + j;
+      writeRow(out, f, row, rows, [pano ? 1 : 0, w / h, fx.blur, fx.glow, fx.split, fx.grain, fx.glitch, fx.shake, Math.max(0, n / this.fps), Math.max(0, n)]);
+    });
+    const o = this.label('efk');
+    this.add(`[${frame}][par${this.rows.length - 1}]program_opencl=source=server/kernel/effects.cl:kernel=fx:inputs=2:size=${w}x${h}[${o}]`);
+    return o;
+  }
+  /** Perpindahan dari a ke b sepanjang graph ini. */
+  transition(a: string, b: string, type: TransitionType, pano: boolean): string {
+    const o = this.label('xf');
+    if (!ownTransition(type, pano)) {
+      this.add(`[${a}]settb=1/1000000[${o}a];[${b}]settb=1/1000000[${o}b];[${o}a][${o}b]xfade=transition=${XFADE[type] ?? type}:duration=${(this.count / this.fps).toFixed(6)}:offset=0,format=yuv420p[${o}]`);
+      return o;
+    }
+    const kind = TRANSITIONS.indexOf(type);
+    this.rows.push((out, f, row, rows, j) => writeRow(out, f, row, rows, [pano ? 1 : 0, this.width / this.height, kind, j / this.count]));
+    this.add(`${[a, b].map((x) => `[${this.up(this.nv12(x))}]`).join('')}[par${this.rows.length - 1}]program_opencl=source=server/kernel/effects.cl:kernel=transition:inputs=3:size=${this.width}x${this.height}[${o}]`);
+    return this.down(o);
+  }
+  private async backgroundImage(id: string): Promise<string> {
+    const m = findMedia(id);
+    if (!m || m.kind !== 'image') throw new UserError('Gambar background tidak ditemukan di media');
+    return coverImage(m.path, this.width, this.height);
+  }
+
+  private async backdrop(bg: Project['canvas']['background']): Promise<string> {
+    const W = this.width, H = this.height;
+    const file = bg.type === 'image' ? await this.backgroundImage(bg.mediaId)
+      : bg.type === 'gradient' ? await gradientImage(bg.from, bg.to, bg.angle, W, H)
+        : await gradientImage(bg.type === 'color' ? bg.color : '#000000', bg.type === 'color' ? bg.color : '#000000', 180, W, H);
+    return this.still(file, `scale=${W}:${H}:out_color_matrix=bt709:out_range=tv,format=yuv420p`);
+  }
+  /** Layar kosong berisi background saja (proyek tanpa klip). */
+  blank(project: Pick<Project, 'canvas'>): Promise<string> { return this.backdrop(project.canvas.background); }
+
+  /** Teks, gambar, video kecil, dan teks otomatis di atas video. `t0` = waktu timeline frame pertama potongan ini. */
+  async overlays(base: string, project: Pick<Project, 'overlays' | 'captions' | 'clips'>, t0: number, opt: LayerOptions): Promise<string> {
+    const t1 = t0 + this.count / this.fps, pano = opt.mode === '360', layout = layoutClips(project.clips), front = fronts(project.clips);
+    // Pada hasil 360, lapisan berada di layar selebar 100 derajat tepat di depan penonton.
+    const vw = pano ? even(this.width * (PANO_SCREEN / 360) * 1.25) : this.width, vh = pano ? even((vw * 9) / 16) : this.height;
+    const shown = project.overlays.filter((o) => o.start < t1 - 0.5 / this.fps && o.start + o.duration > t0 + 0.5 / this.fps);
+    const captions = project.captions.visible ? project.captions.items.filter((c) => c.start < t1 && c.end > t0) : [];
+    if (!shown.length && !captions.length) return base;
+    let cur = this.up(this.nv12(base));
+
+    for (const o of shown) {
+      // Yang diperbesar lewat titik gerak digambar sebesar ukuran terbesarnya supaya tetap tajam.
+      const top = Math.min(4, Math.max(1, ...o.keys.map((k) => k.scale)));
+      let x: number, y: number, width: number, height: number, kernel: string, inputs: string[], border = 0, color: [number, number, number] = [0, 0, 0], radius = 0;
+      if (o.type === 'video') {
+        const m = findMedia(o.mediaId);
+        if (!m || m.status !== 'ready') throw new UserError(`Video kecil "${m?.name ?? o.mediaId}" belum siap`);
+        width = o.width * vw; height = width / o.aspect; x = o.x * vw - width / 2; y = o.y * vh - height / 2;
+        radius = o.radius * Math.min(width, height); border = (o.border?.width ?? 0) * Math.min(width, height); color = yuv(o.border?.color ?? '#ffffff');
+        const clip: Clip = {
+          ...Clip.parse({ id: o.id, mediaId: o.mediaId, in: o.in, out: Math.min(m.duration, o.in + o.duration * o.speed), speed: o.speed, camera: o.camera, stabilization: o.stabilization, grade: o.grade }),
+          censors: censorsFor(project.clips, o.mediaId),
+        };
+        // Bingkai kecil tidak butuh detail 8K: proxy panorama sudah lebih rapat dari layarnya, dan jauh lebih ringan.
+        const wide = Math.min(...(o.camera.length ? o.camera : [cameraAt([], 0)]).map((k) => projectionRadius(k.fov, k.lens))), small = (Math.max(width, height) / 2 / wide) * 1.15 < PROXY_DENSITY;
+        const fine = Math.min(top, 1920 / Math.max(width, height)), bw = even(width * Math.max(1, fine)), bh = even(height * Math.max(1, fine)), first = Math.round((t0 - o.start) * this.fps);
+        inputs = this.picture(clip, m, bw, bh, first, clipBox({ scale: 1, fit: 'cover' }, m, bw, bh).crop, { pano: false, draft: m.kind === 'insv' && (!!opt.draft || small), shifts: [0] });
+        kernel = 'compose_video';
+        if (o.chroma) { inputs = this.keyed(inputs[0]!, o.chroma); kernel = 'compose_sprite'; }
+      } else {
+        const k = Math.min(top, 6000 / vw), s = o.type === 'text' ? await textSprite(o, vw * k, vh * k) : await imageSprite(o, this.imagePath(o.mediaId), vw * k, vh * k);
+        x = s.x / k; y = s.y / k; width = s.width / k; height = s.height / k;
+        inputs = this.sprite(['-i', s.file]);
+        kernel = 'compose_sprite';
+      }
+      cur = this.layer(cur, kernel, inputs, (t) => {
+        const s = overlayState(o, t), k = s.scale;
+        const box = { x: x + (width * (1 - k)) / 2 + s.dx * vh + (s.pose.x - o.x) * vw, y: y + (height * (1 - k)) / 2 + s.dy * vh + (s.pose.y - o.y) * vh, width: width * k, height: height * k, radius: radius * k, border: border * k, color, turn: s.pose.rotation };
+        if (!o.anchor || !s.visible) return { alpha: s.alpha, ...box };
+        if (pano) {
+          const at = anchorAt(o, layout, t);
+          return at ? { alpha: s.alpha, ...box, yaw: at.yaw - front.get(at.clip.id)!, pitch: at.pitch } : { alpha: 0, ...box };
+        }
+        const at = anchorPoint(o, layout, t, findMedia, vw, vh)!;
+        return at.visible ? { alpha: s.alpha, ...box, x: box.x + at.x - vw / 2, y: box.y + at.y - vh / 2 } : { alpha: 0, ...box };
+      }, { pano, vw, vh, t0 });
+    }
+
+    if (captions.length) {
+      const strip = await captionStrip(project.captions, captions, t0, t1, vw, vh);
+      cur = this.layer(cur, 'compose_sprite', this.sprite(['-f', 'concat', '-safe', '0', '-i', strip.file]), () => ({ alpha: 1, x: 0, y: strip.y, width: vw, height: strip.height, radius: 0, border: 0, color: [0, 0, 0] }), { pano, vw, vh, t0 });
+    }
+    return this.down(cur);
+  }
+  private nv12(l: string) { const o = this.label('nv'); this.add(`[${l}]format=nv12[${o}]`); return o; }
+  /**
+   * Gambar bertransparansi -> [warna (sudah dikali alfa), alfa] di GPU. Frame terakhirnya ditahan sampai video dasar selesai.
+   * Satuan waktunya wajib sama dengan video dasar (1/fps): program_opencl mengeluarkan frame untuk setiap waktu dari SEMUA
+   * masukannya, jadi waktu yang tidak sejajar akan menambah frame liar dan merusak tempo hasil.
+   */
+  private sprite(input: string[]): string[] {
+    const i = this.input(...input), a = this.label('rgb'), b = this.label('alf'), c = this.label('col'), d = this.label('msk');
+    this.add(`[${i}:v]format=gbrap,split[${a}][${b}]`);
+    this.add(`[${a}]premultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv,format=nv12[${c}]`);
+    this.add(`[${b}]colorchannelmixer=rr=0:ra=1:gg=0:ga=1:bb=0:ba=1,format=gbrp[${d}]`);
+    return [c, d].map((x) => { const l = this.label('spr'); this.add(`[${this.up(x)}]fps=${this.rate}:round=near:start_time=0[${l}]`); return l; });
+  }
+  /** Layar hijau: video kecil di GPU -> [warna, alfa] seperti gambar bertransparansi. */
+  private keyed(frame: string, c: ChromaKey): string[] {
+    const cpu = this.label('key'), a = this.label('rgb'), b = this.label('alf'), col = this.label('col'), msk = this.label('msk');
+    const [y, u, v] = yuv(c.color).map((n) => Math.round(n * 255).toString(16).padStart(2, '0')), n = parseInt(c.color.slice(1), 16), blue = (n & 255) > ((n >> 8) & 255);
+    this.add(`[${frame}]hwdownload,format=nv12,format=yuva420p,${TAGS},chromakey=color=0x${y}${u}${v}:yuv=1:similarity=${c.similarity}:blend=${c.blend}[${cpu}]`);
+    this.add(`[${cpu}]scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=gbrap,despill=type=${blue ? 'blue' : 'green'}:mix=0.5:expand=0:${blue ? 'green=0:blue' : 'green'}=${-c.spill},split[${a}][${b}]`);
+    this.add(`[${a}]premultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv,format=nv12[${col}]`);
+    this.add(`[${b}]colorchannelmixer=rr=0:ra=1:gg=0:ga=1:bb=0:ba=1,format=gbrp[${msk}]`);
+    return [col, msk].map((x) => this.up(x));
+  }
+  private layer(base: string, kernel: string, inputs: string[], at: (t: number) => LayerState, v: { pano: boolean; vw: number; vh: number; t0: number }): string {
+    this.rows.push((out, frame, row, rows, j) => {
+      const s = at(v.t0 + j / this.fps), yaw = (s.yaw ?? 0) * DEG, pitch = (s.pitch ?? 0) * DEG;
+      writeRow(out, frame, row, rows, [
+        v.pano ? 1 : 0, s.alpha, s.x, s.y, s.width, s.height, v.vw, v.vh, s.radius, s.border, ...s.color,
+        Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch), Math.cos(yaw), 0, -Math.sin(yaw), Math.tan((PANO_SCREEN / 2) * DEG),
+        Math.cos((s.turn ?? 0) * DEG), Math.sin((s.turn ?? 0) * DEG),
+      ]);
+    });
+    const o = this.label('lay');
+    this.add(`[${base}]${inputs.map((l) => `[${l}]`).join('')}[par${this.rows.length - 1}]program_opencl=source=server/kernel/compose.cl:kernel=${kernel}:inputs=${inputs.length + 2}:size=${this.width}x${this.height}[${o}]`);
+    return o;
+  }
+  private imagePath(id: string): string {
+    const m = findMedia(id);
+    if (!m) throw new UserError(`Gambar overlay "${id}" tidak ditemukan`);
+    return m.path;
+  }
+
+  /** Satu frame sebagai JPEG. Berkas JPEG selalu memakai matriks warna BT.601 penuh; tanpa konversi ini merahnya menggelap. */
+  jpeg(out: string, quality: number, full = false): ReturnType<Graph['build']> {
+    const l = this.label('jpg'), px = full ? 'yuvj444p' : 'yuvj420p';
+    this.add(`[${out}]scale=in_color_matrix=bt709:in_range=tv:out_color_matrix=bt601:out_range=pc:flags=accurate_rnd+full_chroma_int,format=${px}[${l}]`);
+    return this.build(l, ['-pix_fmt', px, '-color_range', 'pc', '-c:v', 'mjpeg', '-q:v', String(quality), '-f', 'image2pipe', 'pipe:1']);
+  }
+  /** Argumen FFmpeg lengkap + aliran parameter untuk stdin. */
+  build(out: string, encode: string[]): { args: string[]; input: Iterable<Uint8Array> | undefined } {
+    const filters = [...this.filters], inputs = [...this.inputs], n = this.rows.length;
+    if (n) {
+      const i = inputs.length;
+      inputs.push(['-f', 'rawvideo', '-pix_fmt', 'gbrpf32le', '-s', `${PARAM_W}x${n}`, '-r', this.rate, '-i', 'pipe:0']);
+      if (n === 1) filters.unshift(`[${i}:v]hwupload[par0]`);
+      else {
+        filters.unshift(`[${i}:v]split=${n}${this.rows.map((_, r) => `[pp${r}]`).join('')}`,
+          ...this.rows.map((_, r) => `[pp${r}]crop=${PARAM_W}:1:0:${r}:exact=1,hwupload[par${r}]`));
+      }
+    }
+    // Windows membatasi panjang perintah (32 ribu huruf), jadi susunan filter yang panjang dibaca FFmpeg dari file.
+    const script = filters.join(';'), long = script.length > 6000;
+    return {
+      args: ['-init_hw_device', 'opencl=ocl', '-filter_hw_device', 'ocl', '-filter_complex_threads', '4', ...inputs.flat(), ...(long ? ['-/filter_complex', scriptFile(script)] : ['-filter_complex', script]), '-map', `[${out}]`, '-frames:v', String(this.count), ...encode],
+      input: n ? this.params() : undefined,
+    };
+  }
+  private *params(): Generator<Uint8Array> {
+    const n = this.rows.length, BATCH = 32;
+    for (let j = 0; j < this.count; j += BATCH) {
+      const c = Math.min(BATCH, this.count - j), buf = new Float32Array(c * n * PARAM_FRAME_FLOATS);
+      for (let k = 0; k < c; k++) this.rows.forEach((w, r) => w(buf, k, r, n, j + k));
+      yield new Uint8Array(buf.buffer);
+    }
+  }
+}
