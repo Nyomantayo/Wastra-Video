@@ -53,7 +53,7 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 ## Render
 | | |
 |---|---|
-| `POST /api/projects/:id/export` `{ quality: 'high'\|'medium'\|'small', mode: 'flat'\|'360', scale?: 0.5\|1\|2, width?: 3840\|5760\|7680 }` | Balas `Job`, dengan `result.loudness` setelah selesai. `360` = equirect selebar `width` (bawaan 3840) + metadata spherical. Arah pembuka kamera tiap klip menjadi arah depan; gerakan kamera, bingkai, dan latar diabaikan; teks, gambar, video kecil, dan caption melayang di layar 100 derajat di depan penonton, atau di titik jangkarnya. |
+| `POST /api/projects/:id/export` `{ quality: 'high'\|'medium'\|'small', mode: 'flat'\|'360', scale?: 0.5\|1\|2, width?: 3840\|5760\|7680 }` | Balas `Job`, dengan `result.loudness` setelah selesai. `360` = equirect selebar `width` (bawaan 3840) + metadata spherical. Arah pembuka kamera tiap klip menjadi arah depan (dengan `clip.turnFront`, arah depan ikut menoleh bersama kameranya); gerakan kamera lainnya, bingkai, dan latar diabaikan; teks, gambar, video kecil, dan caption melayang di layar 100 derajat di depan penonton, atau di titik jangkarnya. |
 | `POST /api/convert` `{ mediaId, format, stabilization }` | format: `mp4-360-4k` (H.264 3840x1920), `mp4-360-8k` (H.265 7680x3840), `mov-prores-360` (ProRes 422 3840x1920), `mp4-flat-1080` (H.264 1920x1080 pandangan lurus). Balas `Job`. |
 | `GET /api/jobs` , `POST /api/jobs/:id/cancel` | |
 | `GET /api/exports` | `[{ file, path, url, size, createdAt }]`; unduh lewat `GET /api/exports/:file` (Range; `?download=1` memaksa unduh) |

@@ -5,7 +5,7 @@
 import { Clip, TRANSITIONS, type ChromaKey, type Fx, type Media, type Project } from '../../shared/project.ts';
 import { cameraAt, projectionRadius, steadyAt, viewRotation } from '../../shared/camera.ts';
 import { anchorAt, anchorPoint, censorBlock, censorsFor, clipBox, flatView } from '../../shared/layers.ts';
-import { clipDuration, fronts, layoutClips, overlayState, sourceAt } from '../../shared/timeline.ts';
+import { clipDuration, frontAt, fronts, layoutClips, overlayState, sourceAt } from '../../shared/timeline.ts';
 import { DEG, IDENTITY } from '../../shared/math.ts';
 import { seamAt } from './calibrate.ts';
 import { colorFile } from './luts.ts';
@@ -169,7 +169,7 @@ export class Graph {
         const flat = media.is360 ? undefined : flatView(cameraAt(clip.camera, tCam), crop, media);
         if (flat) f = { mode: 'flat', supersample: Math.max(1, Math.min(4, Math.ceil(((media.width * flat.w) / bw) * 0.8))), flat, rHalf: 1, lens: 0, rot: IDENTITY, censors: censorBlock(clip.censors, tCam, null, media.height / media.width) };
         else {
-          const cam = pano ? { ...cameraAt([], 0), yaw: front } : cameraAt(clip.camera, tCam), rHalf = projectionRadius(cam.fov, cam.lens);
+          const cam = pano ? { ...cameraAt([], 0), yaw: frontAt(clip, front, tCam) } : cameraAt(clip.camera, tCam), rHalf = projectionRadius(cam.fov, cam.lens);
           const ratio = pano ? density / (bw / (2 * Math.PI)) : (density * rHalf) / (long / 2);
           f = {
             mode: pano ? 'equirect' : 'view', supersample: Math.max(1, Math.min(4, Math.round(ratio))), rHalf, lens: cam.lens,
@@ -351,7 +351,7 @@ export class Graph {
         if (!o.anchor || !s.visible) return { alpha: s.alpha, ...box };
         if (pano) {
           const at = anchorAt(o, layout, t);
-          return at ? { alpha: s.alpha, ...box, yaw: at.yaw - front.get(at.clip.id)!, pitch: at.pitch } : { alpha: 0, ...box };
+          return at ? { alpha: s.alpha, ...box, yaw: at.yaw - frontAt(at.clip, front.get(at.clip.id)!, at.src), pitch: at.pitch } : { alpha: 0, ...box };
         }
         const at = anchorPoint(o, layout, t, findMedia, vw, vh)!;
         return at.visible ? { alpha: s.alpha, ...box, x: box.x + at.x - vw / 2, y: box.y + at.y - vh / 2 } : { alpha: 0, ...box };

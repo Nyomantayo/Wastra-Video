@@ -4,7 +4,7 @@ import { cameraAt, maxFov, projectionRadius, screenToAngles, viewRotation } from
 import { apply } from '../shared/math.ts';
 import { applyOps, createProject, OpError, type OpInput } from '../shared/ops.ts';
 import type { CameraKeyframe, Project } from '../shared/project.ts';
-import { clipsAt, duckingGain, layoutClips, overlayState, projectDuration } from '../shared/timeline.ts';
+import { clipsAt, duckingGain, frontAt, fronts, layoutClips, overlayState, projectDuration } from '../shared/timeline.ts';
 
 const media = (id: string) => ({
   pano: { kind: 'insv' as const, duration: 20, is360: true, status: 'ready' as const },
@@ -77,4 +77,11 @@ test('ducking dan animasi overlay', () => {
   near(duckingGain(p, 0), 1); near(duckingGain(p, 3), 0.1); near(duckingGain(p, 5.175), 0.55, 1e-3);
   const o = run(p, { op: 'overlay.add', overlay: { id: 'o', type: 'text', text: 'Halo', start: 1, duration: 2 } }).overlays[0]!;
   assert.equal(overlayState(o, 0.9).visible, false); near(overlayState(o, 2).alpha, 1); assert.ok(overlayState(o, 1.1).alpha < 0.5);
+});
+test('arah depan hasil 360 diam, kecuali klip yang diatur ikut menoleh', () => {
+  const p = run(base(), { op: 'clip.update', id: 'a', patch: { camera: [key(0, 20, 'linear'), key(10, 120, 'linear')] } }), still = p.clips[0]!, turning = { ...still, turnFront: true }, at = fronts(p.clips).get('a')!;
+  near(frontAt(still, at, 5), 20); near(frontAt(turning, at, 0), 20); near(frontAt(turning, at, 5), 70);
+  // Sesudah dibelah, arahnya tetap menyambung di kedua sisi potongan.
+  const cut = run(run(p, { op: 'clip.update', id: 'a', patch: { turnFront: true } }), { op: 'clip.split', id: 'a', at: 4, newId: 'a2' }).clips, f = fronts(cut);
+  near(frontAt(cut[0]!, f.get('a')!, 4), frontAt(cut[1]!, f.get('a2')!, 4));
 });

@@ -89,6 +89,8 @@ export function fronts(clips: readonly Clip[]): Map<string, number> {
     return [c.id, first.get(group)!];
   }));
 }
+/** Arah depan pada detik sumber `src`; `base` = arah dari fronts(). Hanya berubah selama klip bila `turnFront` menyala. */
+export const frontAt = (c: Pick<Clip, 'turnFront' | 'camera'>, base: number, src: number) => (c.turnFront ? cameraAt(c.camera, src).yaw : base);
 /** Kamera klip ini menoleh, jadi arah pembuka potongan-potongannya akan berbeda. */
 export const turns = (c: Pick<Clip, 'camera'>) => c.camera.some((k) => Math.abs(wrapDeg(k.yaw - c.camera[0]!.yaw)) > 0.1);
 /** Waktu timeline -> waktu media sumber untuk klip tertentu. */
