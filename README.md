@@ -7,6 +7,7 @@
   <img src="https://img.shields.io/badge/Node.js-22.18%2B-b93d26?style=flat-square" alt="Node.js 22.18 or newer">
   <img src="https://img.shields.io/badge/FFmpeg-8%2B%20full-b93d26?style=flat-square" alt="FFmpeg 8 or newer, full build">
   <img src="https://img.shields.io/badge/License-MIT-f2b632?style=flat-square" alt="MIT License">
+  <a href="https://github.com/Nyomantayo/Wastra-Video/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Nyomantayo/Wastra-Video/ci.yml?branch=main&style=flat-square&label=CI" alt="Status of the automated checks on main"></a>
 </p>
 
 <p align="center">
@@ -146,6 +147,17 @@ RAM figures do not include Windows or the editor window.
 | **Quick convert** | `.insv` to 360° MP4, 360° ProRes, or flat MP4 for other apps |
 | **AI agents** | Claude and other agents can edit the same project through [MCP](docs/AI-AGENT.md) |
 
+## The name and the logo
+
+<img src="assets/brand/logo.png" alt="Wastra Video logo: three overlapping strips of cloth forming a play button" width="150" align="right">
+
+*Wastra* is an Indonesian word for traditional cloth, from the Sanskrit *vastra*. Cloth is made by crossing threads until they hold together as one piece. Editing does the same with footage.
+
+- **Three strips of cloth** stand for picture, sound, and story. Each one lies over one neighbor and under the other, so they only hold together as a whole.
+- **No beginning and no end.** You can follow the cloth around forever, the way you can keep turning in a 360° video.
+- **The space in the middle** is a play button: what appears once everything is woven together.
+- **Deep red to gold** recalls the red that Indonesian weavers traditionally made from morinda root, and the gold thread of *songket*.
+
 ## Privacy and security
 
 - Footage, speech recognition, AI voices, and object tracking are processed on your PC. The internet is only used during installation.
@@ -186,6 +198,8 @@ docs/     user guide, API contract, and architecture (in Indonesian)
 | `npm run dev` and `npm run web` | Development mode for the server and the interface |
 | `npm test` | Run all tests |
 | `npm run typecheck` | Check types |
+
+**Contributing.** Work on a branch and open a pull request. Every push runs the type check, the tests, and the build on [GitHub Actions](.github/workflows/ci.yml). Exporting video needs a graphics card, so please try that on your own PC. The rules that protect `main` are in [main.json](.github/rulesets/main.json), ready to import under Settings → Rules → Rulesets.
 
 More details, in Indonesian: [architecture](docs/ARSITEKTUR.md), [API contract](docs/API.md), and [connecting an AI agent](docs/AI-AGENT.md).
 
