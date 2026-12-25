@@ -1,0 +1,65 @@
+# Fitur v2: kontrak dan pembagian kerja
+
+Kontrak data: `shared/project.ts` (skema), `shared/ops.ts` (operasi), `shared/layers.ts` (letak lapisan), `shared/timeline.ts` (kurva kecepatan, `pointAt`), `shared/text.ts` (`drawText`, `drawCaption`). Folder `shared/` hanya diubah oleh agent utama; bila butuh perubahan, minta lewat pesan.
+
+Tujuan proyek: `project.output` (`'flat'` atau `'360'`, diubah lewat `project.update`). Menentukan mode bawaan ekspor dan paket YouTube.
+
+Aturan umum
+- Waktu keyframe kamera, `speedCurve`, `censors[].keys`, `anchor.keys` = waktu media sumber. Waktu overlay, audio, caption, marker = waktu timeline.
+- Semua perubahan proyek lewat `applyOps` / `editProject(id, ops, origin)` supaya undo dan sinkronisasi jalan.
+- Rute baru: buat file di `server/features/<nama>.ts`, impor `on, body, oneOf, num, json, jpeg` dari `../http.ts`. File di folder itu otomatis dimuat server.
+- Pekerjaan lama (> 2 dtk) lewat `enqueue('analyze', judul, { projectId | mediaId }, ...)`; hasilnya di `job.result`. Kemajuan dikirim lewat SSE `job`.
+- Pesan galat untuk pengguna: `UserError`, bahasa Indonesia, menyebut apa yang harus dilakukan.
+- Jangan mengunduh ke luar folder proyek. Model AI ditaruh di `assets/models/` beserta lisensinya.
+
+## Endpoint
+
+### Penglihatan (`server/features/vision.ts`)
+| Rute | Isi | Hasil |
+|---|---|---|
+| `POST /api/media/:id/track` | `{ t, yaw, pitch, size, from?, to?, stabilization? }` `size` = lebar objek (derajat pada 360, persen lebar pada video biasa). `yaw/pitch` pada video biasa = persen dari tengah, + = kanan/atas | job; `result: { keys: [{ t, yaw, pitch, size, score }], lost: [dari, sampai] atau null }` |
+| `POST /api/media/:id/detect` | `{ t, kinds?: ['face','person'], stabilization? }` | `{ items: [{ kind, yaw, pitch, size, score }] }` |
+| `POST /api/media/:id/auto-censor` | `{ from?, to?, stabilization? }` | job; `result: { censors: Censor[] }` siap dipasang lewat `clip.update` |
+| `POST /api/media/:id/auto-grade` | `{ t?, yaw?, pitch?, fov? }` | `{ grade }` |
+| `POST /api/projects/:id/auto-edit` | `{ mediaIds, duration, musicId?, style?: 'santai'|'energik'|'sinematik', origin? }` | job; menyusun timeline lewat ops, `result: { summary, scenes: [{ clipId, reason }] }` |
+
+### Suara dan teks (`server/features/sound.ts`)
+| Rute | Isi | Hasil |
+|---|---|---|
+| `POST /api/projects/:id/captions/auto` | `{ language?: 'id'|'en'|'auto', source?: 'all'|'voice'|'clips', origin? }` | job; mengisi `captions` lewat ops, `result: { count, language }` |
+| `POST /api/projects/:id/captions/import` | `{ srt, origin? }` | tampilan proyek |
+| `GET /api/projects/:id/captions.srt` | | file SRT (UTF-8) |
+| `GET` / `POST /api/projects/:id/speech` (`server/features/speech.ts`) | `language?: 'id'|'en'|'auto'` (GET: di alamat, POST: di isi) | GET langsung: `{ media: { [mediaId]: { words: [{ text, start, end }], sounds, exact } }, missing, exact }`, waktu media sumber, disimpan di folder medianya. `missing` = detik yang belum pernah didengarkan; POST = job untuk mendengarkannya. Potongannya dihitung `planCuts` di `shared/speech.ts` dan `cutOps` di `shared/cut.ts`, lalu dikirim sebagai ops biasa |
+| `POST /api/media/:id/beats` | | `{ bpm, beats: number[], strong: number[] }` (detik media, disimpan) |
+| `GET /api/sfx` | | `[{ id, name, category, duration, url }]` |
+| `POST /api/sfx/:id/use` | | Media (audio) siap dipakai `audio.add` |
+
+### YouTube (`server/features/youtube.ts`)
+| Rute | Isi | Hasil |
+|---|---|---|
+| `POST /api/projects/:id/thumbnail` | `{ t, title?, style?: 'tebal'|'bersih'|'kotak'|'tanpa', yaw?, pitch?, fov?, lens? }` | `{ file, path, url, size }` JPG 1280x720 di bawah 2 MB |
+| `POST /api/projects/:id/youtube` | `{ title?, about?, language?, is360? }` | `{ title, description, tags, chapters: [{ t, name }], checks: [{ ok, text }], srt: { file, url } atau null }` |
+
+### Render (`server/render.ts`, agent utama)
+| Rute | Isi | Hasil |
+|---|---|---|
+| `POST /api/projects/:id/export` | tambah `width?: 3840 | 5760 | 7680` untuk mode 360 | job |
+| `POST /api/media/:id/photo` | `{ t, yaw, pitch, roll, fov, lens, stab, w, h, projection? }` | `{ file, path, url, size }` JPG kualitas penuh di folder hasil |
+| `POST /api/media/:id/freeze` | `{ t, stabilization? }` | Media gambar (360 tetap 360) untuk bekukan frame |
+| `GET /api/projects/:id/frame` | tambah `t`, `w` seperti biasa; memuat semua fitur v2 | JPG |
+
+## Warna lanjutan, efek, zoom, dan titik gerak
+- `clip.color` (`shared/color.ts`): LUT, satu warna, roda, kurva, dengan urutan itu, dijadikan satu tabel 33x33x33 oleh `bakeColor()`. Preview memakainya sebagai tekstur 3D, ekspor lewat `lut3d`. Jangan menghitung warna ini di tempat lain.
+- `clip.fx` dan transisi baru: `server/kernel/effects.cl` dan `FX_FS`/`MIX_FS` di `web/src/engine/shaders.ts` harus memakai rumus, jumlah sampel, dan benih acak yang sama. Di mode 360 semuanya dihitung di permukaan bola.
+- Urutan per klip: `grade` -> `fx` -> `color` -> denoise -> pertajam.
+- Video dan foto biasa memakai `clip.camera`: `yaw`/`pitch` = persen dari tengah gambar, `fov` = persen gambar yang terlihat, `roll` = kemiringan. `flatView()` menjaga tepi kosong tidak pernah terlihat.
+- `overlay.keys` menggantikan `x`, `y`, `rotation`, `opacity`; `scale` mengalikan ukuran; `t` = detik sejak overlay mulai. Di UI ubah lewat `web/src/lib/overlay-keys.ts`.
+- Arah depan klip 360 di hasil 360 = `fronts()` di `shared/timeline.ts`: arah pembuka kameranya. Klip yang kameranya bergerak lalu dibelah atau dipotong mendapat `clip.take` yang sama, dan semua potongannya memakai depan potongan pertama. Mengarahkan ulang pembuka sebuah potongan mengosongkan `take`-nya.
+- Media biasa di hasil 360 menjadi layar datar yang melayang di depan (`Graph.screen`).
+- JPEG selalu dibuat lewat `Graph.jpeg()`; tanpa itu warnanya bergeser karena JPEG memakai matriks BT.601.
+
+## Rumus tampilan (preview harus sama dengan `server/kernel/`)
+- Lihat `server/kernel/reframe.cl` (`grade`, sensor) dan `server/kernel/compose.cl` (lapisan).
+- Overlay berjangkar: `anchorPoint()`; bila `visible` false overlay tidak tampil; selain itu digeser `(x - W/2, y - H/2)` dari posisi biasanya.
+- Caption: `captionAt()` lalu `drawCaption()`, selalu di atas semua overlay.
+- `motionBlur` dan `denoise` tidak perlu tampil di preview; beri keterangan.

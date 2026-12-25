@@ -1,0 +1,72 @@
+# Kontrak API (server <-> UI <-> MCP)
+
+Server: `http://127.0.0.1:3600` (env `PORT`), hanya bisa diakses dari komputer ini. Semua JSON. Galat: status 4xx/5xx dengan `{ "error": "pesan yang bisa ditindaklanjuti, bahasa Indonesia" }`.
+Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `shared/ops.ts`.
+
+## Umum
+| Metode & path | Isi |
+|---|---|
+| `GET /api/health` | `{ ok, version, gpu: { opencl, nvenc, name }, disk: { freeBytes }, cacheBytes, mcpUrl }` |
+| `GET /api/events` | SSE. Event: `media` (Media), `media-removed` ({id}), `job` (Job), `project` ({project, origin, canUndo, canRedo}), `projects` (ringkasan[]) |
+
+## Media
+| | |
+|---|---|
+| `GET /api/library` | File di `sc_video/` dan `workspace/inbox/` : `[{ path, name, size, kind, mediaId \| null }]` |
+| `GET /api/media` | `Media[]` |
+| `POST /api/media/import` `{path}` | Pakai file di tempatnya (tanpa menyalin). Balas `Media` status `processing`; kemajuan lewat SSE `media`. |
+| `POST /api/media/pick` | Membuka jendela "Buka file" Windows dan mengimpor pilihannya di tempat. Baru membalas setelah jendela ditutup: `{ media: Media[], failed: [{path, error}] }`. |
+| `POST /api/media/:id/photo` `{t, yaw, pitch, roll, fov, lens, stab, w, h, projection?}` | Simpan foto kualitas penuh ke folder hasil. Balas `{file, path, url, size}`. |
+| `POST /api/media/:id/freeze` `{t, stabilization?}` | Satu frame menjadi media gambar; rekaman 360 menjadi panorama 7680x3840 yang tetap bisa dilihat ke segala arah. Balas `Media`. |
+| `POST /api/media/:id/rebuild` | Siapkan ulang proxy & kalibrasi. |
+| `POST /api/cache/clear` | Hapus potongan render sementara buatan aplikasi (hanya atas permintaan pengguna). Balas `{freed}`. |
+| `PUT /api/media/upload?name=liburan.insv` body = byte mentah | Simpan ke `workspace/uploads/`, lalu impor. Query opsional `transcript`. Balas `Media`. |
+| `PATCH /api/media/:id` `{name}` | |
+| `DELETE /api/media/:id` | Hanya melepas dari daftar. File tidak pernah dihapus. 409 bila masih dipakai proyek. |
+| `GET /api/media/:id/proxy` | Untuk preview, mendukung Range. 360: MP4 equirect 2880x1440 TANPA stabilisasi, GOP pendek, dengan audio. Video: MP4 maks 1280 px. Gambar: JPG/PNG. Audio: M4A. |
+| `GET /api/media/:id/motion` | Float32 LE mentah, 5 angka per frame sumber (lihat `MOTION_STRIDE`). 404 bila `hasMotion` false. |
+| `GET /api/media/:id/thumbs` | JPG sprite, kotak 192x108 berurutan, 10 kolom. Jumlah kotak & selang: header JSON di `GET /api/media/:id/thumbs.json` -> `{count, cols, tileW, tileH, interval}` |
+| `GET /api/media/:id/peaks` | `{ rate, peaks: number[] }` puncak audio 0..1, `rate` nilai per detik. 404 bila tanpa audio. |
+| `GET /api/media/:id/frame?t=&yaw=&pitch=&roll=&fov=&lens=&stab=lock\|follow\|off&w=&h=` | JPG dirender dari file asli. `projection=equirect` memberi panorama penuh. |
+
+## Proyek
+| | |
+|---|---|
+| `GET /api/projects` | `[{ id, name, updatedAt, duration, clips, width, height, coverMediaId }]` |
+| `POST /api/projects` `{name, preset?}` | `preset` = kunci CANVAS_PRESETS. Balas `{project, canUndo, canRedo}` |
+| `GET /api/projects/:id` | `{ project, canUndo, canRedo }` |
+| `POST /api/projects/:id/ops` `{ops: Op[], origin?}` | Atomik: semua berhasil atau tidak sama sekali. Satu panggilan = satu langkah undo. Balas `{project, canUndo, canRedo}` dan siarkan SSE `project` dengan `origin` yang sama. |
+| `POST /api/projects/:id/undo` / `redo` `{origin?}` | |
+| `POST /api/projects/:id/duplicate` | |
+| `DELETE /api/projects/:id` | Dipindah ke `workspace/trash/`, tidak dihapus. |
+| `GET /api/projects/:id/frame?t=&w=&mode=flat\|360` | JPG satu frame hasil akhir (termasuk teks & background) pada waktu timeline t. `mode=360` = panorama penuh seperti yang diunggah ke YouTube 360. |
+
+## Huruf dan LUT
+| Rute | Keterangan |
+|---|---|
+| `GET /api/fonts` | Semua keluarga huruf: bawaan, milik pengguna (`workspace/fonts/`), dan yang terpasang di komputer. |
+| `PUT /api/fonts?name=` (isi file) | Tambah huruf TTF/OTF. |
+| `GET /api/luts` | `{ luts: string[] }`, nama file di `workspace/luts/` tanpa `.cube`. |
+| `GET /api/luts/:name` | Isi file `.cube`. |
+| `PUT /api/luts?name=` (isi file) | Tambah LUT; ditolak bila bukan `.cube` yang benar. |
+
+## Render
+| | |
+|---|---|
+| `POST /api/projects/:id/export` `{ quality: 'high'\|'medium'\|'small', mode: 'flat'\|'360', scale?: 0.5\|1\|2, width?: 3840\|5760\|7680 }` | Balas `Job`, dengan `result.loudness` setelah selesai. `360` = equirect selebar `width` (bawaan 3840) + metadata spherical. Arah pembuka kamera tiap klip menjadi arah depan; gerakan kamera, bingkai, dan latar diabaikan; teks, gambar, video kecil, dan caption melayang di layar 100 derajat di depan penonton, atau di titik jangkarnya. |
+| `POST /api/convert` `{ mediaId, format, stabilization }` | format: `mp4-360-4k` (H.264 3840x1920), `mp4-360-8k` (H.265 7680x3840), `mov-prores-360` (ProRes 422 3840x1920), `mp4-flat-1080` (H.264 1920x1080 pandangan lurus). Balas `Job`. |
+| `GET /api/jobs` , `POST /api/jobs/:id/cancel` | |
+| `GET /api/exports` | `[{ file, path, url, size, createdAt }]`; unduh lewat `GET /api/exports/:file` (Range; `?download=1` memaksa unduh) |
+| `POST /api/open-folder` `{which: 'exports'\|'inbox'}` | Membuka folder di Explorer. |
+
+## Suara (TTS lokal)
+| | |
+|---|---|
+| `GET /api/tts/voices` | `{ ready, hint, voices: [{ id, label, lang, license }] }`; `ready:false` + `hint` bila belum dipasang |
+| `POST /api/tts` `{ text, voice?, speed? }` | speed 0.5..2. Balas `Media` audio berstatus `ready` dengan `transcript`. |
+
+## Fitur pintar, suara, dan YouTube
+Lihat [FITUR-V2.md](FITUR-V2.md): pelacakan objek, deteksi dan sensor wajah, warna otomatis, edit otomatis, teks otomatis, SRT, ketukan, efek suara, thumbnail, dan paket YouTube.
+
+## MCP
+`POST/GET/DELETE /mcp` = Streamable HTTP untuk AI agent.
