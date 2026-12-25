@@ -191,7 +191,12 @@ export class Graph {
     this.add(`[${l}]split=${n}${out.map((x) => `[${x}]`).join('')}`);
     return out;
   }
-  private up(l: string) { const u = this.label('up'); this.add(`[${l}]hwupload[${u}]`); return u; }
+  /**
+   * Naikkan gambar ke GPU. Semua gambar yuv wajib bertanda rentang yang sama: FFmpeg menyamakan tanda semua masukan satu kernel
+   * dengan mengubah pikselnya diam-diam, jadi rekaman rentang penuh (kamera 360) akan memudar begitu ada teks di atasnya.
+   * Rentang asli rekaman tetap diurus kernel reframe lewat parameter `fullRange`.
+   */
+  private up(l: string, rgb = false) { const u = this.label('up'); this.add(`[${l}]${rgb ? '' : `${TAGS},`}hwupload[${u}]`); return u; }
   private down(l: string) {
     const o = this.label('cpu');
     this.add(`[${l}]hwdownload,format=nv12,format=yuv420p,${TAGS},setsar=1[${o}]`);
@@ -370,7 +375,7 @@ export class Graph {
     this.add(`[${i}:v]format=gbrap,split[${a}][${b}]`);
     this.add(`[${a}]premultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv,format=nv12[${c}]`);
     this.add(`[${b}]colorchannelmixer=rr=0:ra=1:gg=0:ga=1:bb=0:ba=1,format=gbrp[${d}]`);
-    return [c, d].map((x) => { const l = this.label('spr'); this.add(`[${this.up(x)}]fps=${this.rate}:round=near:start_time=0[${l}]`); return l; });
+    return [c, d].map((x) => { const l = this.label('spr'); this.add(`[${this.up(x, x === d)}]fps=${this.rate}:round=near:start_time=0[${l}]`); return l; });
   }
   /** Layar hijau: video kecil di GPU -> [warna, alfa] seperti gambar bertransparansi. */
   private keyed(frame: string, c: ChromaKey): string[] {
@@ -380,7 +385,7 @@ export class Graph {
     this.add(`[${cpu}]scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=gbrap,despill=type=${blue ? 'blue' : 'green'}:mix=0.5:expand=0:${blue ? 'green=0:blue' : 'green'}=${-c.spill},split[${a}][${b}]`);
     this.add(`[${a}]premultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv,format=nv12[${col}]`);
     this.add(`[${b}]colorchannelmixer=rr=0:ra=1:gg=0:ga=1:bb=0:ba=1,format=gbrp[${msk}]`);
-    return [col, msk].map((x) => this.up(x));
+    return [col, msk].map((x) => this.up(x, x === msk));
   }
   private layer(base: string, kernel: string, inputs: string[], at: (t: number) => LayerState, v: { pano: boolean; vw: number; vh: number; t0: number }): string {
     this.rows.push((out, frame, row, rows, j) => {
