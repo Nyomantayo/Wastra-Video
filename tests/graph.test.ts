@@ -44,3 +44,15 @@ test('rekaman rentang penuh tetap sama terang dengan teks dan video kecil di ata
     seen.forEach((v, i) => assert.ok(Math.abs(v - plain[i]!) <= 1, `${name}: ${plain} menjadi ${seen}`));
   }
 });
+
+test('potongan render dibagi di awal dan akhir video kecil tanpa celah', async () => {
+  const { pieces } = await import('../server/render.ts'), { createProject } = await import('../shared/ops.ts');
+  const small = (id: string, start: number, duration: number) => Overlay.parse({ id, type: 'video', mediaId: 'm', in: 0, start, duration, x: 0.5, y: 0.5, width: 0.1, aspect: 1.5 });
+  const clip = Clip.parse({ id: 'c', mediaId: 'm', in: 0, out: 30 }), base = createProject('uji'), fps = base.canvas.fps;
+  const cut = (c: typeof clip) => pieces({ ...base, clips: [c], overlays: [small('a', 2, 5), small('b', 6.01, 4)] }).list;
+  const list = cut(clip);
+  assert.deepEqual(list.map((x) => x.from), [0, 2, 6.01, 7, 10.01].map((t, i) => (i === 4 ? Math.ceil(t * fps - 1e-6) : Math.round(t * fps))));
+  list.forEach((x, i) => assert.equal(x.from + x.count, list[i + 1]?.from ?? 30 * fps));
+  assert.ok(list.every((x) => x.bFirst === x.from && x.count <= 20 * fps));
+  assert.equal(cut({ ...clip, denoise: 0.5 }).length, 1); // pengurang bintik butuh klip utuh
+});
