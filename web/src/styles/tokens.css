@@ -1,0 +1,42 @@
+/* Abu-abu netral-dingin supaya warna rekaman tidak terpengaruh; satu aksen: kuning kunyit. */
+:root {
+  color-scheme: dark;
+  --stage: #0c0e0f;
+  --bg: #141718;
+  --panel: #1a1e20;
+  --raised: #242a2d;
+  --hover: #2e3539;
+  --press: #384045;
+  --line: #2a3033;
+  --line-strong: #3b4449;
+
+  --text: #e9ecec;
+  --text-2: #aab3b6;
+  --text-3: #818b90;
+
+  --accent: #f2b632;
+  --accent-hover: #ffc853;
+  --accent-ink: #1c1503;
+  --accent-soft: rgb(242 182 50 / 14%);
+  --danger: #f0705c;
+  --danger-soft: rgb(240 112 92 / 14%);
+  --good: #63c08f;
+
+  /* warna trek */
+  --t-text: #4d7ea8;
+  --t-voice: #3f9181;
+  --t-music: #a4586a;
+  --t-sfx: #9a7434;
+  --t-pip: #53617f;
+  --t-caption: #6d6796;
+  --m-chapter: #a99be0;
+  --m-note: #9fb0b5;
+  --m-beat: #d8808f;
+
+  --r-s: 4px;
+  --r: 6px;
+  --r-l: 10px;
+  --shadow: 0 12px 32px rgb(0 0 0 / 45%), 0 0 0 1px var(--line-strong);
+  --font: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --fast: 120ms;
+}

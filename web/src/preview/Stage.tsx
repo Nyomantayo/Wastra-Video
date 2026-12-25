@@ -1,0 +1,186 @@
+import { Clapperboard, Plus } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { cameraAt } from '../../../shared/camera.ts';
+import { clamp } from '../../../shared/math.ts';
+import type { Overlay } from '../../../shared/project.ts';
+import { player, usePlayback } from '../engine/player.ts';
+import { addClip, currentClip } from '../lib/actions.ts';
+import { pipCamera, pipSource, setCameraOps } from '../lib/camera-edit.ts';
+import { poseNow, poseOps } from '../lib/overlay-keys.ts';
+import { censorHit, movePinned } from '../lib/places.ts';
+import { getMedia, useApp } from '../state/app.ts';
+import { commitDraft, select, setDraft, useEditor } from '../state/editor.ts';
+import { setUi, toast, useUi } from '../state/ui.ts';
+import { AddMedia } from '../ui/AddMedia.tsx';
+import { track } from '../ui/drag.ts';
+import { Button, Spinner } from '../ui/kit.tsx';
+import { dragCamera, dragFlat, editNote, finishZoom, viewAt, wheelZoom } from './look.ts';
+import { StageTools } from '../features/smart/StageTools.tsx';
+import { MiniMap } from './MiniMap.tsx';
+import { CensorBox } from './CensorBox.tsx';
+import { SelectionBox } from './SelectionBox.tsx';
+import { SharpFrame } from './SharpFrame.tsx';
+
+/** Sisi terpanjang kanvas preview; di atas ini tidak terlihat bedanya tapi berat. */
+const MAX_CANVAS = 1920;
+
+export function Stage() {
+  const width = useEditor((s) => s.project!.canvas.width), height = useEditor((s) => s.project!.canvas.height), empty = useEditor((s) => !s.project!.clips.length);
+  const room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), hud = useRef<HTMLDivElement>(null), hudTimer = useRef(0);
+  const [size, setSize] = useState({ w: 0, h: 0, side: 0, below: 0 }), [error, setError] = useState(''), [grab, setGrab] = useState<'look' | 'move' | null>(null);
+  const buffering = usePlayback((s) => s.buffering), failed = usePlayback((s) => s.failed), minimap = useUi((s) => s.minimap), guides = useUi((s) => s.guides);
+  const editing = useEditor((s) => (s.selection?.kind === 'overlay' ? s.selection.id : null));
+
+  useEffect(() => {
+    const view = document.createElement('canvas'), text = document.createElement('canvas'), videos = document.createElement('div');
+    videos.className = 'video-host';
+    host.current!.prepend(view, text, videos);
+    try { player.attach(view, text, videos); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    return () => { player.detach(); view.remove(); text.remove(); videos.remove(); };
+  }, []);
+
+  useLayoutEffect(() => {
+    const fit = () => {
+      const r = room.current!.getBoundingClientRect(), pad = 24, k = Math.min((r.width - pad) / width, (r.height - pad) / height);
+      const w = Math.max(40, Math.floor(width * k)), h = Math.max(40, Math.floor(height * k));
+      setSize({ w, h, side: (r.width - w) / 2, below: (r.height - h) / 2 });
+    };
+    fit();
+    const o = new ResizeObserver(fit);
+    o.observe(room.current!);
+    return () => o.disconnect();
+  }, [width, height]);
+  useEffect(() => {
+    if (!size.w) return;
+    const dpr = Math.min(2, devicePixelRatio || 1), k = Math.min(dpr, MAX_CANVAS / Math.max(size.w, size.h), Math.max(width, height) / Math.max(size.w, size.h));
+    player.resize(Math.round(size.w * k), Math.round(size.h * k));
+  }, [size, width, height]);
+  useEffect(() => { player.editing = editing; player.invalidate(); }, [editing]);
+
+  const say = (text: string) => {
+    const el = hud.current!;
+    el.textContent = text;
+    el.dataset.on = '1';
+    clearTimeout(hudTimer.current);
+    hudTimer.current = window.setTimeout(() => { el.dataset.on = ''; }, 1400);
+  };
+
+  // React memasang wheel sebagai passive, padahal halaman tidak boleh ikut bergulir.
+  useEffect(() => {
+    const el = host.current!, wheel = (e: WheelEvent) => {
+      const c = currentClip();
+      if (!c?.media || player.keepAlive) return;
+      e.preventDefault();
+      player.pause();
+      const z = wheelZoom(c, e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY);
+      say(`${z.note} · zoom ${c.is360 ? `${Math.round(z.fov)}°` : `${(100 / z.fov).toFixed(1).replace('.', ',')}×`}`);
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => { el.removeEventListener('wheel', wheel); finishZoom(); };
+  }, []);
+
+  const down = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || player.keepAlive) return;
+    finishZoom();
+    const r = host.current!.getBoundingClientRect(), canvas = host.current!.querySelectorAll('canvas')[1]!, k = canvas.width / r.width;
+    const id = player.hit((e.clientX - r.left) * k, (e.clientY - r.top) * k), project = useEditor.getState().project!;
+    const overlay = id ? project.overlays.find((o) => o.id === id) : undefined;
+    if (overlay) { player.pause(); select({ kind: 'overlay', id: overlay.id }); dragOverlay(e, overlay, r); return; }
+    const c = currentClip();
+    if (!c) { select(null); return; }
+    const chosen = useEditor.getState().selection;
+    const pick = (moved = true) => {
+      const censor = moved ? undefined : censorHit(c, e.clientX - r.left, e.clientY - r.top, r.width, r.height);
+      if (censor) select({ kind: 'censor', id: c.clip.id, censor: censor.id });
+      else if (chosen?.id !== c.clip.id || (chosen.kind === 'censor' && !moved)) select({ kind: 'clip', id: c.clip.id });
+    };
+    if (c.is360) {
+      const cam = viewAt(c), longSide = Math.max(r.width, r.height) * c.clip.scale;
+      const wasPlaying = player.playing;
+      setGrab('look');
+      track(e, (dx, dy) => {
+        if (player.playing) { player.pause(); }
+        // Bila tadinya sedang diputar, titik yang diedit adalah posisi saat berhenti.
+        const now = wasPlaying ? currentClip() ?? c : c, next = dragCamera(cam, dx, dy, longSide);
+        setDraft(setCameraOps(c.clip, now.source, next));
+        say(`${editNote(c)} · arah ${Math.round(((next.yaw % 360) + 540) % 360 - 180)}° · tegak ${Math.round(next.pitch)}°`);
+      }, (moved) => { setGrab(null); if (moved) commitDraft(); pick(moved); });
+      return;
+    }
+    pick(false);
+    const { media } = c;
+    if (c.clip.scale > 0.995 && media && (c.clip.fit === 'cover' || viewAt(c).fov < 99.5)) {
+      // Bingkai penuh: yang digeser isi gambarnya.
+      const cam = viewAt(c);
+      setGrab('move');
+      track(e, (dx, dy) => {
+        player.pause();
+        const next = dragFlat({ ...c, media }, cam, dx, dy, r.width, r.height);
+        if (Math.abs(next.yaw - cam.yaw) + Math.abs(next.pitch - cam.pitch) < 0.05) { say('Zoom dulu dengan roda mouse, baru gambarnya bisa digeser'); return; }
+        setDraft(setCameraOps(c.clip, c.source, next));
+        say(`${editNote(c)} · digeser`);
+      }, (moved) => { setGrab(null); if (moved) commitDraft(); });
+      return;
+    }
+    setGrab('move');
+    track(e, (dx, dy) => {
+      const x = snap(c.clip.x + dx / r.width, 0, r.width), y = snap(c.clip.y + dy / r.height, 0, r.height);
+      setUi({ guides: { v: x === 0 ? 0.5 : null, h: y === 0 ? 0.5 : null } });
+      setDraft([{ op: 'clip.update', id: c.clip.id, patch: { x: clamp(x, -1, 1), y: clamp(y, -1, 1) } }]);
+    }, (moved) => { setGrab(null); setUi({ guides: { v: null, h: null } }); if (moved) commitDraft(); });
+  };
+  const dragOverlay = (e: ReactPointerEvent, o: Overlay, r: DOMRect) => {
+    if (o.type === 'video' && useUi.getState().aim === o.id && getMedia(o.mediaId)?.is360) {
+      const at = pipSource(o, player.time), cam = cameraAt(o.camera, at), longSide = o.width * r.width * Math.max(1, 1 / o.aspect);
+      setGrab('look');
+      track(e, (dx, dy) => setDraft([{ op: 'overlay.update', id: o.id, patch: { camera: pipCamera(o, at, dragCamera(cam, dx, dy, longSide)) } }]), (moved) => { setGrab(null); if (moved) commitDraft(); });
+      return;
+    }
+    setGrab('move');
+    if (o.anchor) { track(e, (dx, dy) => setDraft(movePinned(o, dx / r.width, dy / r.height)), (moved) => { setGrab(null); if (moved) commitDraft(); }); return; }
+    const from = poseNow(o);
+    track(e, (dx, dy) => {
+      const x = snap(from.x + dx / r.width, 0.5, r.width), y = snap(from.y + dy / r.height, 0.5, r.height);
+      setUi({ guides: { v: x === 0.5 ? 0.5 : null, h: y === 0.5 ? 0.5 : null } });
+      setDraft(poseOps(o, { x, y }));
+    }, (moved) => { setGrab(null); setUi({ guides: { v: null, h: null } }); if (moved) commitDraft(); });
+  };
+  const dbl = () => {
+    const s = useEditor.getState();
+    if (s.selection?.kind === 'overlay' && s.project!.overlays.find((o) => o.id === s.selection!.id)?.type === 'text') setUi((u) => ({ focusText: u.focusText + 1 }));
+  };
+
+  return (
+    <div className="stage" ref={room} onPointerDown={(e) => { if (e.target === e.currentTarget) select(null); }}>
+      <div className="screen" ref={host} data-grab={grab ?? ''} style={{ width: size.w, height: size.h }} onPointerDown={down} onDoubleClick={dbl}>
+        <SharpFrame />
+        {guides.v !== null && <i className="guide v" style={{ left: `${guides.v * 100}%` }} />}
+        {guides.h !== null && <i className="guide h" style={{ top: `${guides.h * 100}%` }} />}
+        <SelectionBox />
+        <StageTools />
+        <CensorBox />
+        <div className="hud num" ref={hud} role="status" />
+        {buffering && <div className="buffering"><Spinner size={22} /></div>}
+      </div>
+      {empty && !error && <EmptyStage />}
+      {(error || failed) && <div className="stage-error">{error || 'Video ini tidak bisa diputar di browser. Coba “Siapkan ulang preview” dari menu media.'}</div>}
+      {!empty && minimap && <MiniMap size={size} />}
+    </div>
+  );
+}
+
+const snap = (v: number, target: number, pixels: number) => (Math.abs(v - target) * pixels < 7 ? target : Math.round(v * 1e4) / 1e4);
+
+function EmptyStage() {
+  const media = useApp((s) => s.media), ready = media.filter((m) => m.status === 'ready' && m.kind !== 'audio'), first = ready.find((m) => m.is360 && m.kind !== 'image') ?? ready.find((m) => m.is360) ?? ready[0];
+  return (
+    <div className="stage-empty">
+      <Clapperboard size={30} strokeWidth={1.4} />
+      <b>Mulai dari rekamanmu</b>
+      <p className="muted">{first ? 'Tekan + pada rekaman di panel Media, atau tarik ke timeline.' : 'Masukkan file .insv dari kamera 360, video, atau foto.'}</p>
+      {first
+        ? <Button tone="primary" icon={Plus} onClick={() => addClip(first)}>Pakai {first.name.length > 26 ? `${first.name.slice(0, 24)}…` : first.name}</Button>
+        : <AddMedia tone="primary" onAdded={() => toast('File masuk. Setelah siap, tekan + untuk menaruhnya di timeline.')} />}
+    </div>
+  );
+}
