@@ -147,6 +147,17 @@ RAM figures do not include Windows or the editor window.
 | **Quick convert** | `.insv` to 360° MP4, 360° ProRes, or flat MP4 for other apps |
 | **AI agents** | Claude and other agents can edit the same project through [MCP](docs/AI-AGENT.md) |
 
+## The name and the logo
+
+<img src="assets/brand/logo.png" alt="Wastra Video logo: three overlapping strips of cloth forming a play button" width="150" align="right">
+
+*Wastra* is an Indonesian word for traditional cloth, from the Sanskrit *vastra*. Cloth is made by crossing threads until they hold together as one piece. Editing does the same with footage.
+
+- **Three strips of cloth** stand for picture, sound, and story. Each one lies over one neighbor and under the other, so they only hold together as a whole.
+- **No beginning and no end.** You can follow the cloth around forever, the way you can keep turning in a 360° video.
+- **The space in the middle** is a play button: what appears once everything is woven together.
+- **Deep red to gold** recalls the red that Indonesian weavers traditionally made from morinda root, and the gold thread of *songket*.
+
 ## Privacy and security
 
 - Footage, speech recognition, AI voices, and object tracking are processed on your PC. The internet is only used during installation.
