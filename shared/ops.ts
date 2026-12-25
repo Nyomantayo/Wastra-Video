@@ -1,0 +1,276 @@
+/**
+ * Operasi edit. Semua perubahan proyek, baik dari UI maupun AI agent, lewat applyOps() supaya
+ * undo/redo, validasi, dan sinkronisasi langsung bekerja sama untuk keduanya.
+ */
+import { z } from 'zod';
+import { cameraAt } from './camera.ts';
+import { AudioItem, CameraKeyframe, Canvas, ColorPlus, CaptionItem, Captions, Clip, ImageOverlay, Marker, Overlay, Project, TextOverlay, VideoOverlay, type Media } from './project.ts';
+import { wrapDeg } from './math.ts';
+import { clipDuration, layoutClips, toSourceTime, turns } from './timeline.ts';
+
+const Id = z.string().min(1);
+/** Field dengan default tidak boleh terisi otomatis saat patch, jadi default dilepas. */
+function patchOf<T extends z.ZodObject>(schema: T) {
+  const shape: Record<string, z.ZodType> = {};
+  for (const [k, v] of Object.entries(schema.shape)) {
+    if (k === 'id') continue;
+    let s = v as z.ZodType;
+    while (s instanceof z.ZodDefault || s instanceof z.ZodPrefault) s = s.unwrap() as z.ZodType;
+    shape[k] = s.optional();
+  }
+  return z.strictObject(shape);
+}
+const ColorPatch = z.strictObject({
+  lut: ColorPlus.shape.lut.unwrap().optional(),
+  curves: patchOf(ColorPlus.shape.curves.unwrap()).optional(),
+  wheels: patchOf(ColorPlus.shape.wheels.unwrap()).optional(),
+  hues: ColorPlus.shape.hues.unwrap().optional(),
+});
+const ClipPatch = patchOf(Clip.omit({ mediaId: true, camera: true, grade: true, transition: true, color: true, fx: true })).extend({
+  grade: patchOf(Clip.shape.grade.unwrap()).optional(),
+  color: ColorPatch.optional().describe('hanya bagian yang disebut yang berubah; hues diganti seluruhnya'),
+  fx: patchOf(Clip.shape.fx.unwrap()).optional(),
+  transition: patchOf(Clip.shape.transition.unwrap()).optional(),
+  camera: z.array(CameraKeyframe).optional(),
+});
+
+export const Op = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('project.update'), name: z.string().min(1).max(200).optional(), canvas: patchOf(Canvas).optional(), ducking: patchOf(Project.shape.ducking).optional(), loudness: z.enum(['youtube', 'off']).optional(), output: z.enum(['flat', '360']).optional() }),
+  z.object({ op: z.literal('clip.add'), clip: Clip.partial({ id: true }), index: z.number().int().min(0).optional() }),
+  z.object({ op: z.literal('clip.update'), id: Id, patch: ClipPatch }),
+  z.object({ op: z.literal('clip.remove'), id: Id }),
+  z.object({ op: z.literal('clip.move'), id: Id, index: z.number().int().min(0) }),
+  z.object({ op: z.literal('clip.split'), id: Id, at: z.number().describe('waktu timeline'), newId: Id.optional() }),
+  z.object({ op: z.literal('clip.duplicate'), id: Id, newId: Id.optional() }),
+  z.object({ op: z.literal('camera.set'), id: Id, key: CameraKeyframe }).describe('tambah/timpa satu keyframe (dianggap sama bila selisih < 0,04 dtk)'),
+  z.object({ op: z.literal('camera.remove'), id: Id, t: z.number() }),
+  z.object({ op: z.literal('overlay.add'), overlay: z.discriminatedUnion('type', [TextOverlay.partial({ id: true }), ImageOverlay.partial({ id: true }), VideoOverlay.partial({ id: true })]) }),
+  z.object({ op: z.literal('overlay.update'), id: Id, patch: z.record(z.string(), z.unknown()) }),
+  z.object({ op: z.literal('overlay.remove'), id: Id }),
+  z.object({ op: z.literal('audio.add'), item: AudioItem.partial({ id: true }) }),
+  z.object({ op: z.literal('audio.update'), id: Id, patch: patchOf(AudioItem.omit({ mediaId: true })) }),
+  z.object({ op: z.literal('audio.remove'), id: Id }),
+  z.object({ op: z.literal('captions.update'), patch: patchOf(Captions.omit({ items: true })) }).describe('gaya teks otomatis untuk seluruh proyek'),
+  z.object({ op: z.literal('captions.set'), items: z.array(CaptionItem.partial({ id: true })).max(5000) }).describe('ganti seluruh teks otomatis'),
+  z.object({ op: z.literal('caption.add'), item: CaptionItem.partial({ id: true }) }),
+  z.object({ op: z.literal('caption.update'), id: Id, patch: patchOf(CaptionItem) }),
+  z.object({ op: z.literal('caption.remove'), id: Id }),
+  z.object({ op: z.literal('marker.add'), marker: Marker.partial({ id: true }) }),
+  z.object({ op: z.literal('marker.update'), id: Id, patch: patchOf(Marker) }),
+  z.object({ op: z.literal('marker.remove'), id: Id }),
+  z.object({ op: z.literal('markers.set'), kind: Marker.shape.kind.unwrap(), items: z.array(z.object({ t: z.number().min(0), name: z.string().max(200).default('') })).max(5000) }).describe('ganti semua penanda jenis ini, mis. hasil deteksi ketukan'),
+]);
+export type Op = z.infer<typeof Op>;
+export type OpInput = z.input<typeof Op>;
+
+export class OpError extends Error {}
+export const newId = (prefix: string) => `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
+export const KEY_EPS = 0.04;
+
+const find = <T extends { id: string }>(list: T[], id: string, what: string): T => {
+  const x = list.find((i) => i.id === id);
+  if (!x) throw new OpError(`${what} dengan id "${id}" tidak ditemukan`);
+  return x;
+};
+const cleanKeys = (keys: CameraKeyframe[]) => [...keys].sort((a, b) => a.t - b.t).filter((k, i, all) => i === all.length - 1 || all[i + 1]!.t - k.t >= KEY_EPS / 2);
+
+type MediaLookup = (id: string) => Pick<Media, 'kind' | 'duration' | 'is360' | 'status'> | undefined;
+
+/** Mengembalikan proyek baru; proyek lama tidak diubah. Melempar OpError dengan pesan yang bisa ditindaklanjuti. */
+export function applyOps(project: Project, input: readonly OpInput[], media: MediaLookup): Project {
+  const p: Project = structuredClone(project);
+  const checkClip = (c: Clip) => {
+    const m = media(c.mediaId);
+    if (!m) throw new OpError(`Media "${c.mediaId}" tidak ada`);
+    if (m.kind === 'audio') throw new OpError('File audio tidak bisa jadi klip video; pakai audio.add');
+    if (m.kind !== 'image' && m.duration > 0) {
+      c.out = Math.min(c.out, m.duration);
+      if (c.in >= c.out) throw new OpError(`in (${c.in}) harus lebih kecil dari out (${c.out}); durasi media ${m.duration.toFixed(2)} dtk`);
+    }
+    if (c.out - c.in < 0.05) throw new OpError('Klip terlalu pendek (minimal 0,05 dtk)');
+    c.camera = cleanKeys(c.camera);
+    const curve = c.speedCurve.sort((a, b) => a.t - b.t);
+    if (curve.some((k, i) => i > 0 && k.t - curve[i - 1]!.t < 0.02)) throw new OpError('Dua titik speedCurve terlalu berdekatan (minimal 0,02 dtk)');
+    for (const s of c.censors) s.keys.sort((a, b) => a.t - b.t);
+  };
+  /** Potongan sebuah `take` yang pembukanya diarahkan ulang punya arah depan sendiri lagi; potongan pertamanya tetap jadi acuan selama kameranya bergerak. */
+  const reaimed = (c: Clip, old: readonly CameraKeyframe[]) => {
+    if (!c.take || Math.abs(wrapDeg(cameraAt(old, c.in).yaw - cameraAt(c.camera, c.in).yaw)) <= 0.1) return;
+    if (!turns(c) || p.clips.find((x) => x.take === c.take)?.id !== c.id) c.take = null;
+  };
+  const checkOverlay = (o: Overlay) => {
+    if (o.type === 'image' && media(o.mediaId)?.kind !== 'image') throw new OpError('Overlay gambar butuh mediaId berjenis image');
+    if (o.type === 'video') {
+      const m = media(o.mediaId);
+      if (!m || m.kind === 'image' || m.kind === 'audio') throw new OpError('Overlay video butuh mediaId berjenis video');
+      if (o.in >= m.duration) throw new OpError(`in (${o.in}) melewati durasi media ${m.duration.toFixed(2)} dtk`);
+      o.duration = Math.min(o.duration, (m.duration - o.in) / o.speed);
+      o.camera = cleanKeys(o.camera);
+    }
+    o.keys = o.keys.sort((a, b) => a.t - b.t).filter((k, i, all) => i === all.length - 1 || all[i + 1]!.t - k.t >= KEY_EPS / 2);
+    if (o.anchor) {
+      if (!p.clips.some((c) => c.id === o.anchor!.clipId)) throw new OpError(`Klip jangkar "${o.anchor.clipId}" tidak ada`);
+      o.anchor.keys.sort((a, b) => a.t - b.t);
+    }
+    return o;
+  };
+  const byTime = <T extends { start: number }>(list: T[]) => list.sort((a, b) => a.start - b.start);
+  const caption = (c: CaptionItem) => { if (c.end - c.start < 0.05) throw new OpError(`Teks "${c.text.slice(0, 30)}" berakhir sebelum mulai`); return c; };
+  for (const raw of input) {
+    const parsed = Op.safeParse(raw);
+    if (!parsed.success) throw new OpError(`Operasi "${(raw as { op?: string }).op ?? '?'}" tidak valid: ${z.prettifyError(parsed.error)}`);
+    const o = parsed.data;
+    switch (o.op) {
+      case 'project.update':
+        if (o.name) p.name = o.name;
+        if (o.canvas) p.canvas = Canvas.parse({ ...p.canvas, ...o.canvas });
+        if (o.ducking) p.ducking = { ...p.ducking, ...o.ducking } as Project['ducking'];
+        if (o.loudness) p.loudness = o.loudness;
+        if (o.output) p.output = o.output;
+        break;
+      case 'clip.add': {
+        const c = { ...o.clip, id: o.clip.id ?? newId('clip') } as Clip;
+        checkClip(c);
+        p.clips.splice(o.index ?? p.clips.length, 0, c);
+        break;
+      }
+      case 'clip.update': {
+        const i = p.clips.indexOf(find(p.clips, o.id, 'Klip')), c = p.clips[i]!;
+        const patch = o.patch as Record<string, unknown> & { grade?: object; transition?: object; fx?: object; color?: Partial<ColorPlus> };
+        const color = { ...c.color, ...patch.color, curves: { ...c.color.curves, ...patch.color?.curves }, wheels: { ...c.color.wheels, ...patch.color?.wheels } };
+        const next = Clip.parse({ ...c, ...patch, color, fx: { ...c.fx, ...patch.fx }, grade: { ...c.grade, ...patch.grade }, transition: { ...c.transition, ...patch.transition } });
+        checkClip(next);
+        if (patch.camera) reaimed(next, c.camera);
+        p.clips[i] = next;
+        break;
+      }
+      case 'clip.remove': {
+        const gone = find(p.clips, o.id, 'Klip');
+        p.clips = p.clips.filter((c) => c.id !== o.id);
+        // Overlay yang menempel pindah ke potongan lain dari rekaman yang sama, atau kembali ke posisi layar.
+        const heir = p.clips.find((c) => c.mediaId === gone.mediaId);
+        for (const x of p.overlays) if (x.anchor?.clipId === o.id) x.anchor = heir ? { ...x.anchor, clipId: heir.id } : null;
+        break;
+      }
+      case 'clip.move': {
+        const c = find(p.clips, o.id, 'Klip');
+        p.clips = p.clips.filter((x) => x !== c);
+        p.clips.splice(Math.min(o.index, p.clips.length), 0, c);
+        break;
+      }
+      case 'clip.split': {
+        const placed = layoutClips(p.clips).find((x) => x.clip.id === o.id);
+        if (!placed) throw new OpError(`Klip dengan id "${o.id}" tidak ditemukan`);
+        const src = toSourceTime(placed, o.at), c = placed.clip;
+        if (src - c.in < 0.05 || c.out - src < 0.05) throw new OpError(`Titik potong ${o.at} harus di dalam klip (${placed.start.toFixed(2)}-${placed.end.toFixed(2)} dtk timeline)`);
+        const right: Clip = { ...structuredClone(c), id: o.newId ?? newId('clip'), in: src, transition: { type: 'none', duration: 0.6 } };
+        // Satu pandangan tetap berlaku untuk kedua sisi; menambah titik akan membuatnya dianggap kamera yang bergerak.
+        if (c.camera.length > 1) {
+          if (turns(c)) right.take = c.take ??= newId('take');
+          // Kunci pandangan tepat di titik potong supaya kedua sisi tetap bersambung.
+          const at: CameraKeyframe = { ...cameraAt(c.camera, src), t: src, ease: 'smooth' };
+          right.camera = cleanKeys([at, ...c.camera.filter((k) => k.t > src + KEY_EPS / 2)]);
+          c.camera = cleanKeys([...c.camera.filter((k) => k.t < src - KEY_EPS / 2), at]);
+        }
+        c.out = src;
+        p.clips.splice(placed.index + 1, 0, right);
+        break;
+      }
+      case 'clip.duplicate': {
+        const c = find(p.clips, o.id, 'Klip');
+        p.clips.splice(p.clips.indexOf(c) + 1, 0, { ...structuredClone(c), id: o.newId ?? newId('clip') });
+        break;
+      }
+      case 'camera.set': {
+        const c = find(p.clips, o.id, 'Klip');
+        const old = c.camera;
+        c.camera = cleanKeys([...old.filter((k) => Math.abs(k.t - o.key.t) >= KEY_EPS), o.key]);
+        if (o.key.t <= c.in + 0.1) reaimed(c, old);
+        break;
+      }
+      case 'camera.remove': {
+        const c = find(p.clips, o.id, 'Klip');
+        c.camera = c.camera.filter((k) => Math.abs(k.t - o.t) >= KEY_EPS);
+        break;
+      }
+      case 'overlay.add':
+        p.overlays.push(checkOverlay({ ...o.overlay, id: o.overlay.id ?? newId('ovl') } as Overlay));
+        break;
+      case 'overlay.update': {
+        const i = p.overlays.indexOf(find(p.overlays, o.id, 'Overlay')), cur = p.overlays[i]!;
+        const r = Overlay.safeParse({ ...cur, ...o.patch, id: cur.id, type: cur.type });
+        if (!r.success) throw new OpError(`Perubahan overlay tidak valid: ${z.prettifyError(r.error)}`);
+        const odd = Object.keys(o.patch).filter((k) => !(k in r.data) && o.patch[k] !== undefined);
+        if (odd.length) throw new OpError(`Overlay jenis ${cur.type} tidak punya pengaturan ${odd.join(', ')}`);
+        p.overlays[i] = checkOverlay(r.data);
+        break;
+      }
+      case 'overlay.remove':
+        find(p.overlays, o.id, 'Overlay');
+        p.overlays = p.overlays.filter((x) => x.id !== o.id);
+        break;
+      case 'audio.add': {
+        const m = media(o.item.mediaId);
+        if (!m) throw new OpError(`Media "${o.item.mediaId}" tidak ada`);
+        p.audio.push({ ...o.item, id: o.item.id ?? newId('aud') } as AudioItem);
+        break;
+      }
+      case 'audio.update': {
+        const i = p.audio.indexOf(find(p.audio, o.id, 'Audio'));
+        p.audio[i] = AudioItem.parse({ ...p.audio[i]!, ...o.patch });
+        break;
+      }
+      case 'audio.remove':
+        find(p.audio, o.id, 'Audio');
+        p.audio = p.audio.filter((x) => x.id !== o.id);
+        break;
+      case 'captions.update':
+        p.captions = Captions.parse({ ...p.captions, ...o.patch });
+        break;
+      case 'captions.set':
+        p.captions.items = byTime(o.items.map((c) => caption({ ...c, id: c.id ?? newId('cap') })));
+        break;
+      case 'caption.add':
+        byTime((p.captions.items.push(caption({ ...o.item, id: o.item.id ?? newId('cap') })), p.captions.items));
+        break;
+      case 'caption.update': {
+        const c = find(p.captions.items, o.id, 'Teks');
+        Object.assign(c, caption(CaptionItem.parse({ ...c, ...o.patch })));
+        byTime(p.captions.items);
+        break;
+      }
+      case 'caption.remove':
+        find(p.captions.items, o.id, 'Teks');
+        p.captions.items = p.captions.items.filter((x) => x.id !== o.id);
+        break;
+      case 'marker.add':
+        p.markers = [...p.markers, { ...o.marker, id: o.marker.id ?? newId('mrk') }].sort((a, b) => a.t - b.t);
+        break;
+      case 'marker.update': {
+        const m = find(p.markers, o.id, 'Penanda');
+        Object.assign(m, Marker.parse({ ...m, ...o.patch }));
+        p.markers.sort((a, b) => a.t - b.t);
+        break;
+      }
+      case 'marker.remove':
+        find(p.markers, o.id, 'Penanda');
+        p.markers = p.markers.filter((x) => x.id !== o.id);
+        break;
+      case 'markers.set':
+        p.markers = [...p.markers.filter((m) => m.kind !== o.kind), ...o.items.map((m) => ({ ...m, kind: o.kind, id: newId('mrk') }))].sort((a, b) => a.t - b.t);
+        break;
+    }
+  }
+  return p;
+}
+
+export function createProject(name: string, canvas: Partial<Canvas> = {}): Project {
+  const now = new Date().toISOString();
+  return {
+    id: newId('prj'), name, rev: 0, createdAt: now, updatedAt: now,
+    canvas: { width: 1920, height: 1080, fps: 30, background: { type: 'color', color: '#000000' }, ...canvas },
+    clips: [], overlays: [], audio: [], ducking: { enabled: true, amount: 0.7 },
+    captions: Captions.parse({}), markers: [], loudness: 'youtube', output: 'flat',
+  };
+}
+export { clipDuration };
