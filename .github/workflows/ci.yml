@@ -1,0 +1,36 @@
+name: CI
+
+# Runs on every push, so the result is already there when a pull request is opened.
+on:
+  push:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+# A newer push to the same branch replaces the older run. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check:
+    name: check # Required by .github/rulesets/main.json
+    runs-on: windows-latest # The app only supports Windows
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install packages
+        run: npm ci
+      - name: Install FFmpeg
+        run: choco install ffmpeg --yes --no-progress
+      - name: Check types
+        run: npm run typecheck
+      - name: Run tests
+        run: npm test
+      - name: Build the interface
+        run: npm run build

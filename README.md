@@ -7,6 +7,7 @@
   <img src="https://img.shields.io/badge/Node.js-22.18%2B-b93d26?style=flat-square" alt="Node.js 22.18 or newer">
   <img src="https://img.shields.io/badge/FFmpeg-8%2B%20full-b93d26?style=flat-square" alt="FFmpeg 8 or newer, full build">
   <img src="https://img.shields.io/badge/License-MIT-f2b632?style=flat-square" alt="MIT License">
+  <a href="https://github.com/Nyomantayo/Wastra-Video/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Nyomantayo/Wastra-Video/ci.yml?branch=main&style=flat-square&label=CI" alt="Status of the automated checks on main"></a>
 </p>
 
 <p align="center">
@@ -186,6 +187,8 @@ docs/     user guide, API contract, and architecture (in Indonesian)
 | `npm run dev` and `npm run web` | Development mode for the server and the interface |
 | `npm test` | Run all tests |
 | `npm run typecheck` | Check types |
+
+**Contributing.** Work on a branch and open a pull request. Every push runs the type check, the tests, and the build on [GitHub Actions](.github/workflows/ci.yml). Exporting video needs a graphics card, so please try that on your own PC. The rules that protect `main` are in [main.json](.github/rulesets/main.json), ready to import under Settings → Rules → Rulesets.
 
 More details, in Indonesian: [architecture](docs/ARSITEKTUR.md), [API contract](docs/API.md), and [connecting an AI agent](docs/AI-AGENT.md).
 
