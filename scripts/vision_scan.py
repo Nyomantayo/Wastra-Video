@@ -83,7 +83,7 @@ def everything(src, i, img, kinds, dirs=None, face_conf=0.6, body_conf=0.4, clas
 
 def item(src, i, f, stab):
     if src.is360:
-        yaw, pitch = angles(src.motion.mode(i, stab).T @ f["at"])
+        yaw, pitch = angles(src.motion.mode(i, stab).T @ src.motion.shown(i, stab, f["at"]))
         size = size_deg(f["w"])
     else:
         yaw, pitch = (f["at"][0] / src.video.w - 0.5) * 100, (0.5 - f["at"][1] / src.video.h) * 100

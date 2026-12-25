@@ -104,6 +104,7 @@ export const Clip = z.object({
   audioEnhance: z.enum(AUDIO_ENHANCE).default('none').describe('voice = jernihkan suara orang, wind = kurangi angin & gemuruh'),
   censors: z.array(Censor).max(MAX_CENSOR).default([]),
   stabilization: z.enum(['lock', 'follow', 'off']).default('lock').describe('lock = horizon & arah terkunci ke dunia, follow = horizon rata tapi arah mengikuti kamera secara halus, off = mentah'),
+  stepDamping: num(0, 1).default(1).describe('media 360: seberapa kuat ayunan langkah kaki diredam. Kecilkan bila pemandangannya sangat jauh atau direkam dari kendaraan'),
   camera: z.array(CameraKeyframe).default([]).describe('media 360: arah pandang, kosong = lurus ke depan. Video/foto biasa: zoom dan geser, yaw/pitch = pusat gambar dalam persen dari tengah, fov = persen gambar yang terlihat (100 = penuh)'),
   take: Id.nullable().default(null).describe('diisi saat klip yang kameranya bergerak dibelah: potongan dengan take yang sama punya satu arah depan di hasil 360'),
   grade: Grade.prefault({}),

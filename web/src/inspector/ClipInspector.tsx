@@ -91,6 +91,10 @@ function CameraSections({ clip, hasMotion }: { clip: Clip; hasMotion: boolean })
       <Section title="Stabilisasi" aside={clip.stabilization === 'lock' ? 'terkunci' : clip.stabilization === 'follow' ? 'ikuti kamera' : 'mati'} open={false}>
         <Segmented label="Stabilisasi" value={clip.stabilization} onChange={(stabilization) => set({ stabilization })} options={[{ value: 'lock', label: 'Terkunci' }, { value: 'follow', label: 'Ikuti' }, { value: 'off', label: 'Mati' }]} />
         <p className="hint">{!hasMotion ? 'Rekaman ini tidak punya data gyro, jadi stabilisasi tidak berpengaruh.' : { lock: 'Horizon rata dan arah pandang diam, walau kamera berputar. Paling aman.', follow: 'Horizon rata, arah ikut menoleh bersama kamera dengan halus. Cocok saat jalan atau berkendara.', off: 'Gambar mentah mengikuti semua goyangan kamera.' }[clip.stabilization]}</p>
+        {hasMotion && clip.stabilization !== 'off' && <>
+          <Slider label="Redam langkah" value={clip.stepDamping} min={0} max={1} mul={100} unit="%" onChange={(stepDamping, f) => set({ stepDamping }, f)} />
+          <p className="hint">Mengurangi ayunan naik-turun saat berjalan. Kecilkan bila merekam dari kendaraan atau pemandangannya sangat jauh.</p>
+        </>}
       </Section>
     </>
   );

@@ -48,19 +48,48 @@ export function projectionRadius(fov: number, lens: number): number {
   return ((1 + lens) * Math.sin(h)) / (lens + Math.cos(h));
 }
 
-/** Baris motion.bin: [qw,qx,qy,qz, headingHalus(rad)] per frame sumber. */
-export const MOTION_STRIDE = 5;
+/**
+ * Baris motion2.bin per frame sumber, semuanya untuk saat baris tengah gambar direkam:
+ *   0-3  qw,qx,qy,qz  badan kamera -> dunia terkunci
+ *   4    arah hadap yang dihaluskan untuk mode "follow" (rad)
+ *   5-7  ayunan kamera dari jalur halusnya, meter, sumbu dunia terkunci (langkah kaki)
+ *   8-13 putaran badan kamera selama gambar dibaca baris demi baris: suku linear lalu kuadrat (lihat steady() di reframe.cl)
+ */
+export const MOTION_STRIDE = 14;
+export const MOTION_FILE = 'motion2.bin';
+/**
+ * Kebalikan jarak benda di sekitar kamera (1/meter): setinggi mata, dan tambahannya untuk tiap satuan ke bawah.
+ * Terukur dari rekaman jalan kaki di jalan setapak: benda rata-rata 3,3 m, tanah lebih dekat, atas lebih jauh.
+ */
+const NEAR = 0.3, NEAR_DOWN = 0.2;
+
+/** Indeks dua baris motion2.bin yang mengapit waktu t, dan bobot baris kedua. */
+function rowsAt(motion: Float32Array, t: number, fps: number): [number, number, number] {
+  const n = Math.floor(motion.length / MOTION_STRIDE), f = clamp(t * fps, 0, n - 1), i = Math.min(Math.floor(f), Math.max(0, n - 2));
+  return [i * MOTION_STRIDE, Math.min(n - 1, i + 1) * MOTION_STRIDE, f - i];
+}
+const quatAt = (m: Float32Array, [o, p, k]: [number, number, number]): Quat => qSlerp([m[o]!, m[o + 1]!, m[o + 2]!, m[o + 3]!], [m[p]!, m[p + 1]!, m[p + 2]!, m[p + 3]!], k);
 
 /** Rotasi arah pandang -> badan kamera pada waktu media t. */
 export function viewRotation(cam: Pick<CameraState, 'yaw' | 'pitch' | 'roll'>, mode: Clip['stabilization'], motion: Float32Array | null, t: number, fps: number): Mat3 {
   const local = mul(mul(rotY(cam.yaw * DEG), rotX(cam.pitch * DEG)), rotZ(cam.roll * DEG));
   if (mode === 'off' || !motion || motion.length < MOTION_STRIDE) return local;
-  const n = motion.length / MOTION_STRIDE;
-  const f = clamp(t * fps, 0, n - 1), i = Math.min(Math.floor(f), Math.max(0, n - 2)), k = f - i;
-  const o = i * MOTION_STRIDE, p = Math.min(n - 1, i + 1) * MOTION_STRIDE;
-  const q = qSlerp([motion[o]!, motion[o + 1]!, motion[o + 2]!, motion[o + 3]!] as Quat, [motion[p]!, motion[p + 1]!, motion[p + 2]!, motion[p + 3]!] as Quat, k);
+  const at = rowsAt(motion, t, fps), [o, p, k] = at;
   const world = mode === 'follow' ? mul(rotY(lerp(motion[o + 4]!, motion[p + 4]!, k)), local) : local;
-  return mul(transpose(qToMat(q)), world);
+  return mul(transpose(qToMat(quatAt(motion, at))), world);
+}
+
+export const NO_STEADY: readonly number[] = new Array(12).fill(0);
+/**
+ * Koreksi halus sesudah viewRotation, 12 angka untuk steady() di reframe.cl dan di shader preview:
+ * ayunan langkah pada sumbu badan kamera (sudah dikali 1/jarak), arah bawah, lalu putaran selama satu gambar dibaca.
+ * `damping` 0 sampai 1 = seberapa kuat ayunan langkah diredam.
+ */
+export function steadyAt(mode: Clip['stabilization'], damping: number, motion: Float32Array | null, t: number, fps: number): readonly number[] {
+  if (mode === 'off' || !motion || motion.length < MOTION_STRIDE) return NO_STEADY;
+  const at = rowsAt(motion, t, fps), [o, p, k] = at, v = (j: number) => lerp(motion[o + j]!, motion[p + j]!, k);
+  const body = transpose(qToMat(quatAt(motion, at))), g = NEAR * damping;
+  return [...apply(body, [v(5) * g, v(6) * g, v(7) * g]), ...apply(body, [0, NEAR_DOWN / NEAR, 0]), v(8), v(9), v(10), v(11), v(12), v(13)];
 }
 
 /** Arah (yaw, pitch) dari titik layar ternormalisasi (-1..1 pada sisi terpanjang, y ke bawah). */

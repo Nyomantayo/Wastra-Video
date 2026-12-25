@@ -107,6 +107,6 @@ export function upload(file: Blob, name: string, onProgress?: (p: number) => voi
 
 export const mediaUrl = {
   proxy: (m: string) => `/api/media/${id(m)}/proxy`,
-  motion: (m: string) => `/api/media/${id(m)}/motion`,
+  motion: (m: string) => `/api/media/${id(m)}/motion?v=2`,
   thumbs: (m: string) => `/api/media/${id(m)}/thumbs`,
 };

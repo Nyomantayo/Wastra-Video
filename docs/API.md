@@ -24,7 +24,7 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | `PATCH /api/media/:id` `{name}` | |
 | `DELETE /api/media/:id` | Hanya melepas dari daftar. File tidak pernah dihapus. 409 bila masih dipakai proyek. |
 | `GET /api/media/:id/proxy` | Untuk preview, mendukung Range. 360: MP4 equirect 2880x1440 TANPA stabilisasi, GOP pendek, dengan audio. Video: MP4 maks 1280 px. Gambar: JPG/PNG. Audio: M4A. |
-| `GET /api/media/:id/motion` | Float32 LE mentah, 5 angka per frame sumber (lihat `MOTION_STRIDE`). 404 bila `hasMotion` false. |
+| `GET /api/media/:id/motion` | Float32 LE mentah, 14 angka per frame sumber (susunannya di `MOTION_STRIDE`, `shared/camera.ts`). 404 bila `hasMotion` false. |
 | `GET /api/media/:id/thumbs` | JPG sprite, kotak 192x108 berurutan, 10 kolom. Jumlah kotak & selang: header JSON di `GET /api/media/:id/thumbs.json` -> `{count, cols, tileW, tileH, interval}` |
 | `GET /api/media/:id/peaks` | `{ rate, peaks: number[] }` puncak audio 0..1, `rate` nilai per detik. 404 bila tanpa audio. |
 | `GET /api/media/:id/frame?t=&yaw=&pitch=&roll=&fov=&lens=&stab=lock\|follow\|off&w=&h=` | JPG dirender dari file asli. `projection=equirect` memberi panorama penuh. |

@@ -132,7 +132,7 @@ RAM figures do not include Windows or the editor window.
 
 | | |
 |---|---|
-| **360° camera** | Automatic horizon leveling from gyro data, keyframes, ready-made moves, tiny planet |
+| **360° camera** | Automatic horizon leveling and shake removal from the camera's own sensors (rotation, rolling shutter, walking sway), keyframes, ready-made moves, tiny planet |
 | **Edit by text** | Cut pauses, filler words, or whole sentences by deleting their text |
 | **Smart tools** | Object tracking, face blurring, color correction, and auto edit |
 | **Text** | 52 font families, animated titles, text pinned to a spot in 360°, automatic captions in 5 styles, SRT files |

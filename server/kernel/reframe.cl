@@ -37,6 +37,7 @@
 #define P_FLATY    105
 #define P_FLATC    106
 #define P_FLATS    107
+#define P_STEADY   108  /* 12: ayunan langkah xyz, arah bawah xyz, putaran per baris (linear xyz, kuadrat xyz) */
 #define P_CENSOR   128  /* per area 8 angka: arah tengah xyz, arah kanan xyz, jari-jari (tan), bentuk 0 bulat / 1 kotak */
 
 __constant sampler_t LIN = CLK_NORMALIZED_COORDS_TRUE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_LINEAR;
@@ -85,6 +86,19 @@ static float3 turn(float3 v, const float *m) {
     return (float3)(m[0] * v.x + m[1] * v.y + m[2] * v.z,
                     m[3] * v.x + m[4] * v.y + m[5] * v.z,
                     m[6] * v.x + m[7] * v.y + m[8] * v.z);
+}
+
+/*
+ * Koreksi halus sesudah turn(); b = arah pada badan kamera, s = steadyAt() di shared/camera.ts.
+ * 1. Langkah kaki mengayun posisi kamera beberapa sentimeter, dan benda dekat ikut melompat. Arah digeser sebesar ayunan x 1/jarak.
+ * 2. Sensor membaca gambar dari baris atas ke bawah selama ~20 ms sambil kamera berputar. Letak baris hampir sebanding
+ *    dengan sudut dari poros lensa x sin(arah), jadi putarannya bisa dihitung tanpa tahu koordinat gambarnya.
+ */
+static float3 steady(float3 b, const float *s) {
+    b = normalize(b - (float3)(s[0], s[1], s[2]) * (1.0f + dot(b, (float3)(s[3], s[4], s[5]))));
+    float side = length(b.xy), row = side > 1e-5f ? acos(min(fabs(b.z), 1.0f)) * b.y / side : 0.0f;
+    float3 r = row * ((float3)(s[6], s[7], s[8]) + row * (float3)(s[9], s[10], s[11]));
+    return normalize(b - cross(r, b - 0.5f * cross(r, b)));
 }
 
 /*
@@ -158,6 +172,8 @@ static float4 grade(float4 c, bool luma, float2 at, __read_only image2d_t p) {
     bool luma = get_image_channel_order(dst) == CLK_R;                        \
     float m[9];                                                               \
     for (int i = 0; i < 9; i++) m[i] = prm(par, P_ROT + i);                   \
+    float still[12];                                                          \
+    for (int i = 0; i < 12; i++) still[i] = prm(par, P_STEADY + i);           \
     float proj = prm(par, P_PROJ), rh = prm(par, P_RHALF), d = prm(par, P_LENS); \
     int ss = (int)prm(par, P_SS);
 
@@ -178,7 +194,7 @@ __kernel void reframe_dual(__write_only image2d_t dst, unsigned int index,
         float2 sub = ((float2)(sx, sy) + 0.5f) / (float)ss;
         float3 v = screen_ray(convert_float2(xy) + (masked ? 0.5f : sub), dim, proj, rh, d);
         if (masked) censor(&v, sub, false, par);
-        float3 b = turn(v, m);
+        float3 b = steady(turn(v, m), still);
         float th = acos(clamp(b.z, -1.0f, 1.0f)), off = th - 0.5f * M_PI_F;
         /* geser halus di sekitar sambungan supaya objek dari kedua lensa bertemu */
         float w = 1.0f - smoothstep(0.0f, 0.55f, fabs(off));
@@ -235,7 +251,7 @@ __kernel void reframe_single(__write_only image2d_t dst, unsigned int index,
             sum += cubic(img, LIN, (v.xy / v.z) / (float2)(1.0f, tall) + 0.5f);
             continue;
         }
-        float3 b = turn(v, m);
+        float3 b = steady(turn(v, m), still);
         float2 uv = (float2)(atan2(b.x, b.z) / (2.0f * M_PI_F) + 0.5f, asin(clamp(b.y, -1.0f, 1.0f)) / M_PI_F + 0.5f);
         sum += cubic(img, LINX, uv);
     }

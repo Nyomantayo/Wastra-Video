@@ -371,7 +371,7 @@ def write(src, space, idx, pos, size, score, grid, stab, i0, yaw0):
     out = []
     for k, i in enumerate(grid):
         if src.is360:
-            yaw, pitch = angles(src.motion.mode(int(i), stab).T @ p[k])
+            yaw, pitch = angles(src.motion.mode(int(i), stab).T @ src.motion.shown(int(i), stab, p[k]))
             width = space.deg(s[k, 0])
         else:
             yaw, pitch = (p[k, 0] / space.w - 0.5) * 100, (0.5 - p[k, 1] / space.h) * 100

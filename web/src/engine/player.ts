@@ -4,7 +4,7 @@
  * hanya diperbarui saat perlu supaya panel tidak dirender ulang 60 kali per detik.
  */
 import { create } from 'zustand';
-import { cameraAt, viewRotation, type CameraState } from '../../../shared/camera.ts';
+import { cameraAt, steadyAt, viewRotation, type CameraState } from '../../../shared/camera.ts';
 import { anchorAt, captionAt, censorBlock, censorsFor } from '../../../shared/layers.ts';
 import { clamp, DEG, mul, transpose, type Mat3 } from '../../../shared/math.ts';
 import type { CameraKeyframe, Censor, Clip, ColorPlus, Grade, Media, Overlay, Project, VideoOverlay } from '../../../shared/project.ts';
@@ -269,15 +269,15 @@ class Player {
 
   // ---- gambar ----
   /** Gambar milik klip atau video kecil. src = waktu sumber yang seharusnya tampil. */
-  private content(id: string, c: Pick<Clip, 'mediaId' | 'stabilization' | 'grade'> & { camera: readonly CameraKeyframe[]; censors?: readonly Censor[]; color?: ColorPlus }, src: number): Content {
+  private content(id: string, c: Pick<Clip, 'mediaId' | 'stabilization' | 'grade'> & { stepDamping?: number; camera: readonly CameraKeyframe[]; censors?: readonly Censor[]; color?: ColorPlus }, src: number): Content {
     const media = getMedia(c.mediaId), assets = this.assets!, slot = this.sources.get(id);
     const live = slot && slot.mediaId === c.mediaId && slot.frameTime >= 0 ? slot : null;
     const picture = media?.kind === 'image' ? assets.image(media.id, media.is360) : live;
     const marks = c.censors ?? [], table = c.color ? this.tableOf(c.color) : null;
     if (!media?.is360) { const at = live && this.playing ? live.frameTime : src; return { picture, view: null, pan: cameraAt(c.camera, at), grade: c.grade, table, censors: marks.length && media ? censorBlock(marks, at, null, media.height / media.width) : [] }; }
     // Gyro selalu memakai waktu frame yang benar-benar tampil; kamera ikut frame saat diputar dan ikut playhead saat berhenti.
-    const frame = live ? live.frameTime : src, at = this.playing ? frame : src, cam = cameraAt(c.camera, at);
-    return { picture, grade: c.grade, table, censors: marks.length ? censorBlock(marks, at, viewRotation(cam, 'off', null, 0, 1)) : [], view: { rotation: viewRotation(cam, c.stabilization, media.hasMotion ? assets.motion(media.id) : null, frame, media.fps), fov: cam.fov, lens: cam.lens } };
+    const frame = live ? live.frameTime : src, at = this.playing ? frame : src, cam = cameraAt(c.camera, at), motion = media.hasMotion ? assets.motion(media.id) : null;
+    return { picture, grade: c.grade, table, censors: marks.length ? censorBlock(marks, at, viewRotation(cam, 'off', null, 0, 1)) : [], view: { rotation: viewRotation(cam, c.stabilization, motion, frame, media.fps), steady: steadyAt(c.stabilization, c.stepDamping ?? 1, motion, frame, media.fps), fov: cam.fov, lens: cam.lens } };
   }
   private tableOf(c: ColorPlus) { return this.renderer!.table(c, c.lut ? this.assets!.lut(c.lut.name) : null); }
   private sceneFor(p: PlacedClip, t: number): Scene {
@@ -364,8 +364,8 @@ class Player {
     const out = this.minimap.canvas, main = this.renderer!.canvas;
     const w = Math.min(out.width, main.width), h = Math.min(out.height, main.height);
     const flat: CameraState = { yaw: 0, pitch: 0, roll: 0, fov: 90, lens: 0 };
-    const rotation = viewRotation(flat, p.clip.stabilization, media.hasMotion ? this.assets!.motion(media.id) : null, slot.frameTime, media.fps);
-    this.renderer!.panorama(slot, rotation, w, h);
+    const motion = media.hasMotion ? this.assets!.motion(media.id) : null, { stabilization } = p.clip;
+    this.renderer!.panorama(slot, viewRotation(flat, stabilization, motion, slot.frameTime, media.fps), steadyAt(stabilization, p.clip.stepDamping, motion, slot.frameTime, media.fps), w, h);
     this.minimap.drawImage(main, 0, main.height - h, w, h, 0, 0, out.width, out.height);
   }
 

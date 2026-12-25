@@ -89,6 +89,7 @@ const sceneLook = {
   audioEnhance: z.enum(AUDIO_ENHANCE).optional().describe('original sound: voice = clearer speech, wind = less wind and rumble'),
   volume: z.number().min(0).max(3).optional().describe('original sound of the footage: 1 normal, 0 mute'),
   stabilization: stab.optional().describe('lock (default) = directions fixed to the world; follow = level horizon, yaw relative to where the camera heads; off = raw'),
+  stepDamping: z.number().min(0).max(1).optional().describe('360 footage: how much of the up-and-down sway of walking is removed, 1 (default) = most. Lower it only for footage from a vehicle or with only far scenery'),
   fit: Clip.shape.fit.unwrap().optional().describe('normal video/photos only: cover fills the canvas, contain shows everything on the background'),
   scale: z.number().min(0.1).max(1).optional().describe('frame size; below 1 the background shows around it'),
   x: z.number().min(-1).max(1).optional().describe('shift of a scaled-down frame, fraction of width'),

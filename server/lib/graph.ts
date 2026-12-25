@@ -3,7 +3,7 @@
  * Setiap lapisan klip menghasilkan aliran yuv420p seukuran kanvas, fps tetap, mulai dari waktu 0.
  */
 import { Clip, TRANSITIONS, type ChromaKey, type Fx, type Media, type Project } from '../../shared/project.ts';
-import { cameraAt, projectionRadius, viewRotation } from '../../shared/camera.ts';
+import { cameraAt, projectionRadius, steadyAt, viewRotation } from '../../shared/camera.ts';
 import { anchorAt, anchorPoint, censorBlock, censorsFor, clipBox, flatView } from '../../shared/layers.ts';
 import { clipDuration, fronts, layoutClips, overlayState, sourceAt } from '../../shared/timeline.ts';
 import { DEG, IDENTITY } from '../../shared/math.ts';
@@ -173,7 +173,7 @@ export class Graph {
           const ratio = pano ? density / (bw / (2 * Math.PI)) : (density * rHalf) / (long / 2);
           f = {
             mode: pano ? 'equirect' : 'view', supersample: Math.max(1, Math.min(4, Math.round(ratio))), rHalf, lens: cam.lens,
-            rot: viewRotation(cam, clip.stabilization, motion, tSrc, srcFps),
+            rot: viewRotation(cam, clip.stabilization, motion, tSrc, srcFps), steady: steadyAt(clip.stabilization, clip.stepDamping, motion, tSrc, srcFps),
             seamTable: dual && tech.seam ? seamAt(tech.seam, tSrc) : undefined,
             censors: clip.censors.length ? censorBlock(clip.censors, tCam, viewRotation(cam, 'off', null, 0, 1)) : undefined,
           };
