@@ -19,10 +19,11 @@ before(async () => {
 });
 after(async () => { await client.close(); fake.stop(); });
 
-type Result = { isError?: boolean; content: { type: string; text?: string; data?: string; mimeType?: string }[]; structuredContent?: any };
+type Result = { isError?: boolean; content: { type: string; text?: string; data?: string; mimeType?: string }[]; structuredContent?: unknown; _meta?: any };
 async function call(name: string, args: Record<string, unknown> = {}): Promise<{ text: string; data: any; images: Buffer[]; error: boolean }> {
   const r = (await client.callTool({ name, arguments: args })) as unknown as Result;
-  return { text: r.content.map((c) => c.text ?? '').join('\n'), data: r.structuredContent, images: r.content.filter((c) => c.type === 'image').map((c) => Buffer.from(c.data!, 'base64')), error: !!r.isError };
+  assert.equal(r.structuredContent, undefined, 'Claude Code membuang teksnya bila ada structuredContent');
+  return { text: r.content.map((c) => c.text ?? '').join('\n'), data: r._meta?.['wastra-video/data'], images: r.content.filter((c) => c.type === 'image').map((c) => Buffer.from(c.data!, 'base64')), error: !!r.isError };
 }
 async function ok(name: string, args: Record<string, unknown> = {}) { const r = await call(name, args); assert.equal(r.error, false, `${name}: ${r.text}`); return r; }
 const project = (id: string): Project => fake.projects.get(id)!.project;

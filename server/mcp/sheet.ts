@@ -105,7 +105,7 @@ const WAVE_H = 74;
 function drawWave(c: SKRSContext2D, v: Wave, y: number, w: number) {
   const span = Math.max(0.01, v.to - v.from), x = (t: number) => ((t - v.from) / span) * w, base = y + 16, h = WAVE_H - 34;
   c.fillStyle = '#0c0d10'; c.fillRect(0, y, w, WAVE_H);
-  const loudest = Math.max(0.02, ...v.peaks);
+  const loudest = v.peaks.reduce((a, b) => Math.max(a, b), 0.02); // bukan Math.max(...): rekaman lebih dari satu jam membuatnya gagal
   c.fillStyle = '#5ac8a8';
   for (let i = 0; i < w; i += 2) {
     const a = Math.floor((v.from + (i / w) * span) * v.rate), b = Math.max(a + 1, Math.floor((v.from + ((i + 2) / w) * span) * v.rate));

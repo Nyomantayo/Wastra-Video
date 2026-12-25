@@ -73,7 +73,8 @@ export class FakeEditor {
       case 'GET media': return [...this.media.values()];
       case 'POST media/': { const m = media({ id: 'med_baru', kind: 'insv', name: 'baru.insv', path: body.path, status: 'processing', progress: 0.5 }); this.media.set(m.id, m); setTimeout(() => Object.assign(m, { status: 'ready', progress: 1 }), 300); return m; }
       case 'GET media/frame': return this.image(url.searchParams);
-      case 'GET media/peaks': return { rate: 20, peaks: Array.from({ length: 500 }, (_, i) => Math.abs(Math.sin(i / 9))) };
+      // Lagu dibuat sepanjang rekaman satu jam lebih: jumlah sebanyak ini dulu menggagalkan look_at_media
+      case 'GET media/peaks': return { rate: 20, peaks: Array.from({ length: p[1] === 'med_lagu' ? 250_000 : 500 }, (_, i) => Math.abs(Math.sin(i / 9))) };
       case 'GET projects': return [...this.projects.values()].map(({ project: x }) => ({ id: x.id, name: x.name, updatedAt: x.updatedAt, duration: projectDuration(x), clips: x.clips.length, width: x.canvas.width, height: x.canvas.height }));
       case 'POST projects': { const size = CANVAS_PRESETS[(body.preset ?? 'landscape-1080') as CanvasPreset], project = createProject(body.name, { width: size.width, height: size.height }); this.projects.set(project.id, { project, undo: [], redo: [] }); return this.view(project.id).out(); }
       case 'POST projects/duplicate': { const project = { ...structuredClone(this.view(p[1]!).e.project), id: newId('prj') }; this.projects.set(project.id, { project, undo: [], redo: [] }); return this.view(project.id).out(); }
