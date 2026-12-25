@@ -12,7 +12,8 @@ import { applyOps, type OpInput } from '../../../shared/ops.ts';
 import { api, ApiError, CLIENT_ID, type ProjectState } from '../lib/api.ts';
 import { describeChange } from '../lib/describe.ts';
 import { getMedia, listenProject } from './app.ts';
-import { toast, toastError } from './ui.ts';
+import { share } from './share.ts';
+import { toast, toastError, useUi } from './ui.ts';
 
 export type Selection =
   | { kind: 'clip' | 'overlay' | 'audio' | 'transition' | 'caption' | 'marker'; id: string }
@@ -20,15 +21,25 @@ export type Selection =
   /** id = klip pemiliknya */
   | { kind: 'censor'; id: string; censor: string }
   | null;
+/** Satu item di pilihan ganda. */
+export interface Picked { kind: 'clip' | 'overlay' | 'audio' | 'transition' | 'caption' | 'marker'; id: string }
+/** Transisi memakai id klipnya, jadi perlu dibedakan dari klip itu sendiri. */
+export const pickKey = (p: Picked) => (p.kind === 'transition' ? `transition:${p.id}` : p.id);
 
 interface EditorState {
   project: Project | null;
   canUndo: boolean;
   canRedo: boolean;
+  /** item utama: yang tampil di panel kanan dan di preview */
   selection: Selection;
+  /** semua yang dipilih, termasuk item utama */
+  picked: readonly Picked[];
+  /** isi `picked` untuk dicari cepat oleh ratusan blok timeline (lihat pickKey) */
+  chosen: ReadonlySet<string>;
   loadError: string | null;
 }
-export const useEditor = create<EditorState>(() => ({ project: null, canUndo: false, canRedo: false, selection: null, loadError: null }));
+const NONE: { picked: readonly Picked[]; chosen: ReadonlySet<string> } = { picked: [], chosen: new Set() };
+export const useEditor = create<EditorState>(() => ({ project: null, canUndo: false, canRedo: false, selection: null, ...NONE, loadError: null }));
 const set = useEditor.setState;
 
 type Task = { type: 'ops'; ops: OpInput[] } | { type: 'undo' } | { type: 'redo' };
@@ -55,7 +66,12 @@ function show() {
   if (base && draft) {
     try { project = applyOps(base, draft, lookup); } catch { /* draft di luar batas: abaikan sampai kembali sah */ project = useEditor.getState().project ?? base; }
   }
-  set((s) => ({ project, selection: project && !selectionExists(project, s.selection) ? null : s.selection }));
+  set((s) => {
+    const next = project && s.project && s.project.id === project.id ? share(s.project, project) : project;
+    if (!next) return { project: next };
+    const left = s.picked.filter((x) => selectionExists(next, x)), picks = left.length === s.picked.length ? {} : list(left);
+    return { project: next, ...picks, selection: selectionExists(next, s.selection) ? s.selection : left.at(-1) ?? null };
+  });
 }
 function rebase() {
   base = server;
@@ -96,10 +112,18 @@ async function pump() {
   }
 }
 
+/** Operasi yang mengubah letak klip mengikuti tombol "Ikut bergeser", kecuali operasinya sudah menentukan sendiri. */
+const TIMING = ['in', 'out', 'speed', 'speedCurve', 'transition'];
+const settle = (ops: OpInput[]): OpInput[] => {
+  const { ripple } = useUi.getState();
+  return ops.map((o) => (!o.op.startsWith('clip.') || 'ripple' in o || (o.op === 'clip.update' && !TIMING.some((k) => k in o.patch)) ? o : { ...o, ripple } as OpInput));
+};
+
 /** Kirim perubahan. Tampil seketika, lalu dikonfirmasi server. Satu panggilan = satu langkah undo. */
-export function commit(ops: OpInput[]): boolean {
+export function commit(input: OpInput[]): boolean {
   draft = null;
-  if (!base || !ops.length) { show(); return false; }
+  if (!base || !input.length) { show(); return false; }
+  const ops = settle(input);
   try { applyOps(base, ops, lookup); } catch (e) { show(); toastError(e); return false; }
   queue.push({ type: 'ops', ops });
   rebase();
@@ -107,7 +131,7 @@ export function commit(ops: OpInput[]): boolean {
   return true;
 }
 export function setDraft(ops: OpInput[] | null) {
-  draft = ops?.length ? ops : null;
+  draft = ops?.length ? settle(ops) : null;
   show();
 }
 export function commitDraft() {
@@ -131,7 +155,25 @@ export function redo() {
   show();
   void pump();
 }
-export const select = (selection: Selection) => set({ selection });
+const list = (picked: readonly Picked[]) => ({ picked, chosen: new Set(picked.map(pickKey)) });
+/** Titik kamera dan sensor adalah bagian klip, jadi klipnya yang tercatat sebagai pilihan. */
+const asPicked = (s: Selection): Picked | null => (!s ? null : s.kind === 'key' || s.kind === 'censor' ? { kind: 'clip', id: s.id } : { kind: s.kind, id: s.id });
+/** Pilih satu hal saja. */
+export function select(selection: Selection) {
+  const one = asPicked(selection), { picked } = useEditor.getState(), same = one ? picked.length === 1 && pickKey(picked[0]!) === pickKey(one) : !picked.length;
+  set(same ? { selection } : { selection, ...(one ? list([one]) : NONE) });
+}
+/** Pilih banyak sekaligus; `main` = item utamanya (bawaan: yang terakhir). */
+export function selectMany(picked: readonly Picked[], main: Picked | undefined = picked.at(-1)) {
+  const once = [...new Map(picked.map((x) => [pickKey(x), x])).values()];
+  set({ selection: main ?? null, ...list(once) });
+}
+/** Ctrl+klik: tambahkan ke pilihan, atau keluarkan bila sudah terpilih. */
+export function togglePick(x: Picked) {
+  const { picked, chosen } = useEditor.getState(), key = pickKey(x);
+  if (chosen.has(key)) selectMany(picked.filter((y) => pickKey(y) !== key)); else selectMany([...picked, x]);
+}
+export const isMulti = () => useEditor.getState().picked.length > 1;
 
 export async function openProject(id: string) {
   closeProject();
@@ -148,7 +190,7 @@ export function closeProject() {
   server = base = null;
   queue = [];
   draft = null;
-  set({ project: null, selection: null, canUndo: false, canRedo: false, loadError: null });
+  set({ project: null, selection: null, ...NONE, canUndo: false, canRedo: false, loadError: null });
 }
 
 listenProject(

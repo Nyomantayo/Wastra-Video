@@ -41,6 +41,18 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | `DELETE /api/projects/:id` | Dipindah ke folder `trash`, tidak dihapus. |
 | `GET /api/projects/:id/frame?t=&w=&mode=flat\|360` | JPG satu frame hasil akhir (termasuk teks & background) pada waktu timeline t. `mode=360` = panorama penuh seperti yang diunggah ke YouTube 360. |
 
+### Operasi untuk mengedit timeline
+Isi `ops` selengkapnya ada di `shared/ops.ts` (dan `editor360://guide` untuk AI agent). Yang berhubungan dengan susunan timeline:
+
+| Operasi | Keterangan |
+|---|---|
+| `clip.add` `clip.update` `clip.remove` `clip.move` `clip.split` `clip.duplicate` + `ripple: true` | Teks, gambar, video kecil, suara, teks otomatis, bab, dan titik masuk/keluar ikut bergeser supaya tetap di atas gambar yang sama (`shared/ripple.ts`). Dihitung sekali dari hasil akhir seluruh panggilan. Yang menempel pada klip yang dihapus ikut terhapus, kecuali `clip.remove` diberi `keepAttached: true`. Musik yang membentang sampai akhir video tetap sampai akhir. Tanpa `ripple` waktunya tidak disentuh. |
+| `clip.move {id, index, also?: id[]}` | `also` = klip lain yang ikut pindah sebagai satu rombongan; `index` dihitung di antara klip yang tidak ikut. |
+| `items.move {ids, by}` | Geser teks, gambar, video kecil, suara, teks otomatis, atau penanda sekaligus, `by` detik. |
+| `overlay.order {id, to?: 'front'\|'back'\|'up'\|'down', lane?}` | Urutan tumpukan: yang lebih atas menutupi yang di bawahnya. `lane` = lajur tujuan, 0 paling bawah, -1 lajur baru di bawah semuanya. |
+| `track.update {track, patch}` | `track`: `overlay`, `caption`, `video`, `voice`, `sfx`, `music`. `patch`: `muted`, `solo`, `hidden`, `locked`. Berlaku sama di preview dan ekspor; isi trek terkunci menolak diubah. |
+| `project.update {range: {from, to} \| null}` | Titik masuk dan keluar di penggaris (detik timeline). |
+
 ## Huruf dan LUT
 | Rute | Keterangan |
 |---|---|
@@ -53,7 +65,7 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 ## Render
 | | |
 |---|---|
-| `POST /api/projects/:id/export` `{ quality: 'high'\|'medium'\|'small', mode: 'flat'\|'360', scale?: 0.5\|1\|2, width?: 3840\|5760\|7680 }` | Balas `Job`, dengan `result.loudness` setelah selesai. `360` = equirect selebar `width` (bawaan 3840) + metadata spherical. Arah pembuka kamera tiap klip menjadi arah depan (dengan `clip.turnFront`, arah depan ikut menoleh bersama kameranya); gerakan kamera lainnya, bingkai, dan latar diabaikan; teks, gambar, video kecil, dan caption melayang di layar 100 derajat di depan penonton, atau di titik jangkarnya. |
+| `POST /api/projects/:id/export` `{ quality: 'high'\|'medium'\|'small', mode: 'flat'\|'360', scale?: 0.5\|1\|2, width?: 3840\|5760\|7680, range?: {from, to} \| 'marked' }` | Balas `Job`, dengan `result.loudness` setelah selesai. `range` = hanya bagian timeline itu (detik), gambar dan suaranya; `'marked'` = titik masuk dan keluar proyek. Potongan yang sudah pernah dirender dipakai ulang. `360` = equirect selebar `width` (bawaan 3840) + metadata spherical. Arah pembuka kamera tiap klip menjadi arah depan (dengan `clip.turnFront`, arah depan ikut menoleh bersama kameranya); gerakan kamera lainnya, bingkai, dan latar diabaikan; teks, gambar, video kecil, dan caption melayang di layar 100 derajat di depan penonton, atau di titik jangkarnya. |
 | `POST /api/convert` `{ mediaId, format, stabilization }` | format: `mp4-360-4k` (H.264 3840x1920), `mp4-360-8k` (H.265 7680x3840), `mov-prores-360` (ProRes 422 3840x1920), `mp4-flat-1080` (H.264 1920x1080 pandangan lurus). Balas `Job`. |
 | `GET /api/jobs` , `POST /api/jobs/:id/cancel` | |
 | `GET /api/exports` | `[{ file, path, url, size, createdAt }]`; unduh lewat `GET /api/exports/:file` (Range; `?download=1` memaksa unduh) |

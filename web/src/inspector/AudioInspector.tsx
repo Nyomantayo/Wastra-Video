@@ -3,6 +3,7 @@ import type { OpInput } from '../../../shared/ops.ts';
 import type { AudioItem } from '../../../shared/project.ts';
 import { projectDuration } from '../../../shared/timeline.ts';
 import { duplicateSelection, removeSelection, splitAtPlayhead } from '../lib/actions.ts';
+import { keyText } from '../lib/keymap.ts';
 import { clock } from '../lib/format.ts';
 import { Ducking } from '../panels/Ducking.tsx';
 import { useMedia } from '../state/app.ts';
@@ -22,9 +23,9 @@ export function AudioInspector({ a }: { a: AudioItem }) {
     <>
       <div className="inspector-head">
         <b className="grow">{a.kind === 'voice' ? 'Voice over' : a.kind === 'music' ? 'Musik' : 'Efek suara'}</b>
-        <IconButton icon={Scissors} tip="Potong di playhead" keys="S" onClick={splitAtPlayhead} />
-        <IconButton icon={Copy} tip="Duplikat" keys="Ctrl D" onClick={duplicateSelection} />
-        <IconButton icon={Trash2} tip="Hapus" keys="Delete" onClick={removeSelection} />
+        <IconButton icon={Scissors} tip="Potong di playhead" keys={keyText('split')} onClick={splitAtPlayhead} />
+        <IconButton icon={Copy} tip="Duplikat" keys={keyText('duplicate')} onClick={duplicateSelection} />
+        <IconButton icon={Trash2} tip="Hapus" keys={keyText('remove')} onClick={removeSelection} />
       </div>
       <div className="stack" style={{ padding: '0 12px 14px' }}>
         <TextField label="Nama" value={a.name} placeholder={media?.name} max={200} onCommit={(name) => set({ name })} />

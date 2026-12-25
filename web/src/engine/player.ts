@@ -9,6 +9,7 @@ import { anchorAt, captionAt, censorBlock, censorsFor } from '../../../shared/la
 import { clamp, DEG, mul, transpose, type Mat3 } from '../../../shared/math.ts';
 import type { CameraKeyframe, Censor, Clip, ColorPlus, Grade, Media, Overlay, Project, VideoOverlay } from '../../../shared/project.ts';
 import { clipsAt, duckingGain, frontAt, fronts, layoutClips, overlayState, projectDuration, speedAt, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
+import { onAir, trackGain, videoHidden } from '../../../shared/tracks.ts';
 import { getMedia } from '../state/app.ts';
 import type { Look } from '../viewer/sphere.ts';
 import { Assets } from './assets.ts';
@@ -18,7 +19,8 @@ import { drawOverlays, type Box } from './overlays.ts';
 import { boardSize, Renderer, type Board, type Content, type Scene } from './renderer.ts';
 import { MAX_SLOTS, VideoPool, type VideoSlot } from './video-pool.ts';
 
-export const usePlayback = create<{ playing: boolean; time: number; buffering: boolean; failed: boolean }>(() => ({ playing: false, time: 0, buffering: false, failed: false }));
+/** rate = kecepatan putar preview (J/K/L): 1, 2, 4, atau negatif untuk mundur. Tidak memengaruhi hasil ekspor. */
+export const usePlayback = create<{ playing: boolean; time: number; buffering: boolean; failed: boolean; rate: number }>(() => ({ playing: false, time: 0, buffering: false, failed: false, rate: 1 }));
 
 const PRELOAD_SECONDS = 4;
 /** Satu video yang harus siap saat ini; id = id klip atau id overlay. */
@@ -32,6 +34,8 @@ class Player {
   readonly mixer = new Mixer();
   time = 0;
   playing = false;
+  rate = 1;
+  /** proyek seperti yang terlihat dan terdengar: trek yang dibisukan atau disembunyikan sudah dilepas */
   project: Project | null = null;
   layout: PlacedClip[] = [];
   duration = 0;
@@ -63,6 +67,8 @@ class Player {
   private timeListeners = new Set<(t: number) => void>();
   private frameListeners = new Set<() => void>();
   private stopAt: number | null = null;
+  /** titik masuk dan keluar yang sedang diulang */
+  private loop: { from: number; to: number } | null = null;
   /** slot video yang sedang terlihat, klip utama lebih dulu */
   private live: VideoSlot[] = [];
   /** id klip atau overlay -> slot yang menyediakan gambarnya */
@@ -96,7 +102,7 @@ class Player {
     this.layout = [];
     this.time = 0;
     this.look = null;
-    usePlayback.setState({ playing: false, time: 0, buffering: false, failed: false });
+    usePlayback.setState({ playing: false, time: 0, buffering: false, failed: false, rate: 1 });
   }
   private onVisibility = () => { if (document.hidden && this.playing && !this.keepAlive) this.pause(); };
 
@@ -106,7 +112,7 @@ class Player {
   setMinimap(ctx: CanvasRenderingContext2D | null) { this.minimap = ctx; this.dirty = true; }
 
   setProject(p: Project | null) {
-    this.project = p;
+    this.project = p && onAir(p);
     this.layout = p ? layoutClips(p.clips) : [];
     this.fronts = fronts(p?.clips ?? []);
     this.duration = p ? projectDuration(p) : 0;
@@ -126,19 +132,24 @@ class Player {
   }
 
   // ---- transport ----
-  play(until: number | null = null) {
+  play(until: number | null = null, rate = 1) {
     if (this.playing || !this.project || this.duration <= 0) return;
     this.mixer.start();
     for (const s of this.pool?.slots ?? []) if (!s.gain) { s.gain = this.mixer.attach(s.el); s.el.muted = false; }
-    if (this.time >= this.duration - 0.02) this.setTime(0);
+    // Mulai dari dalam bagian yang ditandai: bagian itu diulang terus. Mulai dari luarnya: diputar seperti biasa.
+    const r = this.project.range, to = r && Math.min(r.to, this.duration);
+    this.loop = until === null && rate > 0 && !this.keepAlive && r && to! - r.from > 0.1 && this.time > r.from - 0.02 && this.time < to! + 0.02 ? { from: r.from, to: to! } : null;
+    if (this.loop ? this.time >= this.loop.to - 0.02 : rate > 0 && this.time >= this.duration - 0.02) this.setTime(this.loop?.from ?? 0);
+    if (rate < 0 && this.time <= 0.02) this.setTime(this.duration);
     this.playing = true;
+    this.rate = rate;
     this.stopAt = until;
     this.peekTime = null;
     this.startedAt = this.last = performance.now();
     this.startPosition = -1;
     this.exact = true;
     this.dirty = true;
-    usePlayback.setState({ playing: true });
+    usePlayback.setState({ playing: true, rate });
   }
   pause() {
     if (!this.playing) return;
@@ -149,6 +160,13 @@ class Player {
     usePlayback.setState({ playing: false, buffering: false, time: this.time });
   }
   toggle() { if (this.playing) this.pause(); else this.play(); }
+  /** J dan L: maju atau mundur 1x, ditekan lagi menjadi 2x lalu 4x. Berbalik arah mulai lagi dari 1x. */
+  shuttle(direction: 1 | -1) {
+    const next = this.playing && Math.sign(this.rate) === direction ? clamp(this.rate * 2, -4, 4) : direction;
+    if (this.playing && next === this.rate) return;
+    this.pause();
+    this.play(null, next);
+  }
 
   seek(t: number) {
     this.setTime(clamp(t, 0, this.duration));
@@ -191,19 +209,21 @@ class Player {
       if (hold) { if (!this.holdSince) this.holdSince = now; } else this.holdSince = 0;
       const buffering = hold && now - this.holdSince > 250;
       if (buffering !== usePlayback.getState().buffering) usePlayback.setState({ buffering });
-      if (!hold) this.setTime(Math.min(this.duration, this.time + (this.keepAlive ? dt : Math.min(dt, 0.25))));
+      if (!hold) this.setTime(clamp(this.time + (this.keepAlive ? dt : Math.min(dt, 0.25)) * this.rate, 0, this.duration));
       if (now - this.publishedAt > 125) { this.publishedAt = now; usePlayback.setState({ time: this.time }); }
-      if (this.time >= this.duration || (this.stopAt !== null && this.time >= this.stopAt)) { this.pause(); return; }
+      if (this.loop && this.time >= this.loop.to) this.seek(this.loop.from);
+      if (this.rate < 0 ? this.time <= 0 : this.time >= this.duration || (this.stopAt !== null && this.time >= this.stopAt)) { this.pause(); return; }
     }
     this.syncVideos(now);
-    if (this.playing) { this.mixer.sync(this.project, this.time, true, this.exact); this.exact = false; }
+    // Mundur tidak bersuara: elemen media hanya bisa berjalan maju.
+    if (this.playing) { this.mixer.rate = Math.max(1, this.rate); this.mixer.sync(this.project, this.time, this.rate > 0, this.exact); this.exact = false; }
     if (this.playing || this.dirty) this.render(now);
   };
 
   /** Jam ditahan sampai video benar-benar bergerak, supaya gambar dan suara mulai bersamaan. */
   private holding(now: number): boolean {
     const slots = this.live;
-    if (!slots.length) { this.startPosition = Infinity; return false; }
+    if (this.rate < 0 || !slots.length) { this.startPosition = Infinity; return false; }
     const waited = now - this.startedAt;
     if (waited < 4000 && slots.some((s) => !s.ready)) return true;
     const el = slots[0]!.el;
@@ -215,13 +235,13 @@ class Player {
 
   /** Daftar video yang dibutuhkan pada waktu t, terpenting lebih dulu. */
   private needs(t: number): { list: Need[]; twins: Map<string, string> } {
-    const project = this.project!, { from, to, mix } = clipsAt(this.layout, t), duck = this.playing ? duckingGain(project, t) : 1;
+    const project = this.project!, { from, to, mix } = clipsAt(this.layout, t), duck = this.playing ? duckingGain(project, t) : 1, heard = trackGain(project, 'video');
     const list: Need[] = [], twins = new Map<string, string>();
     for (const p of [to, from]) {
       const media = p && playable(p.clip.mediaId);
       if (!p || !media) continue;
       const src = clamp(toSourceTime(p, t), p.clip.in, Math.max(p.clip.in, Math.min(p.clip.out, media.duration) - 0.02));
-      list.push({ id: p.clip.id, media, src, speed: speedAt(p.clip, src), gain: clipGain(p.clip.volume, duck, from && to ? (p === to ? mix : 1 - mix) : 1), waiting: false });
+      list.push({ id: p.clip.id, media, src, speed: speedAt(p.clip, src), gain: clipGain(p.clip.volume * heard, duck, from && to ? (p === to ? mix : 1 - mix) : 1), waiting: false });
     }
     for (const o of project.overlays) {
       const media = o.type === 'video' && playable(o.mediaId), local = t - o.start;
@@ -232,7 +252,7 @@ class Player {
       if (twin) twins.set(o.id, twin.id);
       else list.push({ id: o.id, media, src, speed: o.speed, gain: clipGain(o.volume, duck, 1), waiting: local < 0 });
     }
-    const next = this.playing && to && to.end - t < PRELOAD_SECONDS ? this.layout[to.index + 1] : undefined;
+    const next = this.playing && this.rate > 0 && to && to.end - t < PRELOAD_SECONDS ? this.layout[to.index + 1] : undefined;
     if (next && next !== from) {
       // Potongan yang bersambung diteruskan elemen yang sama, jadi tidak perlu disiapkan.
       const a = to!.clip, b = next.clip, contiguous = a.mediaId === b.mediaId && next.transition === 0 && Math.abs(speedAt(b, b.in) - speedAt(a, a.out)) < 0.01 && Math.abs(b.in - a.out) < 0.05;
@@ -255,9 +275,9 @@ class Player {
       if (!slot) continue;
       this.sources.set(n.id, slot);
       if (slot.failed) { failed ||= !n.waiting; continue; }
-      const run = this.playing && !n.waiting;
+      const run = this.playing && this.rate > 0 && !n.waiting;
       this.mixer.setGain(slot.gain, run ? n.gain : 0);
-      if (run) follow(slot.el, n.src, n.speed, this.exact);
+      if (run) follow(slot.el, n.src, n.speed * this.rate, this.exact);
       else { if (!slot.el.paused) slot.el.pause(); slot.seek(n.src); }
       if (!n.waiting) this.live.push(slot);
     }
@@ -335,7 +355,9 @@ class Player {
     else this.boxes = drawOverlays(overlayCtx, project, t, { assets: this.assets, inset: this.inset, layout: this.layout, shown, editing: this.playing ? null : this.editing });
     // Video kecil memakai kanvas utama sebagai tempat menggambar, jadi semua layar disiapkan sebelum frame utama.
     const boards = look ? this.boards(look, t, shown) : [];
-    renderer.draw(from ? this.sceneFor(from, t) : null, to ? this.sceneFor(to, t) : null, mix, boards, look?.fov);
+    // Trek video disembunyikan: hanya latarnya yang digambar, sama dengan ekspor.
+    if (videoHidden(project)) renderer.draw(null, to ? { ...this.sceneFor(to, t), picture: null, wall: null } : null, mix, boards, look?.fov);
+    else renderer.draw(from ? this.sceneFor(from, t) : null, to ? this.sceneFor(to, t) : null, mix, boards, look?.fov);
     for (const fn of this.frameListeners) fn();
   }
 

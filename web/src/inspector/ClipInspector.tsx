@@ -5,6 +5,7 @@ import { Fx, TRANSITIONS, VIEW_PRESETS, type Clip, type Media, type ViewPreset }
 import { layoutClips } from '../../../shared/timeline.ts';
 import { player } from '../engine/player.ts';
 import { addVideoOverlay, duplicateSelection, removeSelection, splitAtPlayhead, useCurrentClip } from '../lib/actions.ts';
+import { keyText } from '../lib/keymap.ts';
 import { cameraMode, keyNear, setCameraOps } from '../lib/camera-edit.ts';
 import { clock } from '../lib/format.ts';
 import { useMedia } from '../state/app.ts';
@@ -28,9 +29,9 @@ export function ClipInspector({ clip, focus }: { clip: Clip; focus: NonNullable<
       <div className="inspector-head">
         <b className="grow ellipsis">{clip.name || `Scene ${placed.index + 1}`}</b>
         {media?.is360 && !image && <IconButton icon={PictureInPicture2} tip="Tampilkan sudut lain sebagai video kecil" onClick={() => addVideoOverlay(media)} />}
-        <IconButton icon={Scissors} tip="Potong di playhead" keys="S" onClick={splitAtPlayhead} />
-        <IconButton icon={Copy} tip="Duplikat" keys="Ctrl D" onClick={duplicateSelection} />
-        <IconButton icon={Trash2} tip="Hapus" keys="Delete" onClick={removeSelection} />
+        <IconButton icon={Scissors} tip="Potong di playhead" keys={keyText('split')} onClick={splitAtPlayhead} />
+        <IconButton icon={Copy} tip="Duplikat" keys={keyText('duplicate')} onClick={duplicateSelection} />
+        <IconButton icon={Trash2} tip="Hapus" keys={keyText('remove')} onClick={removeSelection} />
       </div>
       {focus === 'transition' && placed.index > 0 && <TransitionSection clip={clip} />}
       {media?.is360 ? <CameraSections clip={clip} hasMotion={media.hasMotion} /> : media && <ZoomSections clip={clip} media={media} />}
@@ -157,7 +158,7 @@ function FrameSection({ clip, is360 }: { clip: Clip; is360: boolean }) {
 }
 
 // ---------- transisi ----------
-const TRANSITION_LABELS: Record<(typeof TRANSITIONS)[number], string> = { none: 'Potong', dissolve: 'Larut', fadeblack: 'Lewat hitam', fadewhite: 'Lewat putih', wipeleft: 'Sapu kiri', wiperight: 'Sapu kanan', slideleft: 'Geser kiri', slideright: 'Geser kanan', circleopen: 'Lingkaran', zoomin: 'Zoom', blur: 'Buram', whipleft: 'Sentak kiri', whipright: 'Sentak kanan', spin: 'Putar', zoomblur: 'Zoom kilat', glitch: 'Glitch', lightleak: 'Cahaya' };
+export const TRANSITION_LABELS: Record<(typeof TRANSITIONS)[number], string> = { none: 'Potong', dissolve: 'Larut', fadeblack: 'Lewat hitam', fadewhite: 'Lewat putih', wipeleft: 'Sapu kiri', wiperight: 'Sapu kanan', slideleft: 'Geser kiri', slideright: 'Geser kanan', circleopen: 'Lingkaran', zoomin: 'Zoom', blur: 'Buram', whipleft: 'Sentak kiri', whipright: 'Sentak kanan', spin: 'Putar', zoomblur: 'Zoom kilat', glitch: 'Glitch', lightleak: 'Cahaya' };
 function TransitionSection({ clip, closed }: { clip: Clip; closed?: boolean }) {
   const set = changeClip(clip.id), t = clip.transition;
   const play = () => {

@@ -17,13 +17,13 @@ const BPP: Record<Quality, number> = { high: 0.24, medium: 0.12, small: 0.06 };
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const project = useEditor((s) => s.project!), has360 = project.clips.some((c) => getMedia(c.mediaId)?.is360);
   const running = useApp((s) => s.jobs.find((j) => j.type === 'export' && j.projectId === project.id && (j.status === 'running' || j.status === 'queued')));
-  const [mode, setMode] = useState<'flat' | '360'>(has360 ? project.output : 'flat'), [quality, setQuality] = useState<Quality>('high'), [busy, setBusy] = useState(false), [jobId, setJobId] = useState<string | null>(null);
+  const [mode, setMode] = useState<'flat' | '360'>(has360 ? project.output : 'flat'), [quality, setQuality] = useState<Quality>('high'), [part, setPart] = useState<'all' | 'marked'>('all'), [busy, setBusy] = useState(false), [jobId, setJobId] = useState<string | null>(null);
   const job = useApp((s) => s.jobs.find((j) => j.id === (jobId ?? running?.id)));
-  const { width, height, fps } = project.canvas, duration = projectDuration(project), size = (q: Quality) => `kira-kira ${bytes(((mode === '360' ? 3840 * 1920 : width * height) * BPP[q] * fps * duration) / 8)}`;
+  const { width, height, fps } = project.canvas, whole = projectDuration(project), marked = project.range && project.range.from < whole ? { from: project.range.from, to: Math.min(whole, project.range.to) } : null, only = part === 'marked' && marked, duration = only ? only.to - only.from : whole, size = (q: Quality) => `kira-kira ${bytes(((mode === '360' ? 3840 * 1920 : width * height) * BPP[q] * fps * duration) / 8)}`;
   const start = async () => {
     setBusy(true);
     player.pause();
-    try { const j = await api.exportProject(project.id, { quality, mode }); putJob(j); setJobId(j.id); } catch (e) { toastError(e); } finally { setBusy(false); }
+    try { const j = await api.exportProject(project.id, { quality, mode, ...(only && { range: 'marked' as const }) }); putJob(j); setJobId(j.id); } catch (e) { toastError(e); } finally { setBusy(false); }
   };
 
   if (job) {
@@ -53,6 +53,13 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             { value: 'flat', label: 'Video biasa', hint: 'Persis seperti yang terlihat di preview. Untuk TikTok, Reels, dan YouTube.' },
             { value: '360', label: 'Video 360', hint: has360 ? 'Penonton memutar pandangan sendiri. Arah kamera di awal tiap klip jadi arah depannya; gerakan kamera dan bingkai tidak dipakai.' : 'Butuh minimal satu klip 360 di proyek.', disabled: !has360 },
           ]} />
+          {marked && <>
+            <h3>Bagian</h3>
+            <Options label="Bagian yang diekspor" value={only ? 'marked' : 'all'} onChange={setPart} options={[
+              { value: 'all', label: 'Seluruh video', hint: `Dari awal sampai akhir, ${clock(whole, 0)}` },
+              { value: 'marked', label: 'Hanya yang ditandai', hint: `Dari ${clock(marked.from)} sampai ${clock(marked.to)}` },
+            ]} />
+          </>}
         </div>
         <div className="stack">
           <h3>Kualitas</h3>

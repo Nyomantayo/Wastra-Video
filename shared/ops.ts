@@ -4,9 +4,11 @@
  */
 import { z } from 'zod';
 import { cameraAt } from './camera.ts';
-import { AudioItem, CameraKeyframe, Canvas, ColorPlus, CaptionItem, Captions, Clip, ImageOverlay, Marker, Overlay, Project, TextOverlay, VideoOverlay, type Media } from './project.ts';
+import { AudioItem, CameraKeyframe, Canvas, ColorPlus, CaptionItem, Captions, Clip, ImageOverlay, Marker, Overlay, Project, Range, TextOverlay, Track, TRACKS, VideoOverlay, type Media, type TrackId } from './project.ts';
 import { wrapDeg } from './math.ts';
+import { ripple } from './ripple.ts';
 import { clipDuration, layoutClips, toSourceTime, turns } from './timeline.ts';
+import { reorderOverlays, TRACK_LABEL } from './tracks.ts';
 
 const Id = z.string().min(1);
 /** Field dengan default tidak boleh terisi otomatis saat patch, jadi default dilepas. */
@@ -34,19 +36,26 @@ const ClipPatch = patchOf(Clip.omit({ mediaId: true, camera: true, grade: true, 
   camera: z.array(CameraKeyframe).optional(),
 });
 
+/**
+ * Bila satu saja operasi klip memakai ripple: true, setelah SEMUA operasi dalam panggilan itu selesai, teks, suara, dan penanda
+ * digeser menurut perubahan letak klip-klipnya (lihat shared/ripple.ts). Tanpa itu waktunya dibiarkan.
+ */
+const Ripple = z.boolean().optional().describe('teks, suara, dan penanda ikut bergeser bersama klipnya');
+
 export const Op = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('project.update'), name: z.string().min(1).max(200).optional(), canvas: patchOf(Canvas).optional(), ducking: patchOf(Project.shape.ducking).optional(), loudness: z.enum(['youtube', 'off']).optional(), output: z.enum(['flat', '360']).optional() }),
-  z.object({ op: z.literal('clip.add'), clip: Clip.partial({ id: true }), index: z.number().int().min(0).optional() }),
-  z.object({ op: z.literal('clip.update'), id: Id, patch: ClipPatch }),
-  z.object({ op: z.literal('clip.remove'), id: Id }),
-  z.object({ op: z.literal('clip.move'), id: Id, index: z.number().int().min(0) }),
-  z.object({ op: z.literal('clip.split'), id: Id, at: z.number().describe('waktu timeline'), newId: Id.optional() }),
-  z.object({ op: z.literal('clip.duplicate'), id: Id, newId: Id.optional() }),
+  z.object({ op: z.literal('project.update'), name: z.string().min(1).max(200).optional(), canvas: patchOf(Canvas).optional(), ducking: patchOf(Project.shape.ducking).optional(), loudness: z.enum(['youtube', 'off']).optional(), output: z.enum(['flat', '360']).optional(), range: Range.nullable().optional().describe('titik masuk dan keluar; null = hapus') }),
+  z.object({ op: z.literal('clip.add'), clip: Clip.partial({ id: true }), index: z.number().int().min(0).optional(), ripple: Ripple }),
+  z.object({ op: z.literal('clip.update'), id: Id, patch: ClipPatch, ripple: Ripple }),
+  z.object({ op: z.literal('clip.remove'), id: Id, ripple: Ripple, keepAttached: z.boolean().optional().describe('dengan ripple: teks dan suara di atas klip ini tetap ada') }),
+  z.object({ op: z.literal('clip.move'), id: Id, index: z.number().int().min(0), also: z.array(Id).max(5000).optional().describe('klip lain yang ikut pindah sebagai satu rombongan, urutannya tetap; index dihitung di antara klip yang tidak ikut pindah'), ripple: Ripple }),
+  z.object({ op: z.literal('clip.split'), id: Id, at: z.number().describe('waktu timeline'), newId: Id.optional(), ripple: Ripple }),
+  z.object({ op: z.literal('clip.duplicate'), id: Id, newId: Id.optional(), ripple: Ripple }),
   z.object({ op: z.literal('camera.set'), id: Id, key: CameraKeyframe }).describe('tambah/timpa satu keyframe (dianggap sama bila selisih < 0,04 dtk)'),
   z.object({ op: z.literal('camera.remove'), id: Id, t: z.number() }),
   z.object({ op: z.literal('overlay.add'), overlay: z.discriminatedUnion('type', [TextOverlay.partial({ id: true }), ImageOverlay.partial({ id: true }), VideoOverlay.partial({ id: true })]) }),
   z.object({ op: z.literal('overlay.update'), id: Id, patch: z.record(z.string(), z.unknown()) }),
   z.object({ op: z.literal('overlay.remove'), id: Id }),
+  z.object({ op: z.literal('overlay.order'), id: Id, to: z.enum(['front', 'back', 'up', 'down']).optional(), lane: z.number().int().min(-1).max(200).optional().describe('lajur tujuan, 0 = paling bawah, -1 = lajur baru di bawah semuanya') }).describe('urutan tumpukan teks, gambar, dan video kecil: yang lebih atas menutupi yang di bawahnya'),
   z.object({ op: z.literal('audio.add'), item: AudioItem.partial({ id: true }) }),
   z.object({ op: z.literal('audio.update'), id: Id, patch: patchOf(AudioItem.omit({ mediaId: true })) }),
   z.object({ op: z.literal('audio.remove'), id: Id }),
@@ -55,6 +64,8 @@ export const Op = z.discriminatedUnion('op', [
   z.object({ op: z.literal('caption.add'), item: CaptionItem.partial({ id: true }) }),
   z.object({ op: z.literal('caption.update'), id: Id, patch: patchOf(CaptionItem) }),
   z.object({ op: z.literal('caption.remove'), id: Id }),
+  z.object({ op: z.literal('items.move'), ids: z.array(Id).min(1).max(20000), by: z.number().describe('detik, negatif = lebih awal') }).describe('geser beberapa teks, gambar, video kecil, suara, teks otomatis, atau penanda sekaligus'),
+  z.object({ op: z.literal('track.update'), track: z.enum(TRACKS), patch: patchOf(Track) }).describe('bisukan, solo, sembunyikan, atau kunci satu trek'),
   z.object({ op: z.literal('marker.add'), marker: Marker.partial({ id: true }) }),
   z.object({ op: z.literal('marker.update'), id: Id, patch: patchOf(Marker) }),
   z.object({ op: z.literal('marker.remove'), id: Id }),
@@ -74,11 +85,30 @@ const find = <T extends { id: string }>(list: T[], id: string, what: string): T 
 };
 const cleanKeys = (keys: CameraKeyframe[]) => [...keys].sort((a, b) => a.t - b.t).filter((k, i, all) => i === all.length - 1 || all[i + 1]!.t - k.t >= KEY_EPS / 2);
 
+/** Trek yang isinya diubah sebuah operasi; null = bukan milik trek mana pun. */
+function trackFor(p: Project, o: Op): TrackId | null {
+  const [what, how] = o.op.split('.') as [string, string];
+  if (what === 'clip' || what === 'camera') return 'video';
+  if (what === 'overlay') return 'overlay';
+  if (o.op === 'audio.add') return o.item.kind;
+  if (o.op === 'audio.update' || o.op === 'audio.remove') return p.audio.find((a) => a.id === o.id)?.kind ?? null;
+  if (what === 'caption' || (what === 'captions' && !(how === 'update' && Object.keys((o as { patch: object }).patch).every((k) => k === 'visible')))) return 'caption';
+  return null;
+}
+
 type MediaLookup = (id: string) => Pick<Media, 'kind' | 'duration' | 'is360' | 'status'> | undefined;
 
+/** Salinan data polos (JSON). Dipanggil tiap gerakan mouse saat menggeser, dan untuk ratusan klip jauh lebih cepat daripada structuredClone. */
+function copy<T>(v: T): T {
+  if (Array.isArray(v)) return v.map(copy) as T;
+  if (!v || typeof v !== 'object') return v;
+  const out: Record<string, unknown> = {};
+  for (const k in v) out[k] = copy(v[k]);
+  return out as T;
+}
 /** Mengembalikan proyek baru; proyek lama tidak diubah. Melempar OpError dengan pesan yang bisa ditindaklanjuti. */
 export function applyOps(project: Project, input: readonly OpInput[], media: MediaLookup): Project {
-  const p: Project = structuredClone(project);
+  const p: Project = copy(project);
   const checkClip = (c: Clip) => {
     const m = media(c.mediaId);
     if (!m) throw new OpError(`Media "${c.mediaId}" tidak ada`);
@@ -115,11 +145,16 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
     return o;
   };
   const byTime = <T extends { start: number }>(list: T[]) => list.sort((a, b) => a.start - b.start);
+  const open = (track: TrackId | null) => { if (track && p.tracks[track]?.locked) throw new OpError(`Trek ${TRACK_LABEL[track]} terkunci. Buka gemboknya di kepala trek itu dulu, lalu ulangi.`); };
+  const home = new Map<string, string>(), moved = new Set<string>(), keep = new Set<string>();
+  let shifts = false;
   const caption = (c: CaptionItem) => { if (c.end - c.start < 0.05) throw new OpError(`Teks "${c.text.slice(0, 30)}" berakhir sebelum mulai`); return c; };
   for (const raw of input) {
     const parsed = Op.safeParse(raw);
     if (!parsed.success) throw new OpError(`Operasi "${(raw as { op?: string }).op ?? '?'}" tidak valid: ${z.prettifyError(parsed.error)}`);
     const o = parsed.data;
+    open(trackFor(p, o));
+    if ('ripple' in o && o.ripple) shifts = true;
     switch (o.op) {
       case 'project.update':
         if (o.name) p.name = o.name;
@@ -127,6 +162,10 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         if (o.ducking) p.ducking = { ...p.ducking, ...o.ducking } as Project['ducking'];
         if (o.loudness) p.loudness = o.loudness;
         if (o.output) p.output = o.output;
+        if (o.range !== undefined) {
+          if (o.range && o.range.to - o.range.from < 0.05) throw new OpError('Titik keluar harus sesudah titik masuk');
+          p.range = o.range;
+        }
         break;
       case 'clip.add': {
         const c = { ...o.clip, id: o.clip.id ?? newId('clip') } as Clip;
@@ -146,6 +185,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
       }
       case 'clip.remove': {
         const gone = find(p.clips, o.id, 'Klip');
+        if (o.keepAttached) keep.add(home.get(o.id) ?? o.id);
         p.clips = p.clips.filter((c) => c.id !== o.id);
         // Overlay yang menempel pindah ke potongan lain dari rekaman yang sama, atau kembali ke posisi layar.
         const heir = p.clips.find((c) => c.mediaId === gone.mediaId);
@@ -153,9 +193,11 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         break;
       }
       case 'clip.move': {
-        const c = find(p.clips, o.id, 'Klip');
-        p.clips = p.clips.filter((x) => x !== c);
-        p.clips.splice(Math.min(o.index, p.clips.length), 0, c);
+        const ids = new Set([o.id, ...(o.also ?? [])]);
+        for (const id of ids) { find(p.clips, id, 'Klip'); moved.add(home.get(id) ?? id); }
+        const group = p.clips.filter((x) => ids.has(x.id));
+        p.clips = p.clips.filter((x) => !ids.has(x.id));
+        p.clips.splice(Math.min(o.index, p.clips.length), 0, ...group);
         break;
       }
       case 'clip.split': {
@@ -173,6 +215,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
           c.camera = cleanKeys([...c.camera.filter((k) => k.t < src - KEY_EPS / 2), at]);
         }
         c.out = src;
+        home.set(right.id, home.get(c.id) ?? c.id);
         p.clips.splice(placed.index + 1, 0, right);
         break;
       }
@@ -208,6 +251,25 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
       case 'overlay.remove':
         find(p.overlays, o.id, 'Overlay');
         p.overlays = p.overlays.filter((x) => x.id !== o.id);
+        break;
+      case 'overlay.order':
+        find(p.overlays, o.id, 'Overlay');
+        if (o.to === undefined && o.lane === undefined) throw new OpError('Sebutkan `to` (front, back, up, down) atau `lane`');
+        p.overlays = reorderOverlays(p.overlays, o.id, o.to ?? o.lane!);
+        break;
+      case 'items.move': {
+        const left = new Set(o.ids), at = (t: number) => { if (t + o.by < -1e-6) throw new OpError('Tidak bisa digeser sejauh itu: item paling awal akan mulai sebelum detik 0'); return Math.max(0, Math.round((t + o.by) * 1e4) / 1e4); };
+        for (const x of p.overlays) if (left.delete(x.id)) { open('overlay'); x.start = at(x.start); }
+        for (const x of p.audio) if (left.delete(x.id)) { open(x.kind); x.start = at(x.start); }
+        for (const x of p.captions.items) if (left.delete(x.id)) { open('caption'); x.start = at(x.start); x.end = at(x.end); if (x.wordStarts) x.wordStarts = x.wordStarts.map((t) => Math.max(0, t + o.by)); }
+        for (const x of p.markers) if (left.delete(x.id)) x.t = at(x.t);
+        if (left.size) throw new OpError(`Item dengan id "${[...left][0]}" tidak ditemukan. Klip digeser dengan clip.move.`);
+        byTime(p.captions.items);
+        p.markers.sort((a, b) => a.t - b.t);
+        break;
+      }
+      case 'track.update':
+        p.tracks = { ...p.tracks, [o.track]: Track.parse({ ...p.tracks[o.track], ...o.patch }) };
         break;
       case 'audio.add': {
         const m = media(o.item.mediaId);
@@ -261,6 +323,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         break;
     }
   }
+  if (shifts) ripple(project, p, media, { home, moved, keep });
   return p;
 }
 
@@ -270,7 +333,7 @@ export function createProject(name: string, canvas: Partial<Canvas> = {}): Proje
     id: newId('prj'), name, rev: 0, createdAt: now, updatedAt: now,
     canvas: { width: 1920, height: 1080, fps: 30, background: { type: 'color', color: '#000000' }, ...canvas },
     clips: [], overlays: [], audio: [], ducking: { enabled: true, amount: 0.7 },
-    captions: Captions.parse({}), markers: [], loudness: 'youtube', output: 'flat',
+    captions: Captions.parse({}), markers: [], tracks: {}, range: null, loudness: 'youtube', output: 'flat',
   };
 }
 export { clipDuration };

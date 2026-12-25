@@ -101,7 +101,7 @@ Salin lalu sesuaikan:
 | `build_scenario` | Menyusun seluruh skenario sekaligus: scene, kamera, narasi, teks, transisi, musik |
 | `auto_edit` | Memilih momen bagus sendiri dan membuat draf pertama. Isi timeline lama diganti |
 | `update_scene` | Mengubah satu scene: potongan, kecepatan, gerak lambat, warna (filter, satu warna saja, kurva, LUT), efek, zoom foto dan video biasa, kejernihan suara, transisi |
-| `arrange_scene` | Memotong, memindah, menggandakan, atau melepas scene |
+| `arrange_scene` | Memotong, memindah, menggandakan, atau melepas scene; teks dan suaranya ikut bergeser |
 | **Kamera & objek** | |
 | `set_camera` | Mengarahkan kamera 360: diam, geser, putar, zoom, tiny planet, atau keyframe sendiri |
 | `follow_object` | Mengikuti orang, kendaraan, atau benda: kameranya (video biasa: bagian yang terlihat, cocok untuk versi tegak), sensornya, atau teks yang menempel |
@@ -114,15 +114,15 @@ Salin lalu sesuaikan:
 | `add_voice_over` | Mengubah tulisan menjadi suara dan menaruhnya di scene |
 | `add_audio` | Menambah musik, rekaman suaramu, atau efek suara bawaan |
 | `match_beats` | Menandai ketukan musik dan memaskan pergantian scene |
-| `update_item`, `remove_items` | Mengubah atau melepas teks, gambar, video kecil, dan audio |
+| `update_item`, `remove_items` | Mengubah (termasuk mana yang menutupi mana) atau melepas teks, gambar, video kecil, dan audio |
 | **Proyek** | |
-| `update_project` | Bentuk layar, latar belakang, fps, video biasa atau 360, dan kenyaringan |
+| `update_project` | Bentuk layar, latar belakang, fps, video biasa atau 360, kenyaringan, titik masuk/keluar, serta membisukan, menyembunyikan, atau mengunci satu trek |
 | `cut_speech` | Edit lewat teks: membaca ucapan kata demi kata, lalu memotong jeda, kata pengisi ("eee", "emm", "anu"), atau kata dan kalimat tertentu |
 | `set_markers` | Bab YouTube dan catatan |
 | `undo_redo` | Membatalkan atau mengulang langkah |
 | `apply_operations` | Perubahan khusus untuk agent yang lebih mahir |
 | **Hasil** | |
-| `export_project` | Mengekspor video jadi (biasa atau 360) |
+| `export_project` | Mengekspor video jadi (biasa atau 360), seluruhnya atau sebagian saja |
 | `make_thumbnail` | Membuat sampul YouTube 1280×720 |
 | `youtube_package` | Menyiapkan judul, deskripsi, tag, bab, file subtitle, dan daftar periksa. Mengunggahnya tetap kamu sendiri |
 | `convert_media` | Mengubah `.insv` ke format yang bisa dibuka aplikasi lain |

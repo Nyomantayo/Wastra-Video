@@ -2,9 +2,10 @@
 import { createHash } from 'node:crypto';
 import { existsSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { Clip, type Job, type Media, type Project } from '../shared/project.ts';
+import { Clip, type Job, type Media, type Project, type Range } from '../shared/project.ts';
 import { censorsFor } from '../shared/layers.ts';
 import { fronts, layoutClips, type PlacedClip } from '../shared/timeline.ts';
+import { onAir, videoHidden } from '../shared/tracks.ts';
 import { ROOT, DIR, DISK_RESERVE, freeBytes, RENDER_VERSION } from './lib/paths.ts';
 import { UserError } from './lib/errors.ts';
 import { ffmpeg } from './lib/ffmpeg.ts';
@@ -16,7 +17,7 @@ import { getMedia, getProject } from './lib/store.ts';
 import { markSpherical } from './lib/spherical.ts';
 import { renderAudio } from './lib/audio.ts';
 
-interface Piece { from: number; count: number; a: PlacedClip | null; b: PlacedClip; aFirst: number; bFirst: number; /** arah depan a dan b pada hasil 360 */ front: [number, number] }
+interface Piece { from: number; count: number; a: PlacedClip | null; b: PlacedClip; aFirst: number; bFirst: number; /** arah depan a dan b pada hasil 360 */ front: [number, number]; /** hanya sebagian yang dipakai: frame yang dilewati dan yang diambil */ part?: [number, number] }
 
 /**
  * Potong timeline menjadi badan klip dan transisi, dalam frame bulat. Badan klip yang panjang dibagi per 20 detik:
@@ -43,6 +44,25 @@ export function pieces(project: Project): { list: Piece[]; frames: number } {
   return { list, frames: e.at(-1) ?? 0 };
 }
 
+/** Denoise melihat beberapa frame sebelumnya, jadi potongan yang mulai di tengah klip dirender sedikit lebih awal. */
+const DENOISE_LEAD = 12;
+/**
+ * Hanya potongan di dalam frame f0..f1. Potongan yang utuh di dalamnya tidak berubah, sehingga hasil render ekspor penuh
+ * dipakai ulang (dan sebaliknya); yang terpotong di tepinya dirender sependek mungkin.
+ */
+export function partOf(list: readonly Piece[], f0: number, f1: number): Piece[] {
+  return list.flatMap((x): Piece[] => {
+    const a = Math.max(x.from, f0), b = Math.min(x.from + x.count, f1), skip = a - x.from;
+    if (b <= a) return [];
+    if (!skip && b === x.from + x.count) return [x];
+    // Transisi bergantung pada panjang utuhnya: dirender penuh, lalu diambil bagiannya.
+    if (x.a) return [{ ...x, part: [skip, b - a] }];
+    const lead = x.b.clip.denoise > 0 ? Math.min(skip, DENOISE_LEAD) : 0;
+    return [{ ...x, from: a - lead, count: b - a + lead, bFirst: x.bFirst + skip - lead, ...(lead ? { part: [lead, b - a] as [number, number] } : {}) }];
+  });
+}
+const kept = (x: Piece) => x.part?.[1] ?? x.count;
+
 function readyMedia(id: string): Media {
   const m = getMedia(id);
   if (m.status !== 'ready') throw new UserError(`Media "${m.name}" ${m.status === 'error' ? 'gagal diproses' : 'masih diproses, tunggu sebentar'}`, 409);
@@ -54,23 +74,24 @@ interface Target { width: number; height: number; mode: OutputMode; draft?: bool
 
 async function pieceGraph(project: Project, x: Piece, t: Target): Promise<{ g: Graph; out: string }> {
   const g = await Graph.create(t.width, t.height, project.canvas.fps, x.count);
-  const b = await g.clip(project, x.b.clip, readyMedia(x.b.clip.mediaId), x.bFirst, { ...t, front: x.front[1] });
+  const hidden = videoHidden(project), b = hidden ? await g.blank(project) : await g.clip(project, x.b.clip, readyMedia(x.b.clip.mediaId), x.bFirst, { ...t, front: x.front[1] });
   let out = b;
-  if (x.a) {
+  if (x.a && !hidden) {
     const a = await g.clip(project, x.a.clip, readyMedia(x.a.clip.mediaId), x.aFirst, { ...t, front: x.front[0] });
     out = g.transition(a, b, x.b.clip.transition.type, t.mode === '360');
   }
   out = await g.overlays(out, project, x.from / g.fps, t);
+  if (x.part) { const l = g.label('part'); g.add(`[${out}]trim=start_frame=${x.part[0]}:end_frame=${x.part[0] + x.part[1]},setpts=PTS-STARTPTS[${l}]`); out = l; }
   return { g, out };
 }
 
 /** Bagian proyek yang memengaruhi gambar potongan ini. */
 function pieceKey(project: Project, x: Piece, t: Target, extra: unknown): string {
   const fps = exactFps(project.canvas.fps), t0 = x.from / fps, t1 = t0 + x.count / fps;
-  const look = (p: PlacedClip | null) => p && (({ name: _n, note: _o, volume: _v, audioEnhance: _e, take: _t, ...c }) => ({ ...c, transition: 0, src: statSync(getMedia(c.mediaId).path).mtimeMs, prep: getMedia(c.mediaId).createdAt }))(p.clip);
+  const look = (p: PlacedClip | null) => p && !videoHidden(project) && (({ name: _n, note: _o, volume: _v, audioEnhance: _e, take: _t, ...c }) => ({ ...c, transition: 0, src: statSync(getMedia(c.mediaId).path).mtimeMs, prep: getMedia(c.mediaId).createdAt }))(p.clip);
   return createHash('sha1').update(JSON.stringify([RENDER_VERSION, project.canvas, t, t.mode === '360' ? x.front : 0, x.count, x.aFirst, x.bFirst, look(x.a), look(x.b), x.a ? x.b.clip.transition.type : 0,
-    project.overlays.filter((o) => o.start < t1 && o.start + o.duration > t0).map((o) => ({ ...o, start: +(o.start - t0).toFixed(4), volume: 0, hidden: o.type === 'video' ? censorsFor(project.clips, o.mediaId) : 0 })),
-    { ...project.captions, items: project.captions.visible ? project.captions.items.filter((c) => c.start < t1 && c.end > t0).map((c) => [c.text, +(c.start - t0).toFixed(4), +(c.end - t0).toFixed(4), c.wordStarts?.map((w) => +(w - t0).toFixed(4))]) : [] }, extra])).digest('hex').slice(0, 24);
+    project.overlays.filter((o) => o.start < t1 && o.start + o.duration > t0).map((o) => ({ ...o, start: +(o.start - t0).toFixed(4), volume: 0, lane: 0, hidden: o.type === 'video' ? censorsFor(project.clips, o.mediaId) : 0 })),
+    { ...project.captions, items: project.captions.visible ? project.captions.items.filter((c) => c.start < t1 && c.end > t0).map((c) => [c.text, +(c.start - t0).toFixed(4), +(c.end - t0).toFixed(4), c.wordStarts?.map((w) => +(w - t0).toFixed(4))]) : [] }, extra, ...(x.part ?? [])])).digest('hex').slice(0, 24);
 }
 
 const slug = (s: string) => s.normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'video';
@@ -82,15 +103,24 @@ function requireDisk(bytes: number): void {
   if (free - bytes < DISK_RESERVE) throw new UserError(`Ruang disk tidak cukup: butuh sekitar ${gb(bytes)} GB, tersisa ${gb(free)} GB (aplikasi selalu menyisakan ${gb(DISK_RESERVE)} GB).`, 507);
 }
 
-export function exportProject(id: string, o: { quality: Quality; mode: OutputMode; scale: number; width?: number }): Job {
-  const project = structuredClone(getProject(id).project);
+/** Suara di luar rentang tidak perlu dibaca dan dibersihkan. Voice over di dekat tepinya tetap dipakai karena masih mengecilkan musik. */
+function near(p: Project, r: Range): Project {
+  const on = (a: number, b: number) => a < r.to + 1 && b > r.from - 1, layout = layoutClips(p.clips);
+  return { ...p, clips: layout.map((c) => (on(c.start, c.end) ? c.clip : { ...c.clip, volume: 0 })), overlays: p.overlays.filter((x) => on(x.start, x.start + x.duration)), audio: p.audio.filter((x) => on(x.start, x.start + x.duration)) };
+}
+
+/** range = hanya bagian timeline itu yang diekspor, gambar dan suaranya. */
+export function exportProject(id: string, o: { quality: Quality; mode: OutputMode; scale: number; width?: number; range?: Range }): Job {
+  const project = onAir(structuredClone(getProject(id).project));
   if (!project.clips.length) throw new UserError('Proyek belum punya klip. Tambahkan minimal satu klip ke timeline.');
   for (const c of project.clips) readyMedia(c.mediaId);
   for (const a of [...project.audio, ...project.overlays.filter((x) => x.type !== 'text')]) readyMedia(a.mediaId);
   const t: Target = o.mode === '360' ? { width: o.width ?? 3840, height: (o.width ?? 3840) / 2, mode: '360' } : { width: even(project.canvas.width * o.scale), height: even(project.canvas.height * o.scale), mode: 'flat' };
   if (Math.max(t.width, t.height) > 8192) throw new UserError('Resolusi hasil melebihi 8192 piksel; kecilkan skala.');
   if (o.mode === '360' && !project.clips.some((c) => getMedia(c.mediaId).is360)) throw new UserError('Mode 360 butuh minimal satu klip 360.');
-  const { list, frames } = pieces(project), fps = exactFps(project.canvas.fps);
+  const all = pieces(project), fps = exactFps(project.canvas.fps), first = o.range ? Math.max(0, Math.round(o.range.from * fps)) : 0, last = o.range ? Math.min(all.frames, Math.round(o.range.to * fps)) : all.frames;
+  if (last <= first) throw new UserError(`Bagian yang dipilih kosong. Videonya sepanjang ${(all.frames / fps).toFixed(1).replace('.', ',')} detik; pilih titik masuk dan keluar di dalamnya.`);
+  const whole = !first && last === all.frames, list = whole ? all.list : partOf(all.list, first, last), frames = last - first;
   const bpp = { high: 0.24, medium: 0.12, small: 0.06 }[o.quality];
   requireDisk((t.width * t.height * bpp * frames * 2) / 8);
 
@@ -109,14 +139,14 @@ export function exportProject(id: string, o: { quality: Quality; mode: OutputMod
         renameSync(`${file}.part.mp4`, file);
       }
       files.push(file);
-      done += x.count;
+      done += kept(x);
       progress((0.95 * done) / frames);
     }
     progress(0.95, 'Menggabungkan video dan suara');
     const listFile = join(DIR.render, `${project.id}.concat.txt`);
     writeFileSync(listFile, files.map((f) => `file '${f.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
-    const name = `${slug(project.name)}_${o.mode === '360' ? '360_' : ''}${stamp()}.mp4`, target = join(DIR.exports, name);
-    const sound = await renderAudio(project, frames / fps, { signal, onProgress: (v) => progress(0.95 + 0.04 * v) });
+    const name = `${slug(project.name)}_${o.mode === '360' ? '360_' : ''}${whole ? '' : 'bagian_'}${stamp()}.mp4`, target = join(DIR.exports, name);
+    const sound = await renderAudio(whole ? project : near(project, { from: first / fps, to: last / fps }), last / fps, { signal, from: first / fps, onProgress: (v) => progress(0.95 + 0.04 * v) });
     await ffmpeg({
       signal, args: ['-f', 'concat', '-safe', '0', '-i', listFile, '-i', sound.file, '-map', '0:v', '-map', '1:a', '-c', 'copy',
         ...(t.width > 4096 ? ['-tag:v', 'hvc1'] : []), '-t', (frames / fps).toFixed(6), ...(o.mode === '360' ? [] : ['-movflags', '+faststart']), `${target}.part.mp4`],
@@ -185,7 +215,7 @@ export const mediaFrame = (id: string, v: FrameView, best = false) => limited(as
 });
 /** Satu frame hasil akhir. mode '360' = panorama penuh persis seperti yang diunggah ke YouTube 360. */
 export const projectFrame = (id: string, t: number, w: number, mode: 'flat' | '360' = 'flat') => limited(async () => {
-  const { project } = getProject(id), fps = exactFps(project.canvas.fps), { list, frames } = pieces(project);
+  const project = onAir(getProject(id).project), fps = exactFps(project.canvas.fps), { list, frames } = pieces(project);
   const k = Math.min(1, w / project.canvas.width);
   const target: Target = mode === '360' ? { width: even(w), height: even(w / 2), mode, draft: w <= 1000 } : { width: even(project.canvas.width * k), height: even(project.canvas.height * k), mode: 'flat', draft: Math.max(project.canvas.width, project.canvas.height) * k <= 1000 };
   if (!list.length) {

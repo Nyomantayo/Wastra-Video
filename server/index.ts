@@ -6,6 +6,7 @@ import { basename, extname, join, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { MOTION_FILE } from '../shared/camera.ts';
 import type { OpInput } from '../shared/ops.ts';
+import { Range } from '../shared/project.ts';
 import { fontFile } from './lib/fonts.ts';
 import { library, importFile, refreshMotion, resumeImports, SUPPORTED } from './media.ts';
 import { convertMedia, exportInfo, exportProject, FORMATS, freezeFrame, mediaFrame, projectFrame, savePhoto, type Format, type FrameView } from './render.ts';
@@ -112,9 +113,17 @@ on('POST', '/api/projects/:id/ops', async ({ req, p }) => {
 on('POST', '/api/projects/:id/(undo|redo)', async ({ req, p }) => store.stepHistory(p[0]!, p[1] as 'undo' | 'redo', (await body(req)).origin));
 on('POST', '/api/projects/:id/duplicate', ({ p }) => store.duplicateProject(p[0]!));
 on('GET', '/api/projects/:id/frame', async ({ res, p, q }) => jpeg(res, await projectFrame(p[0]!, num(q, 't', 0, 0, 1e6), num(q, 'w', 960, 64, 3840), oneOf(q.get('mode'), ['flat', '360'], 'mode', 'flat'))));
+/** Bagian yang diekspor: { from, to } dalam detik, atau 'marked' = titik masuk dan keluar yang tersimpan di proyek. */
+function rangeOf(v: unknown, marked: Range | null): Range | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (v === 'marked') { if (!marked) throw new UserError('Proyek ini belum punya titik masuk dan keluar. Tandai dulu di penggaris timeline (tombol I dan O).'); return marked; }
+  const r = Range.safeParse(v);
+  if (!r.success || r.data.to <= r.data.from) throw new UserError('range harus { from, to } dalam detik, dengan to lebih besar dari from');
+  return r.data;
+}
 on('POST', '/api/projects/:id/export', async ({ req, p }) => {
   const b = await body(req);
-  return exportProject(p[0]!, { quality: oneOf(b.quality, ['high', 'medium', 'small'], 'quality', 'high'), mode: oneOf(b.mode, ['flat', '360'], 'mode', store.getProject(p[0]!).project.output), scale: [0.5, 1, 2].includes(b.scale) ? b.scale : 1, width: [3840, 5760, 7680].includes(b.width) ? b.width : undefined });
+  return exportProject(p[0]!, { quality: oneOf(b.quality, ['high', 'medium', 'small'], 'quality', 'high'), mode: oneOf(b.mode, ['flat', '360'], 'mode', store.getProject(p[0]!).project.output), scale: [0.5, 1, 2].includes(b.scale) ? b.scale : 1, width: [3840, 5760, 7680].includes(b.width) ? b.width : undefined, range: rangeOf(b.range, store.getProject(p[0]!).project.range) });
 });
 on('POST', '/api/convert', async ({ req }) => {
   const b = await body(req);

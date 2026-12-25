@@ -146,10 +146,10 @@ async function mixGraph(p: Project, duration: number, tmp: (name: string) => str
 }
 
 /**
- * Buat suara akhir proyek sebagai file AAC yang tinggal disalin ke video.
+ * Buat suara akhir proyek sebagai file AAC yang tinggal disalin ke video. `from` = mulai dari detik itu (ekspor sebagian).
  * Dengan loudness 'youtube' hasilnya -14 LUFS, puncak paling tinggi -1 dBTP.
  */
-export async function renderAudio(p: Project, duration: number, o: { signal?: AbortSignal; onProgress?: (p: number) => void } = {}): Promise<{ file: string; loudness: Loudness }> {
+export async function renderAudio(p: Project, duration: number, o: { from?: number; signal?: AbortSignal; onProgress?: (p: number) => void } = {}): Promise<{ file: string; loudness: Loudness }> {
   const base = join(DIR.render, p.id), made: string[] = [], file = `${base}.audio.m4a`;
   const tmp = (name: string) => { const f = `${base}.${name}`; made.push(f); return f; };
   try {
@@ -157,7 +157,7 @@ export async function renderAudio(p: Project, duration: number, o: { signal?: Ab
     const { inputs, filter } = await mixGraph(p, duration, tmp, o.signal), HEAD = 12;
     const script = tmp('mix.txt'), mixed = tmp('mix.flac');
     // Filter lewat file karena panjang perintah Windows dibatasi 32 ribu huruf.
-    writeFileSync(script, `${filter};\n[mix]volume=-${HEAD}dB,${METER}[out]`);
+    writeFileSync(script, `${filter};\n[mix]${o.from ? `atrim=start=${n(o.from)},asetpts=PTS-STARTPTS,` : ''}volume=-${HEAD}dB,${METER}[out]`);
     const raw = await meter([...inputs, '-/filter_complex', script, '-map', '[out]', '-c:a', 'flac', '-compression_level', '2', '-sample_fmt', 's32', mixed], o.signal);
     o.onProgress?.(0.6);
     const encode = async (gain: number, ceiling: number): Promise<Loudness> => {

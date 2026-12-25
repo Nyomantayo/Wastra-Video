@@ -1,4 +1,4 @@
-/** Logika edit tingkat scene untuk AI agent: gerakan kamera, narasi, "ripple", pemeriksaan, ringkasan. Murni, tanpa I/O. */
+/** Logika edit tingkat scene untuk AI agent: gerakan kamera, narasi, pemeriksaan, ringkasan. Murni, tanpa I/O. */
 import { z } from 'zod';
 import { captionLimit } from '../lib/captions.ts';
 import { normalizeEnglish, normalizeIndonesian, splitSegments } from '../lib/tts-text.ts';
@@ -6,7 +6,8 @@ import { lookText } from './looks.ts';
 import { anchorPoint } from '../../shared/layers.ts';
 import { cameraMove } from '../../shared/moves.ts';
 import { newId, type OpInput } from '../../shared/ops.ts';
-import { EASES, Grade, VIEW_PRESETS, type AudioItem, type CameraKeyframe, type CaptionItem, type Clip, type Media, type Overlay, type Project, type TextOverlay, type ViewPreset } from '../../shared/project.ts';
+import { EASES, Grade, VIEW_PRESETS, type AudioItem, type CameraKeyframe, type CaptionItem, type Clip, type Media, type Overlay, type Project, type TextOverlay, type Track, type TrackId, type ViewPreset } from '../../shared/project.ts';
+import { clipUnder } from '../../shared/ripple.ts';
 import { clipDuration, layoutClips, projectDuration, sourceAt, type PlacedClip } from '../../shared/timeline.ts';
 
 export class ToolError extends Error {}
@@ -150,50 +151,27 @@ export function captionOps(text: string, voice: Pick<AudioItem, 'id' | 'start' |
 export const captionsOf = (p: Project, v: Pick<AudioItem, 'start' | 'duration'>): CaptionItem[] => p.captions.items.filter((c) => { const mid = (c.start + c.end) / 2; return mid > v.start && mid < v.start + v.duration; });
 export const moveCaption = (c: CaptionItem, by: number): OpInput => ({ op: 'caption.update', id: c.id, patch: { start: Math.max(0, r2(c.start + by)), end: r2(c.end + by), ...(c.wordStarts ? { wordStarts: c.wordStarts.map((t) => Math.max(0, r2(t + by))) } : {}) } });
 
-// --- Ripple: teks, suara, dan sfx ikut bergeser bersama scene-nya ---------------------------------------------------
+// --- Item yang menempel pada scene ----------------------------------------------------------------------------------
 
-const itemsOf = (p: Project) => [...p.captions.items.map((c) => ({ ...c, duration: c.end - c.start, what: 'caption' as const })), ...p.overlays.map((o) => ({ ...o, what: 'overlay' as const })), ...p.audio.filter((a) => a.kind !== 'music').map((a) => ({ ...a, what: 'audio' as const }))];
 /** Scene tempat sebuah item menempel, atau null bila item itu berlaku untuk banyak scene (watermark, dsb.). */
 export function anchorScene(layout: PlacedClip[], it: { start: number; duration: number }): PlacedClip | null {
-  let a: PlacedClip | null = null;
-  for (const c of layout) {
-    if (a && it.start < c.start - 0.02) break;
-    // Saat dua scene bertumpuk karena transisi, item yang selesai bersama scene lama tetap milik scene lama.
-    if (!a || it.start >= a.end - 0.02 || it.start + it.duration > a.end + 0.1) a = c;
-  }
-  if (!a) return null;
-  const next = layout[a.index + 1];
-  return it.start <= a.start + 0.05 && next && it.start + it.duration >= next.end - 0.05 ? null : a;
+  const a = clipUnder(layout, it), next = a && layout[a.index + 1];
+  return a && !(it.start <= a.start + 0.05 && next && it.start + it.duration >= next.end - 0.05) ? a : null;
 }
-export function rippleOps(before: Project, after: Project, media: MediaMap, dropWithScene = false): { ops: OpInput[]; moved: number; removed: number } {
-  const from = layoutClips(before.clips), to = new Map(layoutClips(after.clips).map((c) => [c.clip.id, c]));
-  const now = new Map(itemsOf(after).map((i) => [i.id, i])), ops: OpInput[] = [];
+/** Operasi klip yang ikut menggeser item di atasnya (lihat shared/ripple.ts). keep = item di scene yang dihapus tetap ada. */
+export const withRipple = (ops: readonly OpInput[], keep: boolean): OpInput[] => ops.map((o) => (!o.op.startsWith('clip.') || 'ripple' in o ? o : { ...o, ripple: true, ...(o.op === 'clip.remove' && keep ? { keepAttached: true } : {}) } as OpInput));
+/** Berapa item yang ikut bergeser atau terhapus, untuk dilaporkan ke agent. plain = hasil operasinya sendiri tanpa penggeseran. */
+export function rippled(before: Project, plain: Project, after: Project): { moved: number; removed: number } {
+  const spans = (p: Project) => new Map([...p.captions.items.map((c) => [c.id, c.start, c.end] as const), ...p.overlays.map((o) => [o.id, o.start, o.duration] as const), ...p.audio.map((a) => [a.id, a.start, a.duration] as const), ...p.markers.map((m) => [m.id, m.t, 0] as const)].map(([id, a, b]) => [id, { a, b }]));
+  const old = spans(before), now = spans(after);
   let moved = 0, removed = 0;
-  for (const it of itemsOf(before)) {
-    const cur = now.get(it.id), a = anchorScene(from, it);
-    if (!cur || !a || Math.abs(cur.start - it.start) > 1e-6) continue;
-    const dest = to.get(a.clip.id);
-    if (!dest) { if (dropWithScene) { ops.push({ op: `${it.what}.remove`, id: it.id }); removed++; } continue; }
-    const start = Math.max(0, r2(dest.start + (it.start - a.start)));
-    if (Math.abs(start - it.start) > 0.011) { ops.push(it.what === 'caption' ? moveCaption(it, start - it.start) : { op: `${it.what}.update`, id: it.id, patch: { start } }); moved++; }
+  for (const [id, x] of spans(plain)) {
+    const y = now.get(id);
+    if (!old.has(id)) continue;
+    if (!y) removed++;
+    else if (Math.abs(y.a - x.a) > 0.011 || Math.abs(y.b - x.b) > 0.011) moved++;
   }
-  // Bab dan catatan ikut scene tempatnya berada; tanda ketukan milik musiknya.
-  for (const m of before.markers) {
-    const cur = after.markers.find((x) => x.id === m.id), a = from.findLast((c) => c.start <= m.t + 0.02), dest = a && to.get(a.clip.id);
-    if (m.kind === 'beat' || !cur || !a || cur.t !== m.t) continue;
-    if (!dest) { if (dropWithScene) { ops.push({ op: 'marker.remove', id: m.id }); removed++; } continue; }
-    const t = Math.max(0, r2(dest.start + (m.t - a.start)));
-    if (Math.abs(t - m.t) > 0.011) { ops.push({ op: 'marker.update', id: m.id, patch: { t } }); moved++; }
-  }
-  // Musik yang tadinya sampai akhir video tetap sampai akhir video.
-  const oldEnd = projectDuration(before), newEnd = projectDuration(after);
-  for (const a of before.audio) {
-    const cur = after.audio.find((x) => x.id === a.id);
-    if (a.kind !== 'music' || !before.clips.length || !cur || cur.duration !== a.duration || Math.abs(a.start + a.duration - oldEnd) > 0.1 || newEnd - cur.start < 0.1) continue;
-    const want = newEnd - cur.start, have = cur.loop ? Infinity : (media.get(cur.mediaId)?.duration ?? Infinity) - cur.in, duration = r2(Math.min(want, have));
-    if (Math.abs(duration - cur.duration) > 0.011) { ops.push({ op: 'audio.update', id: cur.id, patch: { duration } }); moved++; }
-  }
-  return { ops, moved, removed };
+  return { moved, removed };
 }
 /** Gerakan dua titik yang mengisi seluruh scene (pan, zoom, putar) ikut memanjang/memendek; keyframe pelacak subjek dibiarkan. */
 export function stretchCamera(c: Clip, from: number, to: number): CameraKeyframe[] | null {
@@ -225,6 +203,7 @@ export function diagnose(p: Project, media: MediaMap): string[] {
   }
   const late = p.captions.items.filter((c) => layout.length && c.start >= total - 0.02);
   if (late.length) out.push(`${late.length} caption(s) start after the end of the video (${late.slice(0, 3).map((c) => `${c.id} at ${clock(c.start)}`).join(', ')}).`);
+  if (p.tracks.video?.hidden && layout.length) out.push('The video track is hidden, so only the background and overlays show, also in the export: update_project {"tracks":{"video":{"hidden":false}}}.');
   if (p.captions.items.length && !p.captions.visible) out.push('Captions exist but are hidden; set_captions {"visible":true} shows them.');
   for (const c of layout) {
     const m = media.get(c.clip.mediaId), label = `Scene ${c.index + 1} (${c.clip.id})`;
@@ -281,6 +260,9 @@ export function describe(p: Project, media: MediaMap, state: { canUndo?: boolean
     const m = media.get(a.mediaId);
     lines.push(`- ${a.id} ${a.kind} "${short(a.name || m?.name || a.mediaId, 50)}" ${span(a)}${a.kind === 'music' ? '' : at(a)} volume ${a.volume}${a.loop ? ' loop' : ''}${a.enhance !== 'none' ? ` cleanup ${a.enhance}` : ''}${m?.transcript ? `\n   says: ${short(m.transcript, 220)}` : ''}`);
   }
+  const set = (Object.entries(p.tracks) as [TrackId, Track][]).map(([id, t]) => [id, (['muted', 'solo', 'hidden', 'locked'] as const).filter((k) => t[k]).join('+')] as const).filter(([, v]) => v);
+  if (set.length) lines.push('', `TRACKS: ${set.map(([id, v]) => `${id} ${v}`).join(', ')} (change with update_project tracks)`);
+  if (p.range) lines.push('', `MARKED PART (in and out point): ${clock(p.range.from)}-${clock(p.range.to)}`);
   if (warnings.length) lines.push('', 'CHECK THESE', ...warnings.map((w) => `! ${w}`));
   const data = {
     project_id: p.id, name: p.name, rev: p.rev, duration: r2(total), canvas: p.canvas, output: p.output, ducking: p.ducking, captions: cap.items.length, warnings,

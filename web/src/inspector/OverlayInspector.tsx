@@ -4,6 +4,7 @@ import type { OpInput } from '../../../shared/ops.ts';
 import { OVERLAY_MOVES, overlayMove } from '../../../shared/moves.ts';
 import { player, usePlayback } from '../engine/player.ts';
 import { duplicateSelection, removeSelection, useCurrentClip } from '../lib/actions.ts';
+import { keyText } from '../lib/keymap.ts';
 import { clock } from '../lib/format.ts';
 import { addPose, keyHere, poseNow, putPose, removePose, stopMoving } from '../lib/overlay-keys.ts';
 import { canCoverBottom, coverBottom, coversBottom, pinOverlay, unpinOverlay } from '../lib/places.ts';
@@ -28,8 +29,8 @@ export function OverlayInspector({ o }: { o: Overlay }) {
     <>
       <div className="inspector-head">
         <b className="grow">{o.type === 'text' ? 'Teks' : o.type === 'image' ? 'Gambar' : 'Video kecil'}</b>
-        <IconButton icon={Copy} tip="Duplikat" keys="Ctrl D" onClick={duplicateSelection} />
-        <IconButton icon={Trash2} tip="Hapus" keys="Delete" onClick={removeSelection} />
+        <IconButton icon={Copy} tip="Duplikat" keys={keyText('duplicate')} onClick={duplicateSelection} />
+        <IconButton icon={Trash2} tip="Hapus" keys={keyText('remove')} onClick={removeSelection} />
       </div>
       {o.type === 'text' ? <TextFields o={o} set={set} /> : o.type === 'video' ? <PipFields o={o} set={set} /> : (
         <Section title="Tampilan">

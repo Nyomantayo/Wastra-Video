@@ -235,6 +235,23 @@ test('kamera, musik, pengaturan, operasi mentah', async () => {
   assert.ok((await call('apply_operations', { project_id: id, operations: [{ op: 'clip.hapus' }] })).error);
 });
 
+test('trek, lapisan, dan ekspor sebagian', async () => {
+  const { id, p } = await fresh([{ media_id: 'med_360', in: 0, out: 6, texts: [{ text: 'A', offset: 1, duration: 3 }, { text: 'B', offset: 1, duration: 3 }] }]);
+  const [a, b] = p().overlays.map((o) => o.id);
+  await ok('update_item', { project_id: id, item_id: a!, changes: { layer: 'front' } });
+  assert.deepEqual(p().overlays.map((o) => o.id), [b, a]);
+  assert.match((await call('update_item', { project_id: id, item_id: a!, changes: { loop: true } })).text, /cannot be set on a text/);
+  const r = await ok('update_project', { project_id: id, tracks: { overlay: { locked: true }, video: { muted: true } }, marked_range: { from: 1, to: 3 } });
+  assert.match(r.text, /TRACKS: overlay locked, video muted/); assert.match(r.text, /MARKED PART.*0:01\.00-0:03\.00/);
+  assert.match((await call('update_item', { project_id: id, item_id: a!, changes: { x: 0.2 } })).text, /terkunci/);
+  await ok('export_project', { project_id: id, part: 'marked', wait_seconds: 0 });
+  assert.equal(fake.log.findLast((x) => x.url.endsWith('/export'))!.body.range, 'marked');
+  await ok('export_project', { project_id: id, part: { from: 0, to: 2 }, wait_seconds: 0 });
+  assert.deepEqual(fake.log.findLast((x) => x.url.endsWith('/export'))!.body.range, { from: 0, to: 2 });
+  await ok('update_project', { project_id: id, marked_range: null });
+  assert.equal(p().range, null);
+});
+
 test('ekspor, konversi, dan status pekerjaan', async () => {
   const { id } = await fresh([{ media_id: 'med_360', in: 2, out: 4 }]);
   const quick = await ok('export_project', { project_id: id, wait_seconds: 0 });

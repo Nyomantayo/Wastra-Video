@@ -155,6 +155,10 @@
 .play-group, .transport-end, .keys { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .transport-end { justify-content: flex-end; }
 .transport .time { margin-right: 6px; white-space: nowrap; }
+/* Kolom tengah yang sempit: angka panjang video dan keterangan keyframe mengalah supaya tidak menimpa tombol putar. */
+.center { container-type: inline-size; }
+@container (max-width: 680px) { .transport .time .faint, .keys > .hint { display: none; } }
+@container (max-width: 560px) { .key-btn { font-size: 0; gap: 0; } }
 .play { display: grid; place-items: center; width: 34px; height: 34px; margin: 0 4px; padding: 0; border: 0; border-radius: 50%; background: var(--text); color: var(--stage); }
 .play:hover { background: #fff; }
 .play:active { transform: scale(.95); }
@@ -168,11 +172,15 @@
 .export-grid h3 { font-size: 13px; }
 .dialog > footer { align-items: center; }
 .result { width: 100%; max-height: 52vh; border-radius: var(--r); background: #000; }
-.shortcuts { margin: 0; columns: 2; column-gap: 32px; }
-.shortcuts > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; break-inside: avoid; }
+.shortcut-style .seg { flex: 0 0 300px; }
+.shortcut-groups { margin-top: 18px; columns: 2; column-gap: 36px; }
+.shortcut-groups section { break-inside: avoid; margin-bottom: 18px; }
+.shortcut-groups h3 { margin-bottom: 4px; }
+.shortcuts { margin: 0; }
+.shortcuts > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; break-inside: avoid; }
 .shortcuts dt { color: var(--text-2); }
 .shortcuts dd { margin: 0; display: flex; gap: 3px; flex: none; }
-@media (max-width: 620px) { .export-grid { grid-template-columns: 1fr; } .shortcuts { columns: 1; } }
+@media (max-width: 620px) { .export-grid { grid-template-columns: 1fr; } .shortcut-groups { columns: 1; } }
 
 /* ---- inspector: kecepatan, filter warna, sensor ---- */
 .chip-grid.two { grid-template-columns: 1fr 1fr; }
@@ -204,3 +212,4 @@
 .censor-box[hidden] { display: none; }
 .censor-box[data-shape='circle'] { border-radius: 50%; }
 .censor-box i { position: absolute; right: -7px; top: calc(50% - 6px); width: 12px; height: 12px; border: 1.5px solid var(--accent); border-radius: 2px; background: #fff; cursor: ew-resize; }
+.rate { padding: 2px 7px; border-radius: 4px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 600; white-space: nowrap; }

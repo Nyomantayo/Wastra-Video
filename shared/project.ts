@@ -149,6 +149,7 @@ const overlayBase = {
   animOut: z.enum(OVERLAY_ANIMS).default('fade'),
   keys: z.array(OverlayKey).max(200).default([]).describe('kosong = diam. Bila terisi, x, y, rotation, dan opacity diambil dari titik-titik ini'),
   anchor: Anchor.nullable().default(null).describe('null = posisi tetap di layar (x,y). Bila terisi, x,y menjadi geseran dari titik jangkar: 0.5 = tepat di titik'),
+  lane: z.number().int().min(0).max(200).default(0).describe('lajur yang diinginkan di timeline, 0 = paling bawah. Urutan tumpukannya ditentukan urutan daftar; ubah dengan overlay.order'),
 };
 export const TextOverlay = z.object({
   ...overlayBase,
@@ -237,6 +238,20 @@ export type Captions = z.infer<typeof Captions>;
 export const Marker = z.object({ id: Id, t: z.number().min(0).describe('waktu timeline'), name: z.string().max(200).default(''), kind: z.enum(['chapter', 'note', 'beat']).default('note') });
 export type Marker = z.infer<typeof Marker>;
 
+/** Trek di timeline. overlay = teks, gambar, dan video kecil; video = klip utama; sisanya sama dengan jenis audio. */
+export const TRACKS = ['overlay', 'caption', 'video', 'voice', 'sfx', 'music'] as const;
+export type TrackId = (typeof TRACKS)[number];
+export const Track = z.object({
+  muted: z.boolean().default(false).describe('tidak terdengar'),
+  solo: z.boolean().default(false).describe('hanya trek solo yang terdengar'),
+  hidden: z.boolean().default(false).describe('gambarnya tidak tampil (trek overlay dan video; teks otomatis memakai captions.visible)'),
+  locked: z.boolean().default(false).describe('isinya tidak bisa diubah sampai kuncinya dibuka'),
+});
+export type Track = z.infer<typeof Track>;
+/** Rentang kerja di timeline (titik masuk dan keluar). */
+export const Range = z.object({ from: z.number().min(0), to: z.number().positive() });
+export type Range = z.infer<typeof Range>;
+
 export const Background = z.discriminatedUnion('type', [
   z.object({ type: z.literal('color'), color: Color }),
   z.object({ type: z.literal('gradient'), from: Color, to: Color, angle: num(0, 360).default(180) }),
@@ -268,6 +283,10 @@ export const Project = z.object({
   ducking: z.object({ enabled: z.boolean(), amount: num(0, 1).describe('0 = tidak dikecilkan, 1 = hampir senyap') }),
   captions: Captions.prefault({}),
   markers: z.array(Marker).max(5000).default([]),
+  /** bisukan, solo, sembunyikan, kunci per trek; yang tidak disebut = biasa saja */
+  tracks: z.partialRecord(z.enum(TRACKS), Track).default({}),
+  /** titik masuk dan keluar: diputar berulang, dan bisa diekspor sendiri */
+  range: Range.nullable().default(null),
   /** tujuan video: '360' = penonton bisa memutar pandangan sendiri (YouTube 360), 'flat' = video biasa */
   output: z.enum(['flat', '360']).default('flat'),
   /** samakan kenyaringan akhir ke standar YouTube (-14 LUFS) */

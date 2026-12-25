@@ -65,7 +65,7 @@ export const api = {
   duplicateProject: (p: string) => call<ProjectState>('POST', `/projects/${id(p)}/duplicate`, {}),
   deleteProject: (p: string) => call<unknown>('DELETE', `/projects/${id(p)}`),
 
-  exportProject: (p: string, o: { quality: 'high' | 'medium' | 'small'; mode: 'flat' | '360'; scale?: 0.5 | 1 | 2 }) => call<Job>('POST', `/projects/${id(p)}/export`, o),
+  exportProject: (p: string, o: { quality: 'high' | 'medium' | 'small'; mode: 'flat' | '360'; scale?: 0.5 | 1 | 2; /** 'marked' = hanya bagian yang ditandai di timeline */ range?: 'marked' | { from: number; to: number } }) => call<Job>('POST', `/projects/${id(p)}/export`, o),
   convert: (o: { mediaId: string; format: ConvertFormat; stabilization: Stabilization }) => call<Job>('POST', '/convert', o),
   jobs: () => call<Job[]>('GET', '/jobs'),
   cancelJob: (j: string) => call<unknown>('POST', `/jobs/${id(j)}/cancel`, {}),

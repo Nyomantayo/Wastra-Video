@@ -25,6 +25,8 @@ export class Mixer {
   level = 1;
   /** saat merekam suara: semua bunyi proyek dimatikan supaya tidak masuk mikrofon */
   silent = false;
+  /** kecepatan putar preview (tombol L); 1 = biasa */
+  rate = 1;
 
   /** Harus dipanggil dari gestur pengguna (klik/tombol). */
   start(): AudioContext {
@@ -80,7 +82,7 @@ export class Mixer {
           continue;
         }
         this.setGain(v.gain, itemGain(a, t) * (a.kind === 'voice' ? 1 : duck));
-        follow(v.el, src, 1, exact);
+        follow(v.el, src, this.rate, exact);
       }
     }
     for (const [id, v] of this.voices) {

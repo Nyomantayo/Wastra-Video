@@ -153,6 +153,8 @@ export function cutOps(p: Project, cuts: readonly SourceCut[], transitions: Read
     return (song && !now) || (now && t > now.start + now.duration + 0.02) || t > left ? [] : [{ t: ms(t), name: m.name }];
   });
   if (beats.length !== moved.length || beats.some((m, i) => changed(m.t, moved[i]!.t))) ops.push({ op: 'markers.set', kind: 'beat', items: moved });
+  // Semua geserannya sudah dihitung di sini, jadi jangan digeser lagi oleh "ikut bergeser".
+  result.ops = ops.map((o) => (o.op.startsWith('clip.') ? { ...o, ripple: false } as OpInput : o));
   return result;
 }
 

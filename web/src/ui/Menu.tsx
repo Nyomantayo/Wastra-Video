@@ -5,13 +5,16 @@ import { cx } from './kit.tsx';
 
 export type MenuItem = { label: string; icon?: LucideIcon; keys?: string; danger?: boolean; disabled?: boolean; /** pilihan nyala/mati */ on?: boolean; run: () => void } | 'line';
 const useMenu = create<{ at: { x: number; y: number } | null; items: MenuItem[] }>(() => ({ at: null, items: [] }));
-const close = () => useMenu.setState({ at: null });
+let opener: HTMLElement | null = null;
+/** Fokus kembali ke tempat semula, supaya yang memakai keyboard tidak terlempar ke awal halaman. */
+const close = () => { if (!useMenu.getState().at) return; useMenu.setState({ at: null }); if (opener?.isConnected) opener.focus({ preventScroll: true }); opener = null; };
 
 /** Buka menu di posisi kursor, atau di bawah tombol bila dibuka dari tombol. */
 export function openMenu(e: { clientX: number; clientY: number; currentTarget: EventTarget & Element; preventDefault(): void; stopPropagation(): void; type: string }, items: MenuItem[]) {
   e.preventDefault();
   e.stopPropagation();
-  const r = e.currentTarget.getBoundingClientRect();
+  const r = e.currentTarget.getBoundingClientRect(), active = document.activeElement as HTMLElement | null;
+  if (!active?.closest('.menu')) opener = active;
   useMenu.setState({ at: e.type === 'contextmenu' ? { x: e.clientX, y: e.clientY } : { x: r.left, y: r.bottom + 4 }, items });
 }
 
@@ -21,14 +24,16 @@ export function MenuHost() {
     if (!at || !ref.current) return;
     const r = ref.current.getBoundingClientRect();
     setPos({ x: Math.max(8, Math.min(at.x, innerWidth - r.width - 8)), y: Math.max(8, Math.min(at.y, innerHeight - r.height - 8)) });
-    ref.current.querySelector('button')?.focus({ preventScroll: true });
+    ref.current.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
   }, [at]);
   useEffect(() => {
     if (!at) return;
     const down = (e: Event) => { if (!ref.current?.contains(e.target as Node)) close(); };
     const key = (e: KeyboardEvent) => {
       const list = [...(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? [])], i = list.indexOf(document.activeElement as HTMLElement);
-      if (e.key === 'Escape') close();
+      if (e.key === 'Escape' || e.key === 'Tab') close();
+      else if (e.key === 'Home') list[0]?.focus();
+      else if (e.key === 'End') list.at(-1)?.focus();
       else if (e.key === 'ArrowDown') list[(i + 1) % list.length]?.focus();
       else if (e.key === 'ArrowUp') list[(i - 1 + list.length) % list.length]?.focus();
       else return;

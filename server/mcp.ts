@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { cameraAt, type CameraState } from '../shared/camera.ts';
 import { clamp } from '../shared/math.ts';
 import { applyOps, OpError, type OpInput } from '../shared/ops.ts';
-import { AUDIO_ENHANCE, Background, CANVAS_PRESETS, CAPTION_STYLES, Clip, Grade, LOOKS, MAX_CENSOR, OVERLAY_ANIMS, TextOverlay, TRANSITIONS, type AudioItem, type CanvasPreset, type Censor, type Job, type Media, type Project } from '../shared/project.ts';
+import { AUDIO_ENHANCE, Background, CANVAS_PRESETS, CAPTION_STYLES, Clip, Grade, LOOKS, MAX_CENSOR, OVERLAY_ANIMS, TextOverlay, TRACKS, TRANSITIONS, type AudioItem, type CanvasPreset, type Censor, type Job, type Media, type Project, type Track, type TrackId } from '../shared/project.ts';
 import { clipsAt, layoutClips, projectDuration, sourceAt, toSourceTime, toTimelineTime, type PlacedClip } from '../shared/timeline.ts';
 import { BUILTIN_FONTS } from '../shared/fonts.ts';
 import { PAUSE, planCuts, wordsOnTimeline, type MediaSpeech, type Scene } from '../shared/speech.ts';
@@ -19,7 +19,7 @@ import { followCamera, roomToFollow, thin, typicalSize } from '../web/src/featur
 import { beatsOnTimeline, snapCuts } from '../web/src/features/sound/beats.ts';
 import { GUIDE, INSTRUCTIONS, scenarioPrompt } from './mcp/guide.ts';
 import {
-  anchor, bare, CameraSpec, cameraKeys, captionOps, captionsOf, clock, describe, diagnose, findScene, fitClip, LEAD, moveCaption, newId, PlainCamera, r2, resolveView, rippleOps, short, stretchCamera, TEXT_POSITIONS, TEXT_STYLES, ToolError, View, type MediaMap,
+  anchor, bare, CameraSpec, cameraKeys, captionOps, captionsOf, clock, describe, diagnose, findScene, fitClip, LEAD, moveCaption, newId, PlainCamera, r2, resolveView, rippled, short, stretchCamera, TEXT_POSITIONS, TEXT_STYLES, ToolError, View, withRipple, type MediaMap,
 } from './mcp/scenario.ts';
 import { ColorSpec, colorPatch, FxSpec, motionInput, motionKeys, shiftMotion, zoomKeys, ZoomSpec } from './mcp/looks.ts';
 import { MAX_SIDE, plan, sheet, textBox, type Tile, type Wave } from './mcp/sheet.ts';
@@ -192,15 +192,14 @@ export function createMcpServer(baseUrl: string): McpServer {
   const load = async (id: string) => { const [v, media] = await Promise.all([api.json<ProjectView>('GET', `/api/projects/${encodeURIComponent(id)}`), allMedia()]); return { ...v, media }; };
   /** Terapkan operasi (dan geser item yang menempel) sebagai satu langkah undo, lalu laporkan keadaan baru. */
   async function commit(p: Project, media: MediaMap, ops: OpInput[], o: { note?: string; ripple?: boolean; drop?: boolean } = {}) {
-    const lookup = (id: string) => media.get(id);
-    let all = ops, extraNote = '';
-    if (o.ripple) {
-      const r = rippleOps(p, applyOps(p, ops, lookup), media, o.drop);
-      all = [...ops, ...r.ops];
-      extraNote = [r.moved && `${r.moved} attached text/audio item(s) adjusted to the new timing`, r.removed && `${r.removed} item(s) attached to the removed scene were removed too`].filter(Boolean).map((x) => `${x}.`).join(' ');
-    }
-    if (!all.length) throw new ToolError('Nothing to change: give at least one field.');
+    if (!ops.length) throw new ToolError('Nothing to change: give at least one field.');
+    const all = o.ripple ? withRipple(ops, !o.drop) : ops;
     const v = await api.json<ProjectView>('POST', `/api/projects/${encodeURIComponent(p.id)}/ops`, { ops: all, origin: ORIGIN });
+    let extraNote = '';
+    if (all.some((x) => 'ripple' in x && x.ripple)) {
+      const r = rippled(p, applyOps(p, all.map((x) => ('ripple' in x ? { ...x, ripple: false } : x) as OpInput), (id) => media.get(id)), v.project);
+      extraNote = [r.moved && `${r.moved} attached text/audio item(s) adjusted to the new timing`, r.removed && `${r.removed} item(s) attached to the removed footage were removed too`].filter(Boolean).map((x) => `${x}.`).join(' ');
+    }
     const d = describe(v.project, media, v);
     return { project: v.project, result: say([[o.note, extraNote].filter(Boolean).join(' '), d.text].filter(Boolean).join('\n\n'), d.data) };
   }
@@ -623,8 +622,9 @@ export function createMcpServer(baseUrl: string): McpServer {
     in: sec, volume: z.number().min(0).max(3), fadeIn: z.number().min(0).max(30), fadeOut: z.number().min(0).max(30), loop: z.boolean(), enhance: z.enum(AUDIO_ENHANCE),
     rotation: z.number().min(-360).max(360), pin: pin.nullable().describe('new direction in the 360 world, null = back to a fixed place on the screen'), speed: z.number().min(0.1).max(16), aspect: z.number().min(0.2).max(5),
     border: z.strictObject({ color: z.string(), width: z.number().min(0).max(0.1) }).nullable(), camera: PlainCamera.describe('small video from 360 footage; fields as in set_camera'), green_screen: greenScreen, ...bare(motionInput),
+    layer: z.enum(['front', 'back', 'up', 'down']).describe('which covers which when they overlap: front = above every other text, image and small video, up = one step'),
   }).partial();
-  const ALL = ['start', 'duration', 'x', 'y', 'opacity', 'rotation', 'animIn', 'animOut', 'pin', 'motion', 'keys'];
+  const ALL = ['start', 'duration', 'x', 'y', 'opacity', 'rotation', 'animIn', 'animOut', 'pin', 'motion', 'keys', 'layer'];
   const FIELDS = {
     text: ['text', ...ALL, 'font', 'size', 'bold', 'italic', 'color', 'align', 'maxWidth', 'boxColor', 'boxOpacity', 'outline', 'shadow'],
     image: ['mediaId', ...ALL, 'width', 'radius'], video: ['mediaId', ...ALL, 'width', 'radius', 'softness', 'aspect', 'border', 'in', 'speed', 'volume', 'camera', 'green_screen'], audio: ['name', 'start', 'duration', 'in', 'volume', 'fadeIn', 'fadeOut', 'loop', 'enhance'],
@@ -649,7 +649,9 @@ export function createMcpServer(baseUrl: string): McpServer {
       delete patch.green_screen;
       Object.assign(patch, motion || keys ? motionKeys(now, a.changes.duration ?? o.duration, { motion, keys }) : shiftMotion(o, { x, y, rotation, opacity }), chroma === undefined ? {} : { chroma });
     }
-    const ops: OpInput[] = [{ op: o ? 'overlay.update' : 'audio.update', id: a.item_id, patch } as OpInput];
+    delete patch.layer;
+    const ops: OpInput[] = Object.keys(patch).length ? [{ op: o ? 'overlay.update' : 'audio.update', id: a.item_id, patch } as OpInput] : [];
+    if (a.changes.layer) ops.push({ op: 'overlay.order', id: a.item_id, to: a.changes.layer });
     if (s?.kind === 'voice' && typeof patch.start === 'number') ops.push(...captionsOf(p, s).map((c) => moveCaption(c, (patch.start as number) - s.start)));
     return (await commit(p, media, ops, { note: `${a.item_id} updated.` })).result;
   });
@@ -963,21 +965,23 @@ export function createMcpServer(baseUrl: string): McpServer {
       ducking: z.strictObject({ enabled: z.boolean().optional(), amount: z.number().min(0).max(1).optional() }).optional().describe('lower music and clip sound while a voice over speaks; amount 0-1, default 0.7'),
       output: z.enum(['flat', '360']).optional().describe('360 = a video for YouTube 360 where viewers look around by themselves; flat = normal video (default). Decides what export_project and youtube_package do by default'),
       loudness: z.enum(['youtube', 'off']).optional().describe('youtube (default) = match the final volume to YouTube, -14 LUFS'),
+      tracks: z.partialRecord(z.enum(TRACKS), z.strictObject({ muted: z.boolean().optional(), solo: z.boolean().optional(), hidden: z.boolean().optional(), locked: z.boolean().optional() })).optional().describe('whole tracks: {"music":{"muted":true}}. muted/solo = sound, hidden = picture (overlay = texts, images and small videos; video = the scenes), locked = protected from edits. Applies to preview and export'),
+      marked_range: z.strictObject({ from: z.number().min(0), to: z.number().positive() }).nullable().optional().describe('in and out point on the timeline ruler, TIMELINE seconds; null = clear. export_project {"part":"marked"} exports just this'),
     },
-    description: 'Change settings of the whole project: name, canvas shape, frame rate, background, automatic volume ducking, normal or 360 output, loudness. After switching between landscape and portrait, check aim and texts with check_frames.',
+    description: 'Change settings of the whole project: name, canvas shape, frame rate, background, automatic volume ducking, normal or 360 output, loudness, tracks (mute, solo, hide, lock), marked part. After switching between landscape and portrait, check aim and texts with check_frames.',
   }, async (a) => {
     const { project: p, media } = await load(a.project_id), size = a.preset && CANVAS_PRESETS[a.preset];
     const canvas = defined({ ...(size ? { width: size.width, height: size.height } : {}), fps: a.fps, background: a.background });
-    const op = defined({ name: a.name, output: a.output, loudness: a.loudness, ducking: a.ducking && defined(a.ducking), canvas: Object.keys(canvas).length ? canvas : undefined });
-    if (!Object.keys(op).length) throw new ToolError('Nothing to change: give name, preset, fps, background, ducking, output or loudness.');
-    const ops: OpInput[] = [{ op: 'project.update', ...op } as OpInput];
+    const op = defined({ name: a.name, output: a.output, loudness: a.loudness, ducking: a.ducking && defined(a.ducking), canvas: Object.keys(canvas).length ? canvas : undefined, range: a.marked_range }), tracks = Object.entries(a.tracks ?? {}) as [TrackId, Partial<Track>][];
+    if (!Object.keys(op).length && !tracks.length) throw new ToolError('Nothing to change: give name, preset, fps, background, ducking, output, loudness, tracks or marked_range.');
+    const ops: OpInput[] = [...(Object.keys(op).length ? [{ op: 'project.update', ...op } as OpInput] : []), ...tracks.map(([track, patch]): OpInput => ({ op: 'track.update', track, patch: defined(patch) }))], settings = ops.length;
     // Bentuk layar berubah: geser teks yang tadinya utuh supaya tidak terpotong tepi.
     if (size) for (const o of p.overlays) if (o.type === 'text') {
       const keep = (v: number, w: number) => (w > 0.94 ? 0.5 : Math.round(Math.max(0.03 + w / 2, Math.min(0.97 - w / 2, v)) * 1000) / 1000), b = textBox(o, size.width, size.height), old = textBox(o, p.canvas.width, p.canvas.height);
       const x = Math.abs(o.x - 0.5) + old.w / 2 <= 0.5 ? keep(o.x, b.w) : o.x, y = Math.abs(o.y - 0.5) + old.h / 2 <= 0.5 ? keep(o.y, b.h) : o.y;
       if (x !== o.x || y !== o.y) ops.push({ op: 'overlay.update', id: o.id, patch: { x, y } });
     }
-    return (await commit(p, media, ops, { note: `Project settings updated.${ops.length > 1 ? ` ${ops.length - 1} text(s) nudged to stay inside the new canvas.` : ''}` })).result;
+    return (await commit(p, media, ops, { note: `Project settings updated.${ops.length > settings ? ` ${ops.length - settings} text(s) nudged to stay inside the new canvas.` : ''}` })).result;
   });
 
   tool('apply_operations', {
@@ -1002,13 +1006,14 @@ export function createMcpServer(baseUrl: string): McpServer {
     title: 'Ekspor video', kind: 'add',
     input: {
       project_id: projectId, quality: z.enum(['high', 'medium', 'small']).default('high'), mode: z.enum(['flat', '360']).optional().describe('default: the project output setting. flat = normal video as edited. 360 = full panorama with 360 metadata for YouTube; the viewer looks around, so camera moves are ignored and only the opening yaw of each scene counts (it becomes the front)'),
-      scale: z.union([z.literal(0.5), z.literal(1), z.literal(2)]).default(1).describe('flat only: 0.5 = quick draft'), width: z.union([z.literal(3840), z.literal(5760), z.literal(7680)]).optional().describe('360 only: panorama width; default 3840. 5760 looks clearly sharper on YouTube 360 and takes longer'), wait_seconds: wait,
+      scale: z.union([z.literal(0.5), z.literal(1), z.literal(2)]).default(1).describe('flat only: 0.5 = quick draft'), width: z.union([z.literal(3840), z.literal(5760), z.literal(7680)]).optional().describe('360 only: panorama width; default 3840. 5760 looks clearly sharper on YouTube 360 and takes longer'),
+      part: z.union([z.literal('marked'), z.strictObject({ from: z.number().min(0), to: z.number().positive() })]).optional().describe('only this piece of the timeline, e.g. to try a section: {"from":12,"to":20} in TIMELINE seconds, or "marked" = the in and out point the user set. Already rendered parts are reused'), wait_seconds: wait,
     },
     description: 'Render the project to an MP4 in the exports folder. Runs as a job: returns the file path when finished in time, otherwise a job id for check_jobs. Never overwrites earlier exports.',
   }, async (a, extra) => {
     const { project, media } = await load(a.project_id), w = diagnose(project, media);
     if (!project.clips.length) throw new ToolError('The project has no scenes to export.');
-    const j = await api.json<Job>('POST', `/api/projects/${encodeURIComponent(a.project_id)}/export`, { quality: a.quality, scale: a.scale, ...(a.mode ? { mode: a.mode } : {}), ...(a.width ? { width: a.width } : {}) });
+    const j = await api.json<Job>('POST', `/api/projects/${encodeURIComponent(a.project_id)}/export`, { quality: a.quality, scale: a.scale, ...(a.mode ? { mode: a.mode } : {}), ...(a.width ? { width: a.width } : {}), ...(a.part ? { range: a.part } : {}) });
     return jobResult(await waitJob(j.id, a.wait_seconds, extra), w.length ? `Exporting, but check these:\n${w.map((x) => `! ${x}`).join('\n')}\n\n` : '');
   });
 

@@ -8,11 +8,12 @@ import { clipsAt, layoutClips, overlayPose, projectDuration, toSourceTime, toTim
 import { player, usePlayback } from '../engine/player.ts';
 import { splitOps, splitWord } from '../features/captions/edit.ts';
 import { getMedia, useApp } from '../state/app.ts';
-import { commit, select, useEditor } from '../state/editor.ts';
+import { commit, isMulti, select, useEditor } from '../state/editor.ts';
 import { setUi, toast } from '../state/ui.ts';
 import { nameMarker } from '../timeline/Markers.tsx';
 import { addKeyOps, cameraMode, cleanCamera, keyNear } from './camera-edit.ts';
 import { baseName } from './format.ts';
+import { duplicatePicked, removePicked, splitAudioOps, splitOverlayOps } from './timeline-edit.ts';
 
 export const IMAGE_SECONDS = 5;
 const doc = () => useEditor.getState().project;
@@ -95,15 +96,8 @@ export function splitAtPlayhead() {
   if (s?.kind === 'audio' || s?.kind === 'overlay') {
     const item = s.kind === 'audio' ? p.audio.find((a) => a.id === s.id) : p.overlays.find((o) => o.id === s.id);
     if (item && t > item.start + 0.1 && t < item.start + item.duration - 0.1) {
-      const left = t - item.start, id = newId(s.kind === 'audio' ? 'aud' : 'ovl');
-      if (s.kind === 'audio') {
-        const a = item as AudioItem;
-        commit([{ op: 'audio.update', id: a.id, patch: { duration: left, fadeOut: 0 } }, { op: 'audio.add', item: { ...a, id, start: t, in: a.in + left, duration: a.duration - left, fadeIn: 0 } }]);
-      } else {
-        const o = item as Project['overlays'][number];
-        commit([{ op: 'overlay.update', id: o.id, patch: { duration: left, animOut: 'none' } }, { op: 'overlay.add', overlay: { ...o, ...(o.type === 'video' && { in: o.in + left * o.speed }), id, start: t, duration: o.duration - left, animIn: 'none', keys: shiftPoses(o, left) } }]);
-      }
-      select({ kind: s.kind, id });
+      const id = newId(s.kind === 'audio' ? 'aud' : 'ovl');
+      if (commit(s.kind === 'audio' ? splitAudioOps(item as AudioItem, t, id) : splitOverlayOps(item as Overlay, t, id))) select({ kind: s.kind, id });
       return;
     }
   }
@@ -129,7 +123,7 @@ export function shiftPoses(o: Pick<Overlay, 'keys' | 'x' | 'y' | 'rotation' | 'o
 export function removeSelection() {
   const s = selection();
   if (!s) return;
-  if (s.kind === 'clip') commit([{ op: 'clip.remove', id: s.id }]);
+  if (s.kind === 'clip' || isMulti()) removePicked();
   else if (s.kind === 'overlay') commit([{ op: 'overlay.remove', id: s.id }]);
   else if (s.kind === 'audio') commit([{ op: 'audio.remove', id: s.id }]);
   else if (s.kind === 'caption') commit([{ op: 'caption.remove', id: s.id }]);
@@ -145,6 +139,7 @@ export function removeSelection() {
 export function duplicateSelection() {
   const p = doc(), s = selection();
   if (!p || !s) return;
+  if (isMulti()) { duplicatePicked(); return; }
   if (s.kind === 'overlay' || s.kind === 'audio') {
     const list: { id: string; start: number; duration: number }[] = s.kind === 'overlay' ? p.overlays : p.audio;
     const item = list.find((x) => x.id === s.id);

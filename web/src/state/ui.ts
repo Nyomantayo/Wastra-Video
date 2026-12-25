@@ -2,7 +2,10 @@ import { create } from 'zustand';
 
 export type LeftTab = 'media' | 'text' | 'music' | 'voice' | 'background' | 'captions' | 'smart' | 'sound';
 export type VoiceMode = 'record' | 'type' | 'file';
-export type Dialog = 'export' | 'shortcuts' | 'agent' | 'storage' | 'youtube' | 'shorts' | 'autoedit' | 'photo' | 'viewer' | null;
+export type Dialog = 'export' | 'shortcuts' | 'agent' | 'storage' | 'youtube' | 'shorts' | 'autoedit' | 'photo' | 'viewer' | 'pastelook' | null;
+/** tinggi trek timeline */
+export type RowSize = 's' | 'm' | 'l';
+export type KeyStyle = 'wastra' | 'premiere';
 export interface Toast { id: number; tone: 'info' | 'success' | 'error'; text: string; action?: { label: string; run: () => void }; key?: string }
 
 interface Sizes { left: number; right: number; timeline: number }
@@ -10,6 +13,7 @@ const saved = <T>(key: string, fallback: T): T => {
   try { return { ...fallback, ...JSON.parse(localStorage.getItem(key) ?? '{}') }; } catch { return fallback; }
 };
 
+type TimelinePrefs = Pick<UiState, 'snap' | 'ripple' | 'rows' | 'keys'>;
 interface UiState {
   tab: LeftTab;
   dialog: Dialog;
@@ -17,6 +21,11 @@ interface UiState {
   /** piksel per detik di timeline */
   zoom: number;
   snap: boolean;
+  /** teks, suara, dan penanda ikut bergeser bersama klipnya */
+  ripple: boolean;
+  rows: RowSize;
+  /** gaya pintasan keyboard */
+  keys: KeyStyle;
   minimap: boolean;
   /** saat berhenti, tampilkan hasil render asli yang lebih tajam */
   sharp: boolean;
@@ -39,7 +48,7 @@ export const useUi = create<UiState>(() => ({
   dialog: null,
   sizes: saved<Sizes>('editor360.sizes', { left: 272, right: 296, timeline: Math.round(Math.min(350, Math.max(268, innerHeight * 0.32))) }),
   zoom: 40,
-  snap: true,
+  ...saved<TimelinePrefs>('editor360.timeline', { snap: true, ripple: true, rows: 'm', keys: 'wastra' }),
   ...saved('editor360.preview', { minimap: true, sharp: true }),
   toasts: [],
   armed: {},
@@ -62,6 +71,12 @@ export function setPreview(patch: Partial<Pick<UiState, 'minimap' | 'sharp'>>) {
   setUi(patch);
   const { minimap, sharp } = useUi.getState();
   try { localStorage.setItem('editor360.preview', JSON.stringify({ minimap, sharp })); } catch { /* penyimpanan penuh */ }
+}
+
+export function setTimeline(patch: Partial<TimelinePrefs>) {
+  setUi(patch);
+  const { snap, ripple, rows, keys } = useUi.getState();
+  try { localStorage.setItem('editor360.timeline', JSON.stringify({ snap, ripple, rows, keys })); } catch { /* penyimpanan penuh */ }
 }
 
 let seq = 0;
