@@ -17,7 +17,8 @@ assets/voices/
 assets/models/**/*.onnx
 assets/models/**/*.bin
 
-# Local notes and temporary files
+# Local settings, notes, and temporary files
+storage.json*
 PROGRESS.md
 .claude/
 .env*

@@ -1,11 +1,12 @@
 /** File LUT (.cube) milik pengguna dan tabel warna gabungan untuk FFmpeg. */
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join, relative } from 'node:path';
+import { basename, join } from 'node:path';
 import { bakeColor, parseCube, writeCube, type Lut } from '../../shared/color.ts';
 import type { ColorPlus } from '../../shared/project.ts';
 import { UserError } from './errors.ts';
-import { DIR, ROOT } from './paths.ts';
+import { filterPath } from './ffmpeg.ts';
+import { DIR } from './paths.ts';
 
 const cache = new Map<string, { at: number; lut: Lut }>();
 const clean = (name: string) => basename(name).replace(/[^\p{L}\p{N} ._()&+-]/gu, '').trim();
@@ -33,11 +34,11 @@ export function saveLut(name: string, data: Buffer): string {
   renameSync(`${file}.tmp`, file);
   return out;
 }
-/** Tabel warna gabungan sebuah klip sebagai file untuk filter lut3d (jalur relatif terhadap ROOT); null = warnanya tidak diubah. */
+/** Tabel warna gabungan sebuah klip sebagai file untuk filter lut3d (alamatnya siap dipakai di teks filter); null = warnanya tidak diubah. */
 export function colorFile(c: ColorPlus): string | null {
   const baked = bakeColor(c, c.lut ? readLut(c.lut.name) : null);
   if (!baked) return null;
   const text = writeCube(baked), file = join(DIR.render, 'img', `${createHash('sha1').update(text).digest('hex').slice(0, 20)}.cube`);
   if (!existsSync(file)) { writeFileSync(`${file}.tmp`, text); renameSync(`${file}.tmp`, file); }
-  return relative(ROOT, file).replace(/\\/g, '/');
+  return filterPath(file);
 }

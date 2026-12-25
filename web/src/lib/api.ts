@@ -7,6 +7,14 @@ export interface LibraryFile { path: string; name: string; size: number; kind: M
 export interface Health { ok: boolean; version: string; gpu: { opencl: boolean; nvenc: boolean; name: string }; disk: { freeBytes: number }; cacheBytes: number; mcpUrl: string }
 export interface ThumbInfo { count: number; cols: number; tileW: number; tileH: number; interval: number }
 export interface Peaks { rate: number; peaks: number[] }
+export interface StorageMove { to: string; stage: 'copy' | 'activate'; done: number; total: number }
+export interface StorageBrief { path: string; missing: boolean; moving: StorageMove | null; error: string | null }
+export interface StorageStatus extends StorageBrief {
+  defaultPath: string; locked: boolean; usedBytes: number; freeBytes: number;
+  drives: { root: string; freeBytes: number; totalBytes: number; suggest: string }[];
+  old: { path: string; bytes: number; exists: boolean }[];
+}
+export interface StorageTarget { path: string; state: 'empty' | 'existing' | 'same'; freeBytes: number; needBytes: number; projects: number }
 export interface ExportFile { file: string; path: string; url: string; size: number; createdAt: string }
 export interface Voices { ready: boolean; hint: string; voices: { id: string; label: string; lang: string; license?: string }[] }
 export type ConvertFormat = 'mp4-360-4k' | 'mp4-360-8k' | 'mov-prores-360' | 'mp4-flat-1080';
@@ -63,7 +71,16 @@ export const api = {
   cancelJob: (j: string) => call<unknown>('POST', `/jobs/${id(j)}/cancel`, {}),
   exports: () => call<ExportFile[]>('GET', '/exports'),
   clearCache: () => call<{ freed: number }>('POST', '/cache/clear', {}),
-  openFolder: (which: 'exports' | 'inbox') => call<unknown>('POST', '/open-folder', { which }),
+  openFolder: (which: 'exports' | 'inbox' | 'storage') => call<unknown>('POST', '/open-folder', { which }),
+
+  storage: () => call<StorageStatus>('GET', '/storage'),
+  /** Membuka jendela pilih folder Windows; null bila dibatalkan. */
+  pickFolder: () => call<{ path: string | null }>('POST', '/storage/pick', {}),
+  checkStorage: (path: string) => call<StorageTarget>('POST', '/storage/check', { path }),
+  moveStorage: (path: string) => call<StorageStatus>('POST', '/storage/move', { path }),
+  useStorage: (path: string) => call<StorageStatus>('POST', '/storage/use', { path }),
+  cancelStorageMove: () => call<unknown>('POST', '/storage/cancel', {}),
+  removeOldStorage: (path: string) => call<{ freed: number; kept: number }>('POST', '/storage/remove-old', { path }),
 
   voices: () => call<Voices>('GET', '/tts/voices'),
   tts: (o: { text: string; voice?: string; speed?: number }) => call<Media>('POST', '/tts', o),

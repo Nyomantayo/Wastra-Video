@@ -69,3 +69,14 @@ button.source:hover { background: var(--raised); }
   .start, .convert-grid { grid-template-columns: 1fr; }
   .start-convert { padding: 24px 0 0; border: 0; border-top: 1px solid var(--line); }
 }
+
+/* ---- penyimpanan ---- */
+.path { overflow-wrap: anywhere; user-select: text; font-weight: 600; }
+.place { display: flex; align-items: center; gap: 16px; padding: 2px 0 14px; border-bottom: 1px solid var(--line); }
+.place .path { display: block; margin-top: 3px; font-size: 15px; }
+.note { margin: 0; padding: 10px 12px; border-radius: var(--r); background: var(--raised); color: var(--text-2); line-height: 1.5; overflow-wrap: anywhere; }
+.note p { margin: 0; }
+.note .path { color: var(--text); }
+.note.bad { color: var(--text); box-shadow: inset 3px 0 var(--danger); }
+.place + .note, .note + .place { margin-top: 14px; }
+.option .grow + .hint { flex: none; align-self: center; }

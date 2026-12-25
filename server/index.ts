@@ -4,7 +4,6 @@ import { createWriteStream, existsSync, readdirSync, renameSync, statSync, unlin
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { basename, extname, join, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { pathToFileURL } from 'node:url';
 import type { OpInput } from '../shared/ops.ts';
 import { fontFile } from './lib/fonts.ts';
 import { library, importFile, resumeImports, SUPPORTED } from './media.ts';
@@ -15,7 +14,8 @@ import { publish, subscribe } from './lib/events.ts';
 import { gpu } from './lib/gpu.ts';
 import { cancelJob, listJobs } from './lib/jobs.ts';
 import { mediaFile } from './lib/mediadata.ts';
-import { DIR, DISK_RESERVE, freeBytes, ROOT } from './lib/paths.ts';
+import { DIR, DISK_RESERVE, freeBytes, ROOT, WORKSPACE, workspaceReady } from './lib/paths.ts';
+import { countWrites, guardStorage } from './lib/storage.ts';
 import * as store from './lib/store.ts';
 
 const PORT = Number(process.env.PORT || 3600), HOST = '127.0.0.1', BASE = `http://${HOST}:${PORT}`;
@@ -25,7 +25,7 @@ async function saveUpload(req: IncomingMessage, name: string): Promise<string> {
   const clean = basename(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(-120), ext = extname(clean).toLowerCase();
   if (!SUPPORTED.includes(ext)) throw new UserError(`Format ${ext || '(tanpa ekstensi)'} belum didukung. Yang bisa: ${SUPPORTED.join(' ')}`);
   const len = Number(req.headers['content-length'] ?? 0);
-  if (freeBytes() - len < DISK_RESERVE) throw new UserError('Ruang disk tidak cukup untuk mengunggah file ini. Untuk file di komputer ini, taruh di folder sc_video atau workspace/inbox agar tidak disalin.', 507);
+  if (freeBytes() - len < DISK_RESERVE) throw new UserError('Ruang disk tidak cukup untuk mengunggah file ini. Untuk file di komputer ini, buka lewat “Tambah media” agar tidak disalin, atau pindahkan tempat penyimpanan ke drive lain.', 507);
   let file = join(DIR.uploads, clean);
   for (let i = 2; existsSync(file); i++) file = join(DIR.uploads, `${clean.slice(0, -ext.length)} (${i})${ext}`);
   const part = `${file}.part`;
@@ -39,8 +39,8 @@ async function saveUpload(req: IncomingMessage, name: string): Promise<string> {
 
 // ---------- rute ----------
 on('GET', '/api/health', async () => ({
-  ok: true, version: '1.0.0', gpu: await gpu(), disk: { freeBytes: freeBytes() },
-  cacheBytes: readdirSync(DIR.render).reduce((s, f) => s + (statSync(join(DIR.render, f), { throwIfNoEntry: false })?.size ?? 0), 0), mcpUrl: `${BASE}/mcp`,
+  ok: true, version: '1.0.0', gpu: await gpu(), disk: { freeBytes: workspaceReady() ? freeBytes() : 0 },
+  cacheBytes: !workspaceReady() ? 0 : readdirSync(DIR.render).reduce((s, f) => s + (statSync(join(DIR.render, f), { throwIfNoEntry: false })?.size ?? 0), 0), mcpUrl: `${BASE}/mcp`,
 }));
 on('GET', '/api/events', ({ res }) => subscribe(res));
 /** Hanya menghapus potongan render sementara buatan aplikasi, dan hanya bila pengguna menekan tombolnya. */
@@ -63,7 +63,7 @@ on('POST', '/api/media/:id/rebuild', ({ p }) => {
   const m = store.getMedia(p[0]!);
   if (m.status === 'processing') throw new UserError('Media ini masih diproses', 409);
   if (listJobs().some((j) => j.status === 'running' || j.status === 'queued')) throw new UserError('Tunggu ekspor/konversi selesai dulu', 409);
-  return importFile(m.path, { name: m.name, transcript: m.transcript, force: true });
+  return importFile(m.path, { name: m.name, transcript: m.transcript, force: true, id: m.id });
 });
 on('PUT', '/api/media/upload', async ({ req, q }) => importFile(await saveUpload(req, q.get('name') ?? ''), { name: q.get('name')!, transcript: q.get('transcript') ?? undefined }));
 on('GET', '/api/media/:id', ({ p }) => store.getMedia(p[0]!));
@@ -125,10 +125,10 @@ on('POST', '/api/jobs/:id/cancel', ({ p }) => cancelJob(p[0]!));
 on('GET', '/api/exports', () => readdirSync(DIR.exports).filter((f) => /\.(mp4|mov|jpg)$/.test(f) && !f.includes('.part.')).map(exportInfo).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
 on('GET', '/api/exports/:file', ({ req, res, p, q }) => sendFile(req, res, join(DIR.exports, basename(p[0]!)), { download: q.has('download') }));
 on('POST', '/api/open-folder', async ({ req }) => {
-  const which = oneOf((await body(req)).which, ['exports', 'inbox'], 'which', 'exports');
-  if (process.platform !== 'win32') throw new UserError(`Buka folder ini secara manual: ${DIR[which]}`);
-  spawn('explorer.exe', [DIR[which]], { detached: true, stdio: 'ignore' }).unref();
-  return { path: DIR[which] };
+  const which = oneOf((await body(req)).which, ['exports', 'inbox', 'storage'], 'which', 'exports'), path = which === 'storage' ? WORKSPACE : DIR[which];
+  if (process.platform !== 'win32') throw new UserError(`Buka folder ini secara manual: ${path}`);
+  spawn('explorer.exe', [path], { detached: true, stdio: 'ignore' }).unref();
+  return { path };
 });
 
 const tts = () => import('./lib/tts.ts');
@@ -143,7 +143,7 @@ on('POST', '/api/tts', async ({ req }) => {
 });
 
 /** Fitur tambahan mendaftarkan rutenya sendiri lewat on() dari http.ts. */
-for (const f of readdirSync(join(ROOT, 'server/features')).filter((x) => x.endsWith('.ts')).sort()) await import(pathToFileURL(join(ROOT, 'server/features', f)).href);
+for (const f of readdirSync(join(ROOT, 'server/features')).filter((x) => x.endsWith('.ts')).sort()) await import(new URL(`./features/${f}`, import.meta.url).href);
 
 // ---------- server ----------
 /** Tolak halaman web lain yang mencoba memerintah editor lewat browser (CSRF / DNS rebinding). */
@@ -164,7 +164,8 @@ const server = createServer(async (req, res) => {
       const hit = routes.map(([m, re, h]) => ({ m, h, match: re.exec(path) })).filter((r) => r.match);
       const r = hit.find((x) => x.m === method);
       if (!r) throw new UserError(hit.length ? 'Metode tidak didukung' : `Alamat ${path} tidak ada`, hit.length ? 405 : 404);
-      const out = await r.h({ req, res, p: r.match!.slice(1).map(decodeURIComponent), q: url.searchParams });
+      guardStorage(method, path);
+      const out = await countWrites(method, path, () => r.h({ req, res, p: r.match!.slice(1).map(decodeURIComponent), q: url.searchParams }));
       if (!res.headersSent && !res.writableEnded && out !== undefined) json(res, out);
       return;
     }

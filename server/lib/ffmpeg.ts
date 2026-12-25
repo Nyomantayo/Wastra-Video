@@ -19,6 +19,8 @@ export interface RunOptions {
 }
 
 export class FfmpegError extends Error {}
+/** Alamat file di dalam teks filter. Titik dua drive, koma, dan kurung siku punya arti khusus di sana, di dua lapis pembacaan. */
+export const filterPath = (file: string) => file.replaceAll('\\', '/').replace(/[':]/g, '\\$&').replace(/[\\'[\],;]/g, '\\$&');
 
 function track(p: ChildProcess) {
   children.add(p);

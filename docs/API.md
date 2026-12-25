@@ -7,12 +7,12 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | Metode & path | Isi |
 |---|---|
 | `GET /api/health` | `{ ok, version, gpu: { opencl, nvenc, name }, disk: { freeBytes }, cacheBytes, mcpUrl }` |
-| `GET /api/events` | SSE. Event: `media` (Media), `media-removed` ({id}), `job` (Job), `project` ({project, origin, canUndo, canRedo}), `projects` (ringkasan[]) |
+| `GET /api/events` | SSE. Event: `media` (Media), `media-removed` ({id}), `job` (Job), `project` ({project, origin, canUndo, canRedo}), `projects` (ringkasan[]), `storage` ({path, missing, moving, error}) |
 
 ## Media
 | | |
 |---|---|
-| `GET /api/library` | File di `sc_video/` dan `workspace/inbox/` : `[{ path, name, size, kind, mediaId \| null }]` |
+| `GET /api/library` | File di `sc_video/` dan folder `inbox` : `[{ path, name, size, kind, mediaId \| null }]` |
 | `GET /api/media` | `Media[]` |
 | `POST /api/media/import` `{path}` | Pakai file di tempatnya (tanpa menyalin). Balas `Media` status `processing`; kemajuan lewat SSE `media`. |
 | `POST /api/media/pick` | Membuka jendela "Buka file" Windows dan mengimpor pilihannya di tempat. Baru membalas setelah jendela ditutup: `{ media: Media[], failed: [{path, error}] }`. |
@@ -20,7 +20,7 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | `POST /api/media/:id/freeze` `{t, stabilization?}` | Satu frame menjadi media gambar; rekaman 360 menjadi panorama 7680x3840 yang tetap bisa dilihat ke segala arah. Balas `Media`. |
 | `POST /api/media/:id/rebuild` | Siapkan ulang proxy & kalibrasi. |
 | `POST /api/cache/clear` | Hapus potongan render sementara buatan aplikasi (hanya atas permintaan pengguna). Balas `{freed}`. |
-| `PUT /api/media/upload?name=liburan.insv` body = byte mentah | Simpan ke `workspace/uploads/`, lalu impor. Query opsional `transcript`. Balas `Media`. |
+| `PUT /api/media/upload?name=liburan.insv` body = byte mentah | Simpan ke folder `uploads`, lalu impor. Query opsional `transcript`. Balas `Media`. |
 | `PATCH /api/media/:id` `{name}` | |
 | `DELETE /api/media/:id` | Hanya melepas dari daftar. File tidak pernah dihapus. 409 bila masih dipakai proyek. |
 | `GET /api/media/:id/proxy` | Untuk preview, mendukung Range. 360: MP4 equirect 2880x1440 TANPA stabilisasi, GOP pendek, dengan audio. Video: MP4 maks 1280 px. Gambar: JPG/PNG. Audio: M4A. |
@@ -38,15 +38,15 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | `POST /api/projects/:id/ops` `{ops: Op[], origin?}` | Atomik: semua berhasil atau tidak sama sekali. Satu panggilan = satu langkah undo. Balas `{project, canUndo, canRedo}` dan siarkan SSE `project` dengan `origin` yang sama. |
 | `POST /api/projects/:id/undo` / `redo` `{origin?}` | |
 | `POST /api/projects/:id/duplicate` | |
-| `DELETE /api/projects/:id` | Dipindah ke `workspace/trash/`, tidak dihapus. |
+| `DELETE /api/projects/:id` | Dipindah ke folder `trash`, tidak dihapus. |
 | `GET /api/projects/:id/frame?t=&w=&mode=flat\|360` | JPG satu frame hasil akhir (termasuk teks & background) pada waktu timeline t. `mode=360` = panorama penuh seperti yang diunggah ke YouTube 360. |
 
 ## Huruf dan LUT
 | Rute | Keterangan |
 |---|---|
-| `GET /api/fonts` | Semua keluarga huruf: bawaan, milik pengguna (`workspace/fonts/`), dan yang terpasang di komputer. |
+| `GET /api/fonts` | Semua keluarga huruf: bawaan, milik pengguna (folder `fonts`), dan yang terpasang di komputer. |
 | `PUT /api/fonts?name=` (isi file) | Tambah huruf TTF/OTF. |
-| `GET /api/luts` | `{ luts: string[] }`, nama file di `workspace/luts/` tanpa `.cube`. |
+| `GET /api/luts` | `{ luts: string[] }`, nama file di folder `luts` tanpa `.cube`. |
 | `GET /api/luts/:name` | Isi file `.cube`. |
 | `PUT /api/luts?name=` (isi file) | Tambah LUT; ditolak bila bukan `.cube` yang benar. |
 
@@ -57,7 +57,20 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | `POST /api/convert` `{ mediaId, format, stabilization }` | format: `mp4-360-4k` (H.264 3840x1920), `mp4-360-8k` (H.265 7680x3840), `mov-prores-360` (ProRes 422 3840x1920), `mp4-flat-1080` (H.264 1920x1080 pandangan lurus). Balas `Job`. |
 | `GET /api/jobs` , `POST /api/jobs/:id/cancel` | |
 | `GET /api/exports` | `[{ file, path, url, size, createdAt }]`; unduh lewat `GET /api/exports/:file` (Range; `?download=1` memaksa unduh) |
-| `POST /api/open-folder` `{which: 'exports'\|'inbox'}` | Membuka folder di Explorer. |
+| `POST /api/open-folder` `{which: 'exports'\|'inbox'\|'storage'}` | Membuka folder di Explorer. |
+
+## Tempat penyimpanan
+Bawaannya folder `workspace/` di dalam folder aplikasi. Lokasi lain dicatat di `storage.json`, atau dipaksa lewat variabel `EDITOR_WORKSPACE`. Selama pemindahan, permintaan selain GET dijawab 409. Bila foldernya tidak ditemukan (mis. drive dicabut), alamat selain `/api/storage`, `/api/health`, dan `/api/events` dijawab 503.
+
+| | |
+|---|---|
+| `GET /api/storage` | `{ path, missing, moving: { to, stage, done, total } \| null, error, defaultPath, locked, usedBytes, freeBytes, drives: [{ root, freeBytes, totalBytes, suggest }], old: [{ path, bytes, exists }] }` |
+| `POST /api/storage/check` `{path}` | Memeriksa folder tanpa menulis apa pun: `{ path, state: 'empty'\|'existing'\|'same', freeBytes, needBytes, projects }`. `path` balasan bisa berbeda, mis. `D:\` menjadi `D:\Wastra Video`. |
+| `POST /api/storage/move` `{path}` | Menyalin semua data ke folder kosong, mencocokkan isinya, lalu memakainya. Kemajuan lewat event `storage`. Data lama tidak dihapus. |
+| `POST /api/storage/use` `{path}` | Memakai folder yang sudah berisi data Wastra Video, tanpa menyalin. |
+| `POST /api/storage/cancel` | Membatalkan pemindahan. Yang sudah tersalin dibersihkan. |
+| `POST /api/storage/remove-old` `{path}` | Menghapus salinan lama setelah pindah, hanya file yang tidak berubah sejak disalin. Balas `{ freed, kept }`. |
+| `POST /api/storage/pick` | Jendela pilih folder Windows. Balas `{ path }`, null bila dibatalkan. |
 
 ## Suara (TTS lokal)
 | | |

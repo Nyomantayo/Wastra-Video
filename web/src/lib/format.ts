@@ -18,7 +18,7 @@ export function timecode(sec: number, fps: number): string {
 export function bytes(n: number): string {
   if (n >= 1e9) return `${(n / 1e9).toFixed(1).replace('.', ',')} GB`;
   if (n >= 1e6) return `${Math.round(n / 1e6)} MB`;
-  return `${Math.max(1, Math.round(n / 1e3))} KB`;
+  return `${n > 0 ? Math.max(1, Math.round(n / 1e3)) : 0} KB`;
 }
 export function ago(iso: string): string {
   const s = (Date.now() - Date.parse(iso)) / 1000;

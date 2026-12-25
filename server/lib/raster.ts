@@ -1,6 +1,6 @@
 /** Gambar pembantu (teks, gradasi, topeng sudut membulat) yang dibuat dengan Skia. */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { captionWords, wordTimes } from '../../shared/layers.ts';
@@ -9,11 +9,10 @@ import { drawCaption, drawText, measureText, type TextContext } from '../../shar
 import { useFont } from './fonts.ts';
 import { DIR, RENDER_VERSION } from './paths.ts';
 
-const dir = join(DIR.render, 'img');
-mkdirSync(dir, { recursive: true });
+const dir = () => join(DIR.render, 'img');
 
 async function cached(key: unknown, make: () => Promise<Buffer> | Buffer): Promise<string> {
-  const file = join(dir, `${createHash('sha1').update(JSON.stringify([RENDER_VERSION, key])).digest('hex').slice(0, 20)}.png`);
+  const file = join(dir(), `${createHash('sha1').update(JSON.stringify([RENDER_VERSION, key])).digest('hex').slice(0, 20)}.png`);
   if (!existsSync(file)) { writeFileSync(`${file}.tmp`, await make()); renameSync(`${file}.tmp`, file); }
   return file;
 }
@@ -21,7 +20,7 @@ async function cached(key: unknown, make: () => Promise<Buffer> | Buffer): Promi
 const even = (v: number) => Math.max(2, Math.ceil(v / 2) * 2);
 /** Simpan teks bantu untuk FFmpeg (susunan filter, daftar gambar); isi yang sama memakai file yang sama. */
 export function scriptFile(text: string): string {
-  const file = join(dir, `${createHash('sha1').update(text).digest('hex').slice(0, 20)}.txt`);
+  const file = join(dir(), `${createHash('sha1').update(text).digest('hex').slice(0, 20)}.txt`);
   if (!existsSync(file)) { writeFileSync(`${file}.tmp`, text); renameSync(`${file}.tmp`, file); }
   return file;
 }
