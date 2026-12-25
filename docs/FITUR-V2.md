@@ -49,7 +49,8 @@ Aturan umum
 | `GET /api/projects/:id/frame` | tambah `t`, `w` seperti biasa; memuat semua fitur v2 | JPG |
 
 ## Warna lanjutan, efek, zoom, dan titik gerak
-- `clip.color` (`shared/color.ts`): LUT, satu warna, roda, kurva, dengan urutan itu, dijadikan satu tabel 33x33x33 oleh `bakeColor()`. Preview memakainya sebagai tekstur 3D, ekspor lewat `lut3d`. Jangan menghitung warna ini di tempat lain.
+- Warna sebagian (`shared/mask.ts`), grup, dan warna seluruh video (`toningOf()` di `shared/color.ts`) dihitung sesudah `clip.color`. Ekspor mengerjakan semuanya dalam satu langkah kernel dengan angka pecahan dan dither halus (`server/lib/grading.ts`); preview memakai shader kembarannya (`TONE_FS`). Rekaman log diubah lebih dulu memakai rumus resmi kameranya (`shared/log.ts`).
+- `clip.color` (`shared/color.ts`): LUT, satu warna, roda, kurva, dengan urutan itu, dijadikan satu tabel 33x33x33 oleh `bakeColor()`. Preview memakainya sebagai tekstur 3D, ekspor di dalam kernel yang sama dengan warna dasar. Jangan menghitung warna ini di tempat lain.
 - `clip.fx` dan transisi baru: `server/kernel/effects.cl` dan `FX_FS`/`MIX_FS` di `web/src/engine/shaders.ts` harus memakai rumus, jumlah sampel, dan benih acak yang sama. Di mode 360 semuanya dihitung di permukaan bola.
 - Urutan per klip: `grade` -> `fx` -> `color` -> denoise -> pertajam.
 - Video dan foto biasa memakai `clip.camera`: `yaw`/`pitch` = persen dari tengah gambar, `fov` = persen gambar yang terlihat, `roll` = kemiringan. `flatView()` menjaga tepi kosong tidak pernah terlihat.

@@ -9,6 +9,7 @@ import { setUi, useUi } from '../state/ui.ts';
 import { Button, Spinner } from '../ui/kit.tsx';
 import { PasteLookDialog } from './arrange/PasteLookDialog.tsx';
 import { CaptionsPanel } from './captions/CaptionsPanel.tsx';
+import { BoardDialog } from './color/Board.tsx';
 import { PhotoDialog } from './photo/PhotoDialog.tsx';
 import { ShortsDialog } from './shorts/ShortsDialog.tsx';
 import { AutoEditDialog } from './smart/AutoEditDialog.tsx';
@@ -31,6 +32,7 @@ export function FeatureDialogs() {
   if (dialog === 'shorts') return <ShortsDialog onClose={close} />;
   if (dialog === 'autoedit') return <AutoEditDialog onClose={close} />;
   if (dialog === 'photo') return <PhotoDialog onClose={close} />;
+  if (dialog === 'board') return <BoardDialog onClose={close} />;
   if (dialog === 'pastelook') return <PasteLookDialog onClose={close} />;
   if (dialog === 'viewer') return <ViewerDialog onClose={close} />;
   return null;

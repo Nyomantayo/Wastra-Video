@@ -14,6 +14,7 @@ import { commit, setDraft, useEditor, type Selection } from '../state/editor.ts'
 import { useUi } from '../state/ui.ts';
 import { viewAt } from '../preview/look.ts';
 import { IconButton, Section, Segmented, Slider, TextField } from '../ui/kit.tsx';
+import { MaskSection } from '../features/color/MaskSection.tsx';
 import { CensorSection } from './CensorSection.tsx';
 import { changeClip } from './change.ts';
 import { ApplyAll, ColorSection } from './ColorSection.tsx';
@@ -41,7 +42,8 @@ export function ClipInspector({ clip, focus }: { clip: Clip; focus: NonNullable<
         : <SpeedSection p={placed} media={media} />}
       {media && !media.is360 && !image && <SteadySection clip={clip} media={media} />}
       {media && !media.is360 && <OpticsSection clip={clip} />}
-      <ColorSection clip={clip} />
+      <ColorSection clip={clip} media={media} />
+      <MaskSection p={placed} />
       <ColorPlusSection clip={clip} />
       <FxSection clip={clip} />
       <CensorSection p={placed} is360={!!media?.is360} />

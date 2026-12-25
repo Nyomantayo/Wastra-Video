@@ -11,10 +11,10 @@ import { z } from 'zod';
 import { cameraAt, type CameraState } from '../shared/camera.ts';
 import { clamp } from '../shared/math.ts';
 import { applyOps, OpError, type OpInput } from '../shared/ops.ts';
-import { AUDIO_ENHANCE, Background, CANVAS_PRESETS, CAPTION_STYLES, Clip, Grade, LOOKS, MAX_CENSOR, OVERLAY_ANIMS, TextOverlay, TRACKS, TRANSITIONS, type AudioItem, type CanvasPreset, type Censor, type Job, type Media, type Project, type Track, type TrackId } from '../shared/project.ts';
+import { AUDIO_ENHANCE, Background, CANVAS_PRESETS, CAPTION_STYLES, Clip, Grade, LOGS, LOOKS, Mask, MAX_CENSOR, MAX_MASK, OVERLAY_ANIMS, TextOverlay, TRACKS, TRANSITIONS, type AudioItem, type CanvasPreset, type Censor, type Job, type LogKind, type Media, type Project, type Track, type TrackId } from '../shared/project.ts';
 import { slowFactor } from '../shared/derive.ts';
 import { speedKeys, SPEED_PRESETS, type SpeedPresetId } from '../shared/speed.ts';
-import { clipsAt, layoutClips, projectDuration, sourceAt, toSourceTime, toTimelineTime, type PlacedClip } from '../shared/timeline.ts';
+import { clipsAt, layoutClips, pointAt, projectDuration, sourceAt, toSourceTime, toTimelineTime, type PlacedClip } from '../shared/timeline.ts';
 import { BUILTIN_FONTS } from '../shared/fonts.ts';
 import { PAUSE, planCuts, wordsOnTimeline, type MediaSpeech, type Scene } from '../shared/speech.ts';
 import { roomToFollow, thin, typicalSize } from '../web/src/features/smart/path.ts';
@@ -23,7 +23,7 @@ import { GUIDE, INSTRUCTIONS, scenarioPrompt } from './mcp/guide.ts';
 import {
   anchor, bare, CameraSpec, cameraKeys, captionOps, captionsOf, clock, describe, diagnose, findScene, fitClip, LEAD, moveCaption, newId, PlainCamera, r2, resolveView, rippled, short, stretchCamera, TEXT_POSITIONS, TEXT_STYLES, ToolError, View, withRipple, type MediaMap,
 } from './mcp/scenario.ts';
-import { ColorSpec, colorPatch, FxSpec, motionInput, motionKeys, shiftMotion, zoomKeys, ZoomSpec } from './mcp/looks.ts';
+import { areaInput, areaPatch, areaText, ColorSpec, colorPatch, diluted, FxSpec, LayerSpec, layerPatch, motionInput, motionKeys, shiftMotion, zoomKeys, ZoomSpec } from './mcp/looks.ts';
 import { MAX_SIDE, plan, sheet, textBox, type Tile, type Wave } from './mcp/sheet.ts';
 
 type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>;
@@ -100,7 +100,7 @@ const sceneLook = {
   x: z.number().min(-1).max(1).optional().describe('shift of a scaled-down frame, fraction of width'),
   y: z.number().min(-1).max(1).optional(),
   radius: z.number().min(0).max(0.5).optional().describe('rounded corners'),
-  filter: z.enum(FILTERS).optional().describe('ready-made colour look: auto = measured from this footage, asli = original, cerah = bright, sinematik, hangat = warm, dingin = cool, tropis = vivid, film = faded, hitamputih = black & white, malam = rescue dark footage, tealorange = teal shadows and warm skin, senja = sunset, pastel = soft, neon = vivid night'),
+  filter: z.enum(FILTERS).optional().describe('ready-made colour look: auto = measured from this footage, asli = original, cerah = bright, sinematik, hangat = warm, dingin = cool, tropis = vivid, film = faded, hitamputih = black & white, malam = rescue dark footage, tealorange = teal shadows and warm skin, senja = sunset, pastel = soft, neon = vivid night; the other names are Indonesian moods (pantai = beach, hutan = forest, kopi = coffee, ...). For one look over the whole video use update_project look'),
   color: ColorSpec.optional(), fx: FxSpec.optional(),
   grade: z.strictObject(Object.fromEntries(Object.entries(Grade.shape).map(([k, v]) => [k, v.unwrap().meta({ description: undefined })])) as unknown as { [K in keyof Grade]: z.ZodNumber }).partial().optional().describe('fine colour control, on top of filter: exposure 0.2-3 (1 = unchanged), contrast 0.5-2 and saturation 0-2 (1 = unchanged); temperature (+ warmer), tint, highlights (- saves a bright sky), shadows (+ opens dark parts) all -1..1; fade, vignette, sharpness 0..1'),
 };
@@ -252,8 +252,8 @@ export function createMcpServer(baseUrl: string): McpServer {
     const own = defined(a.grade ?? {}), extra = colorPatch(a.filter, a.color);
     if (a.color?.lut) { const { luts } = await api.json<{ luts: string[] }>('GET', '/api/luts'); if (!luts.includes(a.color.lut.name)) throw new ToolError(`There is no LUT "${a.color.lut.name}". ${luts.length ? `Available: ${luts.join(', ')}` : 'The user has not added any yet: in the editor, Warna lanjutan > LUT > Tambah file .cube'}.`); }
     if (!a.filter) return { ...(a.grade ? { grade: own } : {}), ...extra };
-    const base = a.filter === 'auto' ? (await api.json<{ grade: Grade }>('POST', `/api/media/${m.id}/auto-grade`, { t: m.kind === 'image' ? 0 : t, yaw: m.is360 ? cam.yaw : 0, pitch: m.is360 ? cam.pitch : 0, fov: clamp(cam.fov, 10, 150) })).grade : LOOKS[a.filter]!.grade;
-    return { grade: { ...Grade.parse({}), ...base, ...own }, ...extra };
+    const auto = a.filter === 'auto' ? await api.json<{ grade: Grade; color: { white: [number, number, number] | null } }>('POST', `/api/media/${m.id}/auto-grade`, { t: m.kind === 'image' ? 0 : t, yaw: m.is360 ? cam.yaw : 0, pitch: m.is360 ? cam.pitch : 0, fov: clamp(cam.fov, 10, 150) }) : null, base = auto?.grade ?? LOOKS[a.filter]!.grade;
+    return { grade: { ...Grade.parse({}), ...base, ...own }, ...(auto ? { color: { ...extra.color, ...auto.color } } : extra) };
   }
   const jobResult = (j: Job, pre = '') => say(`${pre}${jobLine(j)}${finished(j) ? '' : `\nStill working. Call check_jobs {"id":"${j.id}","wait_seconds":45} to keep waiting.`}`, jobData(j));
 
@@ -494,14 +494,16 @@ export function createMcpServer(baseUrl: string): McpServer {
 
   tool('update_scene', {
     title: 'Ubah scene', kind: 'change',
-    input: { project_id: projectId, scene_id: sceneId, name: z.string().max(200).optional(), note: z.string().max(2000).optional(), in: sec.optional().describe('new source start'), out: sec.optional().describe('new source end'), transition: TransitionIn.optional(), zoom: ZoomSpec.optional(), speedPreset: z.enum(Object.keys(SPEED_PRESETS) as [SpeedPresetId, ...SpeedPresetId[]]).optional().describe('ready-made speed ramp over the whole scene: hero = rush, slow at the key moment, rush; bullet = sudden very slow middle; montage = fast and slow in turns; jump, flashIn, flashOut, slowMid, slowEnd. Instead of speed or speedCurve'), ...sceneLook, ripple },
+    input: { project_id: projectId, scene_id: sceneId, name: z.string().max(200).optional(), note: z.string().max(2000).optional(), in: sec.optional().describe('new source start'), out: sec.optional().describe('new source end'), transition: TransitionIn.optional(), zoom: ZoomSpec.optional(), speedPreset: z.enum(Object.keys(SPEED_PRESETS) as [SpeedPresetId, ...SpeedPresetId[]]).optional().describe('ready-made speed ramp over the whole scene: hero = rush, slow at the key moment, rush; bullet = sudden very slow middle; montage = fast and slow in turns; jump, flashIn, flashOut, slowMid, slowEnd. Instead of speed or speedCurve'), ...sceneLook, footage: z.enum(['normal', ...Object.keys(LOGS)] as [string, ...string[]]).optional().describe('how the camera recorded it: flat, pale log footage needs its profile so the colours become normal. Applies to EVERY scene from the same file; usually detected at import'), ripple },
     description: 'Change one scene: trim (in/out in source seconds), name, speed or speed ramp, sound volume and cleanup, colour, effects, transition, framing, and the zoom of normal video and photos. Only the fields you give change. For the camera direction of 360 footage use set_camera; for order, splitting or removing use arrange_scene.',
   }, async (a) => {
-    const { project: p, media } = await load(a.project_id), s = findScene(p, a.scene_id), { project_id: _p, scene_id: _s, ripple: rip, filter, grade, color, zoom, speedPreset, ...patch } = a, m = await getMedia(s.clip.mediaId, media), mid = clamp((s.clip.in + s.clip.out) / 2, a.in ?? 0, a.out ?? Infinity);
+    const { project: p, media } = await load(a.project_id), s = findScene(p, a.scene_id), { project_id: _p, scene_id: _s, ripple: rip, filter, grade, color, zoom, speedPreset, footage, ...patch } = a, m = await getMedia(s.clip.mediaId, media), mid = clamp((s.clip.in + s.clip.out) / 2, a.in ?? 0, a.out ?? Infinity);
     if (m.is360 && (a.steady || a.optics)) throw new ToolError(`Scene ${s.index + 1} is 360 footage: use stabilization (lock, follow) instead of steady, and set_camera (lens) instead of optics.`);
     if (speedPreset) { if (m.kind === 'image') throw new ToolError('A photo has no speed.'); if (a.speed !== undefined || a.speedCurve) throw new ToolError('Give speedPreset, speed or speedCurve, not several of them.'); a.speedCurve = patch.speedCurve = speedKeys({ in: a.in ?? s.clip.in, out: Math.min(a.out ?? s.clip.out, m.duration || Infinity) }, SPEED_PRESETS[speedPreset].points); }
     const change = { ...defined(patch), ...(a.speed !== undefined && !a.speedCurve ? { speedCurve: [] } : {}), ...(await gradeFor({ filter, grade, color }, m, mid, cameraAt(s.clip.camera, mid))) };
     if (zoom && m.is360) throw new ToolError(`Scene ${s.index + 1} is 360 footage; use set_camera (fov) instead of zoom.`);
+    if (footage && (footage === 'normal' ? undefined : footage) !== m.log) await api.json('PATCH', `/api/media/${m.id}`, { log: footage === 'normal' ? null : footage });
+    if (footage && !Object.keys(change).length && !zoom) return say(`Every scene from ${m.name} is now read as ${footage === 'normal' ? 'normal footage' : LOGS[footage as LogKind]}. Check the colours with check_frames.`);
     if (!Object.keys(change).length && !zoom) throw new ToolError('Nothing to change: give at least one field, e.g. out, volume or filter.');
     const from = a.in ?? s.clip.in, to = m.kind === 'image' ? a.out ?? s.clip.out : Math.min(a.out ?? s.clip.out, m.duration || Infinity), camera = zoom ? zoomKeys(zoom, from, to, { speed: a.speed ?? s.clip.speed, speedCurve: a.speedCurve ?? (a.speed === undefined ? s.clip.speedCurve : []) }) : stretchCamera(s.clip, from, to);
     return (await commit(p, media, [{ op: 'clip.update', id: s.clip.id, patch: { ...change, ...(camera ? { camera } : {}) } }], { note: `Scene ${s.index + 1} updated.${camera && !zoom ? ' Its camera move was stretched to the new length.' : ''}`, ripple: rip })).result;
@@ -814,6 +816,52 @@ export function createMcpServer(baseUrl: string): McpServer {
     return show(f.jpeg, `${note} Censors now: ${censors.map((x) => `${x.id} "${x.name}" size ${r2(x.size)}`).join(', ') || 'none'}.\n${f.text}`);
   });
 
+  tool('color_area', {
+    title: 'Warna sebagian', kind: 'change',
+    input: {
+      project_id: projectId, scene_id: sceneId, action: z.enum(['add', 'update', 'remove']), area_id: z.string().optional().describe('update/remove: which area; ids are in get_project'), ...areaInput,
+      from: sec.nullable().optional().describe('SOURCE time it starts; null or left out = the whole scene'), to: sec.nullable().optional(),
+      follow: z.boolean().default(false).describe('ellipse and box: track the thing that is inside the area at time `t` and keep the area on it'), t: sec.optional().describe('follow: SOURCE time where yaw, pitch and width fit the thing tightly'), wait_seconds: wait.default(45), job_id: z.string().optional().describe('follow: the job of an earlier call that ran out of time'),
+    },
+    description: 'Change the colour of one part of the picture only: a darker, bluer sky (shape line), a brighter face (ellipse with follow), one colour everywhere (shape all with only_color). On 360 footage the area stays on its world direction. Read positions from look_at_media or look_through_camera. At most 6 per scene; they are applied in order.',
+  }, async (a, extra) => {
+    const { project: p, media } = await load(a.project_id), s = findScene(p, a.scene_id), c = s.clip, m = await getMedia(c.mediaId, media), old = c.masks.find((x) => x.id === a.area_id), names = c.masks.map(areaText).join(', ') || 'none';
+    if (a.action !== 'add' && !old) throw new ToolError(`Scene ${s.index + 1} has no colour area "${a.area_id ?? ''}". Its areas: ${names}.`);
+    if (a.action === 'add' && c.masks.length >= MAX_MASK) throw new ToolError(`A scene can hold at most ${MAX_MASK} colour areas. Its areas: ${names}.`);
+    if (a.action === 'add' && !a.grade && !a.hue) throw new ToolError('add needs grade or hue: what should change in the area, e.g. "grade":{"exposure":1.3}.');
+    const patch = { ...areaPatch(a, old), ...(a.from === undefined ? {} : { from: a.from }), ...(a.to === undefined ? {} : { to: a.to }) }, id = old?.id ?? newId('area');
+    let next = Mask.parse({ ...old, ...patch, id }), note = a.action === 'remove' ? `Colour area ${id} removed.` : `Colour area ${id} ${a.action === 'add' ? 'added to' : 'changed in'} scene ${s.index + 1}.`;
+    if (a.follow && a.action !== 'remove') {
+      if (m.kind === 'image' || (next.shape !== 'ellipse' && next.shape !== 'box')) throw new ToolError('follow works for an ellipse or box on video.');
+      const at = clamp(a.t ?? next.keys[0]!.t, c.in, c.out), spot = pointAt(next.keys, at), job = a.job_id ? await findJob(a.job_id) : await api.json<Job>('POST', `/api/media/${m.id}/track`, { t: at, yaw: spot.yaw, pitch: spot.pitch, size: clamp(Math.min(next.width, next.height), 0.5, 120), from: c.in, to: c.out, stabilization: c.stabilization }), r = await analysis<Tracked>(job, a.wait_seconds, extra);
+      if (!r) return later(job, 'color_area');
+      if (r.keys.length < 2) throw new ToolError('The thing inside the area could not be followed. Make the area fit tightly around it, at a moment where it is clearly visible.');
+      next = { ...next, keys: thin([...r.keys].sort((x, y) => x.t - y.t), 0.25).slice(0, 5000) }; note += ` It follows the thing inside it (${next.keys.length} points).`;
+    }
+    const masks = a.action === 'remove' ? c.masks.filter((x) => x !== old) : old ? c.masks.map((x) => (x === old ? next : x)) : [...c.masks, next];
+    const { project } = await commit(p, media, [{ op: 'clip.update', id: c.id, patch: { masks } }]), f = await framesOf(project, media, spots(findScene(project, c.id), project, 3), 900);
+    return show(f.jpeg, `${note} Areas now: ${masks.map(areaText).join(', ') || 'none'}.\n${f.text}`);
+  });
+
+  tool('match_colors', {
+    title: 'Samakan warna', kind: 'change',
+    input: {
+      project_id: projectId, like_scene: sceneId.optional().describe('the scene whose colours are right (its id)'), like_media: z.string().optional().describe('instead of like_scene: a photo or video with the mood to copy'),
+      scene_ids: z.array(z.string()).max(500).optional().describe('scenes to change; default all others'), strength: z.number().min(0).max(1).default(1),
+      copy: z.boolean().default(false).describe('true = copy the settings of like_scene as they are, for footage from the same camera and light; false = measure and match'),
+    },
+    description: 'Make scenes look as if they were filmed in the same light: brightness, contrast and colour cast are measured and matched to a reference, skin is protected. The result is ordinary colour settings (it replaces the filter, grade and wheels of those scenes, not their LUT, colour areas or effects). Good order: fix one scene, match the others, then one look for everything with update_project look.',
+  }, async (a) => {
+    const { project: p, media } = await load(a.project_id), goal = a.like_scene ? findScene(p, a.like_scene) : null;
+    if (!goal === !a.like_media) throw new ToolError('Give either like_scene or like_media.');
+    if (a.copy && !goal) throw new ToolError('copy needs like_scene.');
+    const ids = (a.scene_ids?.map((x) => findScene(p, x).clip.id) ?? p.clips.map((c) => c.id)).filter((x) => x !== goal?.clip.id);
+    if (!ids.length) throw new ToolError('There is no other scene to change.');
+    const looks = a.copy ? ids.map((id) => ({ id, ...diluted(goal!.clip, a.strength) })) : (await api.json<{ clips: { id: string; grade: Grade; color: Clip['color'] }[] }>('POST', `/api/projects/${encodeURIComponent(p.id)}/match-color`, { clipIds: ids, strength: a.strength, ...(goal ? { clipId: goal.clip.id } : { mediaId: a.like_media }) })).clips;
+    const { project } = await commit(p, media, looks.map(({ id, grade, color }) => ({ op: 'clip.update', id, patch: { grade, color } }))), all = layoutClips(project.clips).filter((x) => ids.includes(x.clip.id) || x.clip.id === goal?.clip.id).slice(0, 9), f = await framesOf(project, media, all.map((x) => (x.start + x.end) / 2), 1100);
+    return show(f.jpeg, `${looks.length} scene(s) matched${goal ? ` to scene ${goal.index + 1}` : ''}. Compare them below; lower strength when it is too much.\n${f.text}`);
+  });
+
   tool('set_captions', {
     title: 'Teks otomatis', kind: 'change',
     input: {
@@ -993,15 +1041,16 @@ export function createMcpServer(baseUrl: string): McpServer {
       ducking: z.strictObject({ enabled: z.boolean().optional(), amount: z.number().min(0).max(1).optional() }).optional().describe('lower music and clip sound while a voice over speaks; amount 0-1, default 0.7'),
       output: z.enum(['flat', '360']).optional().describe('360 = a video for YouTube 360 where viewers look around by themselves; flat = normal video (default). Decides what export_project and youtube_package do by default'),
       loudness: z.enum(['youtube', 'off']).optional().describe('youtube (default) = match the final volume to YouTube, -14 LUFS'),
+      look: LayerSpec.optional(),
       tracks: z.partialRecord(z.enum(TRACKS), z.strictObject({ muted: z.boolean().optional(), solo: z.boolean().optional(), hidden: z.boolean().optional(), locked: z.boolean().optional() })).optional().describe('whole tracks: {"music":{"muted":true}}. muted/solo = sound, hidden = picture (overlay = texts, images and small videos; video = the scenes), locked = protected from edits. Applies to preview and export'),
       marked_range: z.strictObject({ from: z.number().min(0), to: z.number().positive() }).nullable().optional().describe('in and out point on the timeline ruler, TIMELINE seconds; null = clear. export_project {"part":"marked"} exports just this'),
     },
-    description: 'Change settings of the whole project: name, canvas shape, frame rate, background, automatic volume ducking, normal or 360 output, loudness, tracks (mute, solo, hide, lock), marked part. After switching between landscape and portrait, check aim and texts with check_frames.',
+    description: 'Change settings of the whole project: name, canvas shape, frame rate, background, automatic volume ducking, normal or 360 output, one colour look for the whole video, loudness, tracks (mute, solo, hide, lock), marked part. After switching between landscape and portrait, check aim and texts with check_frames.',
   }, async (a) => {
     const { project: p, media } = await load(a.project_id), size = a.preset && CANVAS_PRESETS[a.preset];
     const canvas = defined({ ...(size ? { width: size.width, height: size.height } : {}), fps: a.fps, background: a.background });
-    const op = defined({ name: a.name, output: a.output, loudness: a.loudness, ducking: a.ducking && defined(a.ducking), canvas: Object.keys(canvas).length ? canvas : undefined, range: a.marked_range }), tracks = Object.entries(a.tracks ?? {}) as [TrackId, Partial<Track>][];
-    if (!Object.keys(op).length && !tracks.length) throw new ToolError('Nothing to change: give name, preset, fps, background, ducking, output, loudness, tracks or marked_range.');
+    const op = defined({ name: a.name, output: a.output, loudness: a.loudness, ducking: a.ducking && defined(a.ducking), canvas: Object.keys(canvas).length ? canvas : undefined, range: a.marked_range, master: a.look && layerPatch(a.look) }), tracks = Object.entries(a.tracks ?? {}) as [TrackId, Partial<Track>][];
+    if (!Object.keys(op).length && !tracks.length) throw new ToolError('Nothing to change: give name, preset, fps, background, ducking, output, look, loudness, tracks or marked_range.');
     const ops: OpInput[] = [...(Object.keys(op).length ? [{ op: 'project.update', ...op } as OpInput] : []), ...tracks.map(([track, patch]): OpInput => ({ op: 'track.update', track, patch: defined(patch) }))], settings = ops.length;
     // Bentuk layar berubah: geser teks yang tadinya utuh supaya tidak terpotong tepi.
     if (size) for (const o of p.overlays) if (o.type === 'text') {
@@ -1035,13 +1084,13 @@ export function createMcpServer(baseUrl: string): McpServer {
     input: {
       project_id: projectId, quality: z.enum(['high', 'medium', 'small']).default('high'), mode: z.enum(['flat', '360']).optional().describe('default: the project output setting. flat = normal video as edited. 360 = full panorama with 360 metadata for YouTube; the viewer looks around, so camera moves are ignored and only the opening yaw of each scene counts (it becomes the front)'),
       scale: z.union([z.literal(0.5), z.literal(1), z.literal(2)]).default(1).describe('flat only: 0.5 = quick draft'), width: z.union([z.literal(3840), z.literal(5760), z.literal(7680)]).optional().describe('360 only: panorama width; default 3840. 5760 looks clearly sharper on YouTube 360 and takes longer'),
-      part: z.union([z.literal('marked'), z.strictObject({ from: z.number().min(0), to: z.number().positive() })]).optional().describe('only this piece of the timeline, e.g. to try a section: {"from":12,"to":20} in TIMELINE seconds, or "marked" = the in and out point the user set. Already rendered parts are reused'), wait_seconds: wait,
+      part: z.union([z.literal('marked'), z.strictObject({ from: z.number().min(0), to: z.number().positive() })]).optional().describe('only this piece of the timeline, e.g. to try a section: {"from":12,"to":20} in TIMELINE seconds, or "marked" = the in and out point the user set. Already rendered parts are reused'), ten_bit: z.boolean().default(false).describe('10-bit HEVC: smoother skies, for a file that will be edited again; some phones and older apps cannot play it'), wait_seconds: wait,
     },
     description: 'Render the project to an MP4 in the exports folder. Runs as a job: returns the file path when finished in time, otherwise a job id for check_jobs. Never overwrites earlier exports.',
   }, async (a, extra) => {
     const { project, media } = await load(a.project_id), w = diagnose(project, media);
     if (!project.clips.length) throw new ToolError('The project has no scenes to export.');
-    const j = await api.json<Job>('POST', `/api/projects/${encodeURIComponent(a.project_id)}/export`, { quality: a.quality, scale: a.scale, ...(a.mode ? { mode: a.mode } : {}), ...(a.width ? { width: a.width } : {}), ...(a.part ? { range: a.part } : {}) });
+    const j = await api.json<Job>('POST', `/api/projects/${encodeURIComponent(a.project_id)}/export`, { quality: a.quality, scale: a.scale, ...(a.mode ? { mode: a.mode } : {}), ...(a.width ? { width: a.width } : {}), ...(a.part ? { range: a.part } : {}), ...(a.ten_bit ? { depth: 10 } : {}) });
     return jobResult(await waitJob(j.id, a.wait_seconds, extra), w.length ? `Exporting, but check these:\n${w.map((x) => `! ${x}`).join('\n')}\n\n` : '');
   });
 

@@ -147,7 +147,7 @@ export function lookOps(p: Project, parcel: Parcel, picked: readonly Picked[], p
       if (!o) continue;
       if (parts.has('text') && o.type === 'text' && from.type === 'text') Object.assign(patch, pickKeys(from, Object.keys(from).filter((k) => !NOT_STYLE.includes(k))));
       if (parts.has('frame') && o.type === from.type && o.type !== 'text') Object.assign(patch, pickKeys(from, ['width', 'radius', 'border', 'softness', 'aspect']));
-      if (o.type === 'video' && from.type === 'video') Object.assign(patch, parts.has('color') ? pickKeys(from, ['grade', 'chroma']) : {}, parts.has('sound') ? { volume: from.volume } : {}, parts.has('steady') ? pickKeys(from, ['steady', 'optics']) : {});
+      if (o.type === 'video' && from.type === 'video') Object.assign(patch, parts.has('color') ? pickKeys(from, ['grade', 'tone', 'chroma']) : {}, parts.has('sound') ? { volume: from.volume } : {}, parts.has('steady') ? pickKeys(from, ['steady', 'optics']) : {});
       if (parts.has('place') && !o.anchor) Object.assign(patch, from.anchor ? pickKeys(from, ['rotation', 'opacity']) : pickKeys(from, ['x', 'y', 'rotation', 'opacity']));
       if (parts.has('motion')) Object.assign(patch, pickKeys(from, ['animIn', 'animOut']), {
         // Gerakannya dipakai di tempat item itu sendiri, kecuali letaknya juga ditempel.

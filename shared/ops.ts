@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import { cameraAt } from './camera.ts';
-import { AudioItem, CameraKeyframe, Canvas, ColorPlus, CaptionItem, Captions, Clip, ImageOverlay, Marker, Overlay, Project, Range, TextOverlay, Track, TRACKS, VideoOverlay, type Media, type TrackId } from './project.ts';
+import { AudioItem, CameraKeyframe, Canvas, ClipGroup, ColorPlus, CaptionItem, Captions, Clip, Grade, ImageOverlay, Marker, Master, Overlay, Project, Range, TextOverlay, Track, TRACKS, VideoOverlay, type Media, type TrackId } from './project.ts';
 import { remap, remapClip, remapKeys } from './derive.ts';
 import { wrapDeg } from './math.ts';
 import { ripple } from './ripple.ts';
@@ -24,11 +24,16 @@ function patchOf<T extends z.ZodObject>(schema: T) {
   return z.strictObject(shape);
 }
 const ColorPatch = z.strictObject({
+  white: ColorPlus.shape.white.unwrap().optional(),
   lut: ColorPlus.shape.lut.unwrap().optional(),
   curves: patchOf(ColorPlus.shape.curves.unwrap()).optional(),
   wheels: patchOf(ColorPlus.shape.wheels.unwrap()).optional(),
   hues: ColorPlus.shape.hues.unwrap().optional(),
 });
+const LookPatch = { grade: patchOf(Grade).optional(), color: ColorPatch.optional() };
+const mergeColor = (now: ColorPlus, p?: Partial<ColorPlus>) => ({ ...now, ...p, curves: { ...now.curves, ...p?.curves }, wheels: { ...now.wheels, ...p?.wheels } });
+/** Menggabungkan patch ke warna seluruh video atau grup. */
+const mergeLook = <T extends { grade: Grade; color: ColorPlus }>(now: T, p: { grade?: object; color?: object }) => ({ ...now, ...p, grade: { ...now.grade, ...p.grade }, color: mergeColor(now.color, p.color) });
 const ClipPatch = patchOf(Clip.omit({ mediaId: true, camera: true, grade: true, transition: true, color: true, fx: true, steady: true, optics: true })).extend({
   grade: patchOf(Clip.shape.grade.unwrap()).optional(),
   color: ColorPatch.optional().describe('hanya bagian yang disebut yang berubah; hues diganti seluruhnya'),
@@ -46,13 +51,16 @@ const ClipPatch = patchOf(Clip.omit({ mediaId: true, camera: true, grade: true, 
 const Ripple = z.boolean().optional().describe('teks, suara, dan penanda ikut bergeser bersama klipnya');
 
 export const Op = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('project.update'), name: z.string().min(1).max(200).optional(), canvas: patchOf(Canvas).optional(), ducking: patchOf(Project.shape.ducking).optional(), loudness: z.enum(['youtube', 'off']).optional(), output: z.enum(['flat', '360']).optional(), range: Range.nullable().optional().describe('titik masuk dan keluar; null = hapus') }),
+  z.object({ op: z.literal('project.update'), name: z.string().min(1).max(200).optional(), canvas: patchOf(Canvas).optional(), ducking: patchOf(Project.shape.ducking).optional(), loudness: z.enum(['youtube', 'off']).optional(), output: z.enum(['flat', '360']).optional(), range: Range.nullable().optional().describe('titik masuk dan keluar; null = hapus'), master: patchOf(Master.omit({ grade: true, color: true })).extend(LookPatch).optional().describe('warna seluruh video, sesudah warna tiap klip') }),
   z.object({ op: z.literal('clip.add'), clip: Clip.partial({ id: true }), index: z.number().int().min(0).optional(), ripple: Ripple }),
   z.object({ op: z.literal('clip.update'), id: Id, patch: ClipPatch, ripple: Ripple }),
   z.object({ op: z.literal('clip.remove'), id: Id, ripple: Ripple, keepAttached: z.boolean().optional().describe('dengan ripple: teks dan suara di atas klip ini tetap ada') }),
   z.object({ op: z.literal('clip.move'), id: Id, index: z.number().int().min(0), also: z.array(Id).max(5000).optional().describe('klip lain yang ikut pindah sebagai satu rombongan, urutannya tetap; index dihitung di antara klip yang tidak ikut pindah'), ripple: Ripple }),
   z.object({ op: z.literal('clip.split'), id: Id, at: z.number().describe('waktu timeline'), newId: Id.optional(), ripple: Ripple }),
   z.object({ op: z.literal('clip.duplicate'), id: Id, newId: Id.optional(), ripple: Ripple }),
+  z.object({ op: z.literal('group.add'), group: ClipGroup.partial({ id: true }), clipIds: z.array(Id).optional().describe('klip yang langsung dimasukkan') }).describe('grup warna: beberapa klip diwarnai bersama'),
+  z.object({ op: z.literal('group.update'), id: Id, patch: patchOf(ClipGroup.omit({ grade: true, color: true })).extend(LookPatch) }),
+  z.object({ op: z.literal('group.remove'), id: Id }),
   z.object({ op: z.literal('clip.source'), id: Id, mediaId: Id }).describe('pindahkan klip ke media turunannya (gerak lambat halus, putar mundur) atau kembali ke asalnya; potongan, kamera, dan sensornya ikut dipetakan'),
   z.object({ op: z.literal('camera.set'), id: Id, key: CameraKeyframe }).describe('tambah/timpa satu keyframe (dianggap sama bila selisih < 0,04 dtk)'),
   z.object({ op: z.literal('camera.remove'), id: Id, t: z.number() }),
@@ -125,7 +133,8 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
     c.camera = cleanKeys(c.camera);
     const curve = c.speedCurve.sort((a, b) => a.t - b.t);
     if (curve.some((k, i) => i > 0 && k.t - curve[i - 1]!.t < 0.02)) throw new OpError('Dua titik speedCurve terlalu berdekatan (minimal 0,02 dtk)');
-    for (const s of c.censors) s.keys.sort((a, b) => a.t - b.t);
+    for (const s of [...c.censors, ...c.masks]) s.keys.sort((a, b) => a.t - b.t);
+    if (c.group && !p.groups.some((g) => g.id === c.group)) c.group = null;
   };
   /** Potongan sebuah `take` yang pembukanya diarahkan ulang punya arah depan sendiri lagi; potongan pertamanya tetap jadi acuan selama kameranya bergerak. */
   const reaimed = (c: Clip, old: readonly CameraKeyframe[]) => {
@@ -166,10 +175,28 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         if (o.ducking) p.ducking = { ...p.ducking, ...o.ducking } as Project['ducking'];
         if (o.loudness) p.loudness = o.loudness;
         if (o.output) p.output = o.output;
+        if (o.master) p.master = Master.parse(mergeLook(p.master, o.master as object));
         if (o.range !== undefined) {
           if (o.range && o.range.to - o.range.from < 0.05) throw new OpError('Titik keluar harus sesudah titik masuk');
           p.range = o.range;
         }
+        break;
+      case 'group.add': {
+        const g = { ...o.group, id: o.group.id ?? newId('grp') } as ClipGroup;
+        if (p.groups.length >= 20) throw new OpError('Paling banyak 20 grup warna. Hapus dulu yang tidak dipakai.');
+        p.groups.push(g);
+        for (const id of o.clipIds ?? []) find(p.clips, id, 'Klip').group = g.id;
+        break;
+      }
+      case 'group.update': {
+        const i = p.groups.indexOf(find(p.groups, o.id, 'Grup warna'));
+        p.groups[i] = ClipGroup.parse(mergeLook(p.groups[i]!, o.patch as object));
+        break;
+      }
+      case 'group.remove':
+        find(p.groups, o.id, 'Grup warna');
+        p.groups = p.groups.filter((g) => g.id !== o.id);
+        for (const c of p.clips) if (c.group === o.id) c.group = null;
         break;
       case 'clip.add': {
         const c = { ...o.clip, id: o.clip.id ?? newId('clip') } as Clip;
@@ -180,8 +207,8 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
       case 'clip.update': {
         const i = p.clips.indexOf(find(p.clips, o.id, 'Klip')), c = p.clips[i]!;
         const patch = o.patch as Record<string, unknown> & { grade?: object; transition?: object; fx?: object; steady?: object; optics?: object; color?: Partial<ColorPlus> };
-        const color = { ...c.color, ...patch.color, curves: { ...c.color.curves, ...patch.color?.curves }, wheels: { ...c.color.wheels, ...patch.color?.wheels } };
-        const next = Clip.parse({ ...c, ...patch, color, fx: { ...c.fx, ...patch.fx }, steady: { ...c.steady, ...patch.steady }, optics: { ...c.optics, ...patch.optics }, grade: { ...c.grade, ...patch.grade }, transition: { ...c.transition, ...patch.transition } });
+        if (o.patch.group) find(p.groups, o.patch.group as string, 'Grup warna');
+        const next = Clip.parse({ ...c, ...patch, color: mergeColor(c.color, patch.color), fx: { ...c.fx, ...patch.fx }, steady: { ...c.steady, ...patch.steady }, optics: { ...c.optics, ...patch.optics }, grade: { ...c.grade, ...patch.grade }, transition: { ...c.transition, ...patch.transition } });
         checkClip(next);
         if (patch.camera) reaimed(next, c.camera);
         p.clips[i] = next;
@@ -352,7 +379,7 @@ export function createProject(name: string, canvas: Partial<Canvas> = {}): Proje
     id: newId('prj'), name, rev: 0, createdAt: now, updatedAt: now,
     canvas: { width: 1920, height: 1080, fps: 30, background: { type: 'color', color: '#000000' }, ...canvas },
     clips: [], overlays: [], audio: [], ducking: { enabled: true, amount: 0.7 },
-    captions: Captions.parse({}), markers: [], tracks: {}, range: null, loudness: 'youtube', output: 'flat',
+    captions: Captions.parse({}), markers: [], tracks: {}, range: null, loudness: 'youtube', output: 'flat', master: Master.parse({}), groups: [],
   };
 }
 export { clipDuration };

@@ -66,7 +66,7 @@ on('POST', '/api/media/:id/auto-censor', async ({ req, p }) => {
 });
 
 /** Nilai warna dari gambar asli (bukan proxy), pada sudut yang sedang terlihat. Tanpa `t`, tiga saat dirata-ratakan. */
-export async function gradeFor(m: Media, times: number[], view: { yaw: number; pitch: number; fov: number }): Promise<AutoGrade> {
+export async function gradeFor(m: Media, times: number[], view: { yaw: number; pitch: number; fov: number }): Promise<{ grade: Omit<AutoGrade, 'white'>; color: { white: AutoGrade['white'] } }> {
   const stats = [];
   for (const t of times) {
     const img = await loadImage(await mediaFrame(m.id, { t, ...view, roll: 0, lens: 0, stab: 'lock', w: 320, h: 180, equirect: false }));
@@ -74,13 +74,14 @@ export async function gradeFor(m: Media, times: number[], view: { yaw: number; p
     c.drawImage(img, 0, 0);
     stats.push(measure(c.getImageData(0, 0, img.width, img.height).data));
   }
-  return autoGrade(combine(stats));
+  const { white, ...grade } = autoGrade(combine(stats));
+  return { grade, color: { white } };
 }
 on('POST', '/api/media/:id/auto-grade', async ({ req, p }) => {
   const b = await body(req), m = getMedia(p[0]!);
   if (m.kind === 'audio') throw new UserError('File suara tidak punya warna untuk diperbaiki.');
   const times = b.t === undefined || b.t === null ? [0.2, 0.5, 0.8].map((k) => k * m.duration).slice(0, m.kind === 'image' ? 1 : 3) : [number(b, 't', 0, Math.max(0, m.duration))];
-  return { grade: await gradeFor(m, times, { yaw: number(b, 'yaw', -3600, 3600, 0), pitch: number(b, 'pitch', -90, 90, 0), fov: number(b, 'fov', 10, 150, 100) }) };
+  return gradeFor(m, times, { yaw: number(b, 'yaw', -3600, 3600, 0), pitch: number(b, 'pitch', -90, 90, 0), fov: number(b, 'fov', 10, 150, 100) });
 });
 
 // ---------- edit otomatis ----------
@@ -144,18 +145,18 @@ on('POST', '/api/projects/:id/auto-edit', async ({ req, p }) => {
       cameras.push(camera(s, style, n, path));
     }
 
-    const now = getProject(id).project, grades = new Map<string, Partial<Grade>>(), plain = JSON.stringify(Grade.parse({}));
+    const now = getProject(id).project, grades = new Map<string, { grade: Partial<Grade>; color?: object }>(), plain = JSON.stringify(Grade.parse({}));
     for (const [n, m] of footage.map((f) => f.media).entries()) {
       ctx.signal.throwIfAborted();
       ctx.progress(0.9 + (0.09 * n) / footage.length, 'Merapikan warna');
       // Warna dan sensor yang sudah dibuat pengguna untuk rekaman ini tetap dipakai.
       const old = now.clips.find((c) => c.mediaId === m.id && JSON.stringify(c.grade) !== plain);
       const at = shots.findIndex((s) => s.media.id === m.id), key = cameras[at]?.at(-1);
-      if (old) grades.set(m.id, old.grade);
+      if (old) grades.set(m.id, { grade: old.grade, color: old.color });
       else if (at >= 0) grades.set(m.id, await gradeFor(getMedia(m.id), [(shots[at]!.in + shots[at]!.out) / 2], { yaw: key?.yaw ?? 0, pitch: key?.pitch ?? 0, fov: Math.min(110, key?.fov ?? 100) }));
     }
     const clips = shots.map((s, n) => ({
-      id: newId('clip'), mediaId: s.media.id, in: s.in, out: s.out, camera: cameras[n]!, grade: grades.get(s.media.id) ?? {}, transition: s.transition, volume: music ? MIX[style].clip : 1,
+      id: newId('clip'), mediaId: s.media.id, in: s.in, out: s.out, camera: cameras[n]!, ...(grades.get(s.media.id) ?? {}), transition: s.transition, volume: music ? MIX[style].clip : 1,
       censors: [...new Map(now.clips.filter((c) => c.mediaId === s.media.id).flatMap((c) => c.censors).map((c) => [c.id, c])).values()].slice(0, MAX_CENSOR),
     }));
     const add: OpInput[] = clips.map((clip) => ({ op: 'clip.add', clip }));

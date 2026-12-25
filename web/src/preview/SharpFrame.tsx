@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { overlayState } from '../../../shared/timeline.ts';
 import { player } from '../engine/player.ts';
-import { useApp } from '../state/app.ts';
+import { getMedia, useApp } from '../state/app.ts';
 import { settled, useEditor } from '../state/editor.ts';
 import { useUi } from '../state/ui.ts';
 
@@ -13,6 +13,8 @@ const MIN_SIDE = 1080, MAX_SIDE = 1920;
 function wanted(): string | null {
   const { project, selection } = useEditor.getState();
   if (!project?.clips.length || player.playing || player.peeking || player.keepAlive || document.hidden || !settled()) return null;
+  // Membandingkan, melihat area, dan garis peringatan hanya ada di gambar preview.
+  if (player.before !== null || player.showMask || player.zebra) return null;
   if (useApp.getState().jobs.some((j) => j.status === 'running')) return null;
   const o = selection?.kind === 'overlay' ? project.overlays.find((x) => x.id === selection.id) : undefined;
   if (o) {
@@ -21,7 +23,7 @@ function wanted(): string | null {
     if (s.visible && (s.alpha !== s.pose.opacity || s.scale !== s.pose.scale || s.dx || s.dy)) return null;
   }
   const { width, height } = project.canvas, k = Math.min(1, Math.min(MAX_SIDE, Math.max(MIN_SIDE, player.longSide)) / Math.max(width, height));
-  return `/api/projects/${encodeURIComponent(project.id)}/frame?t=${player.time.toFixed(4)}&w=${Math.round((width * k) / 2) * 2}&rev=${project.rev}`;
+  return `/api/projects/${encodeURIComponent(project.id)}/frame?t=${player.time.toFixed(4)}&w=${Math.round((width * k) / 2) * 2}&rev=${project.rev}&log=${[...project.clips, ...project.overlays].map((c) => ('mediaId' in c && getMedia(c.mediaId)?.log) || '').join('')}`;
 }
 
 /** Saat berhenti, gambar preview diganti hasil render dari rekaman asli yang lebih tajam. */

@@ -5,11 +5,12 @@ import { curveAt, plainColor, tintOf } from '../../../shared/color.ts';
 import { clamp } from '../../../shared/math.ts';
 import { ColorPlus, HUES, type Clip, type Curves, type Hue, type HueShift, type Wheels } from '../../../shared/project.ts';
 import { player } from '../engine/player.ts';
+import { useColor } from '../features/color/state.ts';
 import { addLut, loadLuts, useLuts } from '../lib/luts.ts';
 import { toastError } from '../state/ui.ts';
 import { pickFiles } from '../state/uploads.ts';
 import { track } from '../ui/drag.ts';
-import { Button, Section, Segmented, Slider } from '../ui/kit.tsx';
+import { Button, Section, Segmented, Slider, Switch } from '../ui/kit.tsx';
 import { changeClip, type ClipPatch } from './change.ts';
 
 type Put = (patch: NonNullable<ClipPatch['color']>, final?: boolean) => void;
@@ -18,10 +19,14 @@ const NONE = ColorPlus.parse({});
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function ColorPlusSection({ clip }: { clip: Clip }) {
-  const c = clip.color, set = changeClip(clip.id), put: Put = (color, final = true) => set({ color }, final), [tab, setTab] = useState<Tab>('hues'), [graph, setGraph] = useState(false);
-  const used = (['lut', 'curves', 'wheels', 'hues'] as const).filter((k) => !same(c[k], NONE[k])).length;
+  const c = clip.color, set = changeClip(clip.id), used = (['lut', 'curves', 'wheels', 'hues'] as const).filter((k) => !same(c[k], NONE[k])).length;
+  return <Section title="Warna lanjutan" aside={plainColor(c) || !used ? undefined : `${used} dipakai`} open={false}><PlusParts value={c} put={(color, final = true) => set({ color }, final)} /></Section>;
+}
+/** Per warna, roda, kurva, dan LUT; dipakai juga untuk seluruh video, grup, video kecil, dan gambar. */
+export function PlusParts({ value: c, put }: { value: ColorPlus; put: Put }) {
+  const [tab, setTab] = useState<Tab>('hues'), [graph, setGraph] = useState(false);
   return (
-    <Section title="Warna lanjutan" aside={plainColor(c) ? undefined : `${used} dipakai`} open={false}>
+    <>
       <Segmented label="Bagian warna" value={tab} onChange={setTab} options={[{ value: 'hues', label: 'Per warna' }, { value: 'wheels', label: 'Roda' }, { value: 'curves', label: 'Kurva' }, { value: 'lut', label: 'LUT' }]} />
       {tab === 'hues' ? <HuePart value={c.hues} put={put} /> : tab === 'wheels' ? <WheelPart value={c.wheels} put={put} /> : tab === 'curves' ? <CurvePart value={c.curves} put={put} /> : <LutPart value={c.lut} put={put} />}
       <div className="row">
@@ -30,7 +35,7 @@ export function ColorPlusSection({ clip }: { clip: Clip }) {
         {!same(c[tab], NONE[tab]) && <Button size="small" tone="ghost" icon={RotateCcw} onClick={() => put({ [tab]: NONE[tab] })}>Kembalikan</Button>}
       </div>
       {graph && <Scopes />}
-    </Section>
+    </>
   );
 }
 
@@ -158,10 +163,10 @@ function LutPart({ value, put }: { value: ColorPlus['lut']; put: Put }) {
 
 // ---------- grafik ----------
 const SW = 256, SH = 110;
-type Graph = 'histogram' | 'wave' | 'vector';
+type Graph = 'histogram' | 'wave' | 'parade' | 'vector';
 /** Sebaran terang dan warna dari frame yang sedang tampil. */
 function Scopes() {
-  const [kind, setKind] = useState<Graph>('histogram'), out = useRef<HTMLCanvasElement>(null), small = useMemo(() => { const c = document.createElement('canvas'); c.width = 192; c.height = 108; return c.getContext('2d', { willReadFrequently: true })!; }, []);
+  const [kind, setKind] = useState<Graph>('histogram'), zebra = useColor((s) => s.zebra), out = useRef<HTMLCanvasElement>(null), small = useMemo(() => { const c = document.createElement('canvas'); c.width = 192; c.height = 108; return c.getContext('2d', { willReadFrequently: true })!; }, []);
   useEffect(() => {
     let last = 0;
     const draw = () => {
@@ -178,8 +183,9 @@ function Scopes() {
   return (
     <div className="stack" style={{ gap: 6 }}>
       <canvas ref={out} className="scope" data-kind={kind} width={SW} height={SH} aria-label="Grafik warna" />
-      <div className="chip-grid">{([['histogram', 'Histogram'], ['wave', 'Gelombang'], ['vector', 'Vektor']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={kind === id} onClick={() => setKind(id)}>{label}</button>)}</div>
-      <p className="hint">{{ histogram: 'Kiri gelap, kanan terang. Menumpuk di ujung berarti detailnya hilang.', wave: 'Dibaca seperti gambarnya: makin ke atas makin terang. Usahakan tidak menempel di atas atau bawah.', vector: 'Makin jauh dari tengah makin pekat. Garisnya arah warna kulit.' }[kind]}</p>
+      <div className="chip-grid four">{([['histogram', 'Histogram'], ['wave', 'Terang'], ['parade', 'RGB'], ['vector', 'Vektor']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={kind === id} onClick={() => setKind(id)}>{label}</button>)}</div>
+      <p className="hint">{{ histogram: 'Kiri gelap, kanan terang. Menumpuk di ujung berarti detailnya hilang.', wave: 'Dibaca seperti gambarnya: makin ke atas makin terang. Usahakan tidak menempel di atas atau bawah.', parade: 'Merah, hijau, dan biru berdampingan. Kalau benda putih tidak sama tinggi di ketiganya, warnanya condong.', vector: 'Makin jauh dari tengah makin pekat. Garisnya arah warna kulit.' }[kind]}</p>
+      <Switch label="Tandai bagian tanpa detail" hint="Garis merah: terlalu terang. Garis biru: terlalu gelap." checked={zebra} onChange={(v) => useColor.setState({ zebra: v })} />
     </div>
   );
 }
@@ -193,7 +199,9 @@ function scope(ctx: CanvasRenderingContext2D, { data, width }: ImageData, kind: 
     for (let x = 0; x < SW; x++) for (let k = 0; k < 3; k++) { const h = Math.min(SH, (bins[k]![x]! / top) * SH); for (let y = SH - 1; y >= SH - h; y--) add(x, y, k === 0 ? 205 : 25, k === 1 ? 185 : 25, k === 2 ? 215 : 25); }
   } else for (let i = 0; i < n; i++) {
     const r = data[i * 4]!, g = data[i * 4 + 1]!, b = data[i * 4 + 2]!, Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    if (kind === 'wave') { const x = ((i % width) / width) * SW; add(x, (1 - r / 255) * (SH - 1), 70, 8, 8); add(x, (1 - g / 255) * (SH - 1), 8, 62, 8); add(x, (1 - b / 255) * (SH - 1), 12, 12, 76); }
+    if (kind === 'wave') add(((i % width) / width) * SW, (1 - Y / 255) * (SH - 1), 46, 58, 54);
+    // Tiga gambar kecil berdampingan, masing-masing satu warna.
+    else if (kind === 'parade') { const x = ((i % width) / width) * (SW / 3 - 4) + 2; add(x, (1 - r / 255) * (SH - 1), 105, 22, 18); add(x + SW / 3, (1 - g / 255) * (SH - 1), 18, 92, 26); add(x + (SW * 2) / 3, (1 - b / 255) * (SH - 1), 26, 44, 125); }
     else add(SW / 2 + ((b - Y) / 1.8556 / 255) * SH, SH / 2 - ((r - Y) / 1.5748 / 255) * SH, 30 + r / 4, 30 + g / 4, 30 + b / 4);
   }
   ctx.putImageData(img, 0, 0);

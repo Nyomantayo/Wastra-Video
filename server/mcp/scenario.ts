@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { captionLimit } from '../lib/captions.ts';
 import { normalizeEnglish, normalizeIndonesian, splitSegments } from '../lib/tts-text.ts';
-import { lookText } from './looks.ts';
+import { layerText, lookText } from './looks.ts';
 import { anchorPoint } from '../../shared/layers.ts';
 import { cameraMove } from '../../shared/moves.ts';
 import { newId, type OpInput } from '../../shared/ops.ts';
@@ -263,6 +263,8 @@ export function describe(p: Project, media: MediaMap, state: { canUndo?: boolean
   }
   const set = (Object.entries(p.tracks) as [TrackId, Track][]).map(([id, t]) => [id, (['muted', 'solo', 'hidden', 'locked'] as const).filter((k) => t[k]).join('+')] as const).filter(([, v]) => v);
   if (set.length) lines.push('', `TRACKS: ${set.map(([id, v]) => `${id} ${v}`).join(', ')} (change with update_project tracks)`);
+  if (layerText(p.master)) lines.push('', `WHOLE-VIDEO COLOUR: ${layerText(p.master)} (change with update_project look)`);
+  if (p.groups.length) lines.push('', `COLOUR GROUPS: ${p.groups.map((g) => `${g.id} "${g.name}" ${layerText(g) || 'no colour yet'} (${p.clips.filter((c) => c.group === g.id).length} scenes)`).join(', ')}`);
   if (p.range) lines.push('', `MARKED PART (in and out point): ${clock(p.range.from)}-${clock(p.range.to)}`);
   if (warnings.length) lines.push('', 'CHECK THESE', ...warnings.map((w) => `! ${w}`));
   const data = {

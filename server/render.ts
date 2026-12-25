@@ -71,10 +71,10 @@ function readyMedia(id: string): Media {
   return m;
 }
 const even = (v: number) => Math.max(2, Math.round(v / 2) * 2);
-interface Target { width: number; height: number; mode: OutputMode; draft?: boolean }
+interface Target { width: number; height: number; mode: OutputMode; draft?: boolean; /** hasil 10-bit */ deep?: boolean }
 
 async function pieceGraph(project: Project, x: Piece, t: Target): Promise<{ g: Graph; out: string }> {
-  const g = await Graph.create(t.width, t.height, project.canvas.fps, x.count);
+  const g = await Graph.create(t.width, t.height, project.canvas.fps, x.count, t.deep);
   const hidden = videoHidden(project), b = hidden ? await g.blank(project) : await g.clip(project, x.b.clip, readyMedia(x.b.clip.mediaId), x.bFirst, { ...t, front: x.front[1] });
   let out = b;
   if (x.a && !hidden) {
@@ -89,9 +89,10 @@ async function pieceGraph(project: Project, x: Piece, t: Target): Promise<{ g: G
 /** Bagian proyek yang memengaruhi gambar potongan ini. */
 function pieceKey(project: Project, x: Piece, t: Target, extra: unknown): string {
   const fps = exactFps(project.canvas.fps), t0 = x.from / fps, t1 = t0 + x.count / fps;
-  const look = (p: PlacedClip | null) => p && !videoHidden(project) && (({ name: _n, note: _o, volume: _v, audioEnhance: _e, take: _t, ...c }) => ({ ...c, transition: 0, src: statSync(getMedia(c.mediaId).path).mtimeMs, prep: getMedia(c.mediaId).createdAt, shake: c.steady.mode === 'off' ? 0 : shakeStamp(c.mediaId) }))(p.clip);
-  return createHash('sha1').update(JSON.stringify([RENDER_VERSION, project.canvas, t, t.mode === '360' ? x.front : 0, x.count, x.aFirst, x.bFirst, look(x.a), look(x.b), x.a ? x.b.clip.transition.type : 0,
-    project.overlays.filter((o) => o.start < t1 && o.start + o.duration > t0).map((o) => ({ ...o, start: +(o.start - t0).toFixed(4), volume: 0, lane: 0, hidden: o.type === 'video' ? censorsFor(project.clips, o.mediaId) : 0, shake: o.type === 'video' && o.steady.mode !== 'off' ? shakeStamp(o.mediaId) : 0 })),
+  const log = (id: string) => { const m = getMedia(id); return m.log ? [m.log, !!m.wide] : 0; };
+  const look = (p: PlacedClip | null) => p && !videoHidden(project) && (({ name: _n, note: _o, volume: _v, audioEnhance: _e, take: _t, ...c }) => ({ ...c, transition: 0, src: statSync(getMedia(c.mediaId).path).mtimeMs, prep: getMedia(c.mediaId).createdAt, log: log(c.mediaId), group: project.groups.find((g) => g.id === c.group) ?? 0, shake: c.steady.mode === 'off' ? 0 : shakeStamp(c.mediaId) }))(p.clip);
+  return createHash('sha1').update(JSON.stringify([RENDER_VERSION, project.canvas, project.master, t, t.mode === '360' ? x.front : 0, x.count, x.aFirst, x.bFirst, look(x.a), look(x.b), x.a ? x.b.clip.transition.type : 0,
+    project.overlays.filter((o) => o.start < t1 && o.start + o.duration > t0).map((o) => ({ ...o, start: +(o.start - t0).toFixed(4), volume: 0, lane: 0, hidden: o.type === 'video' ? [censorsFor(project.clips, o.mediaId), log(o.mediaId)] : 0, shake: o.type === 'video' && o.steady.mode !== 'off' ? shakeStamp(o.mediaId) : 0 })),
     { ...project.captions, items: project.captions.visible ? project.captions.items.filter((c) => c.start < t1 && c.end > t0).map((c) => [c.text, +(c.start - t0).toFixed(4), +(c.end - t0).toFixed(4), c.wordStarts?.map((w) => +(w - t0).toFixed(4))]) : [] }, extra, ...(x.part ?? [])])).digest('hex').slice(0, 24);
 }
 
@@ -111,12 +112,13 @@ function near(p: Project, r: Range): Project {
 }
 
 /** range = hanya bagian timeline itu yang diekspor, gambar dan suaranya. */
-export function exportProject(id: string, o: { quality: Quality; mode: OutputMode; scale: number; width?: number; range?: Range }): Job {
+export function exportProject(id: string, o: { quality: Quality; mode: OutputMode; scale: number; width?: number; range?: Range; deep?: boolean }): Job {
   const project = onAir(structuredClone(getProject(id).project));
   if (!project.clips.length) throw new UserError('Proyek belum punya klip. Tambahkan minimal satu klip ke timeline.');
   for (const c of project.clips) readyMedia(c.mediaId);
   for (const a of [...project.audio, ...project.overlays.filter((x) => x.type !== 'text')]) readyMedia(a.mediaId);
   const t: Target = o.mode === '360' ? { width: o.width ?? 3840, height: (o.width ?? 3840) / 2, mode: '360' } : { width: even(project.canvas.width * o.scale), height: even(project.canvas.height * o.scale), mode: 'flat' };
+  if (o.deep) t.deep = true;
   if (Math.max(t.width, t.height) > 8192) throw new UserError('Resolusi hasil melebihi 8192 piksel; kecilkan skala.');
   if (o.mode === '360' && !project.clips.some((c) => getMedia(c.mediaId).is360)) throw new UserError('Mode 360 butuh minimal satu klip 360.');
   const all = pieces(project), fps = exactFps(project.canvas.fps), first = o.range ? Math.max(0, Math.round(o.range.from * fps)) : 0, last = o.range ? Math.min(all.frames, Math.round(o.range.to * fps)) : all.frames;
@@ -126,7 +128,7 @@ export function exportProject(id: string, o: { quality: Quality; mode: OutputMod
   requireDisk((t.width * t.height * bpp * frames * 2) / 8);
 
   return enqueue('export', project.name, { projectId: id }, async ({ signal, progress }) => {
-    const encode = [...await encoderArgs(t.width, t.height, o.quality, fps), '-an', '-video_track_timescale', '90000'];
+    const encode = [...await encoderArgs(t.width, t.height, o.quality, fps, t.deep), '-an', '-video_track_timescale', '90000'];
     // Penghalus yang dinyalakan lewat API bisa jadi belum punya data; tanpa ini hasilnya diam-diam tetap bergoyang.
     for (const m of unreadShake(project)) await analyzeShake(m, (p) => progress(0, `Membaca goyangan ${m.name} (${Math.round(p * 100)}%)`), signal);
     const files: string[] = [];
@@ -152,7 +154,7 @@ export function exportProject(id: string, o: { quality: Quality; mode: OutputMod
     const sound = await renderAudio(whole ? project : near(project, { from: first / fps, to: last / fps }), last / fps, { signal, from: first / fps, onProgress: (v) => progress(0.95 + 0.04 * v) });
     await ffmpeg({
       signal, args: ['-f', 'concat', '-safe', '0', '-i', listFile, '-i', sound.file, '-map', '0:v', '-map', '1:a', '-c', 'copy',
-        ...(t.width > 4096 ? ['-tag:v', 'hvc1'] : []), '-t', (frames / fps).toFixed(6), ...(o.mode === '360' ? [] : ['-movflags', '+faststart']), `${target}.part.mp4`],
+        ...(t.width > 4096 || t.deep ? ['-tag:v', 'hvc1'] : []), '-t', (frames / fps).toFixed(6), ...(o.mode === '360' ? [] : ['-movflags', '+faststart']), `${target}.part.mp4`],
     });
     if (o.mode === '360') await markSpherical(`${target}.part.mp4`);
     renameSync(`${target}.part.mp4`, target);
@@ -235,6 +237,18 @@ export const projectFrame = (id: string, t: number, w: number, mode: 'flat' | '3
   const { g, out } = await pieceGraph(project, x, target), l = g.label('pick');
   g.add(`[${out}]select='eq(n,${f - x.from})'[${l}]`);
   return grab(g, l);
+});
+/**
+ * Satu klip saja, memenuhi bingkai, tanpa teks dan warna seluruh video. `at` = bagian klip 0..1; `bare` = tanpa koreksi warnanya sendiri
+ * (rekaman log dan LUT tetap diubah dulu), untuk diukur saat menyamakan warna.
+ */
+export const clipFrame = (id: string, clipId: string, o: { at?: number; w: number; bare?: boolean }) => limited(async () => {
+  const { project } = getProject(id), clip = project.clips.find((c) => c.id === clipId);
+  if (!clip) throw new UserError(`Klip "${clipId}" tidak ada di proyek ini`, 404);
+  const plain = Clip.parse({ id: 'x', mediaId: clip.mediaId, in: 0, out: 1 }), src = clip.in + (clip.out - clip.in) * (o.at ?? 0.5);
+  const shot: Clip = { ...clip, in: src, out: Math.max(src + 0.1, clip.out), speed: 1, speedCurve: [], scale: 1, x: 0, y: 0, radius: 0, fit: 'cover', denoise: 0, motionBlur: 0, fx: plain.fx, group: null, ...(o.bare ? { grade: plain.grade, color: { ...plain.color, lut: clip.color.lut }, masks: [] } : {}) };
+  const w = even(o.w), h = even((o.w * project.canvas.height) / project.canvas.width), g = await Graph.create(w, h, 30, 1);
+  return grab(g, await g.clip({ canvas: { ...project.canvas, background: { type: 'color', color: '#000000' } } }, shot, readyMedia(clip.mediaId), 0, { mode: 'flat', draft: true }), 2);
 });
 /** Simpan pandangan sekarang sebagai foto kualitas penuh. */
 export async function savePhoto(id: string, v: FrameView): Promise<ReturnType<typeof exportInfo>> {

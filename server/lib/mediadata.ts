@@ -1,5 +1,5 @@
 /** Data turunan per media (gerakan, sambungan, info teknis) yang dibuat saat impor. */
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MOTION_FILE } from '../../shared/camera.ts';
 import type { Media } from '../../shared/project.ts';
@@ -20,6 +20,8 @@ export interface Tech {
   /** video biasa: penyatu garis TV, dan filter supaya pikselnya persegi dan ukurannya genap */
   deinterlace?: string;
   shape?: string;
+  /** jumlah bit per warna pada rekaman asli; kosong = 8 */
+  depth?: number;
   /** piksel per radian di tengah lensa, untuk memilih supersampling */
   density: number;
 }
@@ -29,11 +31,11 @@ export const mediaFile = (id: string, name: string) => join(DIR.media, id, name)
 const LIMIT = 24;
 function memo<T>(load: (id: string) => T) {
   const m = new Map<string, T>();
-  return (id: string, stamp: string): T => {
+  return Object.assign((id: string, stamp: string): T => {
     const key = `${id}|${stamp}`;
     if (!m.has(key)) { if (m.size >= LIMIT) m.delete(m.keys().next().value!); m.set(key, load(id)); }
     return m.get(key)!;
-  };
+  }, { clear: () => m.clear() });
 }
 const loadTech = memo((id) => JSON.parse(readFileSync(mediaFile(id, 'tech.json'), 'utf8')) as Tech);
 const loadMotion = memo((id) => {
@@ -42,6 +44,7 @@ const loadMotion = memo((id) => {
   const b = readFileSync(f);
   return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
 });
+export function saveTech(id: string, t: Tech): void { writeFileSync(mediaFile(id, 'tech.json'), JSON.stringify(t)); loadTech.clear(); }
 export const techOf = (m: Media) => loadTech(m.id, m.createdAt);
 export const motionOf = (m: Media) => (m.hasMotion ? loadMotion(m.id, m.createdAt) : null);
 

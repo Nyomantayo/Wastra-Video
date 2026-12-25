@@ -27,6 +27,10 @@
 __constant sampler_t LIN = CLK_NORMALIZED_COORDS_TRUE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_LINEAR;
 __constant sampler_t NEAR = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
 
+/* Hitungan memakai skala 8-bit; gambar 16-bit menyimpan kode 8-bit x 256 (lihat reframe.cl). */
+#define SCALE_IN(img) (get_image_channel_data_type(img) == CLK_UNORM_INT16 ? 65535.0f / 65280.0f : 1.0f)
+#define SCALE_OUT(img) (get_image_channel_data_type(img) == CLK_UNORM_INT16 ? 65280.0f / 65535.0f : 1.0f)
+
 static float prm(__read_only image2d_t p, int i) { return read_imagef(p, NEAR, (int2)(i, 0)).x; }
 
 /* Piksel hasil -> titik pada layar lapisan (piksel layar). */
@@ -44,7 +48,7 @@ static float2 spot(int2 xy, float2 dim, __read_only image2d_t p) {
 #define LOAD_LAYER                                                                   \
     int2 xy = (int2)(get_global_id(0), get_global_id(1));                            \
     bool luma = get_image_channel_order(dst) == CLK_R;                               \
-    float4 under = read_imagef(base, NEAR, xy);                                      \
+    float4 under = read_imagef(base, NEAR, xy) * SCALE_IN(base);                     \
     float alpha = prm(par, L_ALPHA);                                                 \
     float2 size = (float2)(prm(par, L_W), prm(par, L_H));                            \
     float2 q = (float2)(-1e6f);                                                      \
@@ -54,7 +58,7 @@ static float2 spot(int2 xy, float2 dim, __read_only image2d_t p) {
         q = (float2)(co * r.x + si * r.y, co * r.y - si * r.x) + 0.5f * size;        \
     }                                                                                \
     if (q.x < -1.0f || q.y < -1.0f || q.x > size.x + 1.0f || q.y > size.y + 1.0f) {  \
-        write_imagef(dst, xy, under);                                                \
+        write_imagef(dst, xy, under * SCALE_OUT(dst));                               \
         return;                                                                      \
     }
 
@@ -65,8 +69,8 @@ __kernel void compose_sprite(__write_only image2d_t dst, unsigned int index, __r
     float inside = clamp(min(min(q.x, size.x - q.x), min(q.y, size.y - q.y)) + 0.5f, 0.0f, 1.0f) * alpha;
     float4 zero = luma ? (float4)(16.0f / 255.0f) : (float4)(128.0f / 255.0f);
     float a = read_imagef(mask, LIN, q / size).x * inside;
-    float4 top = (read_imagef(img, LIN, q / size) - zero) * inside;
-    write_imagef(dst, xy, (under - zero) * (1.0f - a) + top + zero);
+    float4 top = (read_imagef(img, LIN, q / size) * SCALE_IN(img) - zero) * inside;
+    write_imagef(dst, xy, ((under - zero) * (1.0f - a) + top + zero) * SCALE_OUT(dst));
 }
 
 /* Video kecil: sudut membulat dan garis tepi dihitung langsung. */
@@ -77,12 +81,12 @@ __kernel void compose_video(__write_only image2d_t dst, unsigned int index, __re
     float2 e = fabs(q - 0.5f * size) - 0.5f * size + radius;
     float d = length(max(e, 0.0f)) + min(max(e.x, e.y), 0.0f) - radius;
     float soft = prm(par, L_SOFT), a = (soft > 1.0f ? smoothstep(0.0f, soft, -d) : clamp(0.5f - d, 0.0f, 1.0f)) * alpha;
-    float4 c = read_imagef(img, LIN, q / size);
+    float4 c = read_imagef(img, LIN, q / size) * SCALE_IN(img);
     if (border > 0.0f) {
         float4 line = luma ? (float4)(prm(par, L_COLOR)) : (float4)(prm(par, L_COLOR + 1), prm(par, L_COLOR + 2), 0.0f, 1.0f);
         c = mix(c, line, clamp(d + border + 0.5f, 0.0f, 1.0f));
     }
-    write_imagef(dst, xy, mix(under, c, a));
+    write_imagef(dst, xy, mix(under, c, a) * SCALE_OUT(dst));
 }
 
 /* Buram gerak: rata-rata beberapa gambar langsung di GPU (mean3 .. mean8). */

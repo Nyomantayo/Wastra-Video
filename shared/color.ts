@@ -1,8 +1,12 @@
 /**
- * Warna lanjutan: file LUT, warna per bagian (merah, hijau, ...), roda warna, dan kurva.
- * Semuanya dijadikan satu tabel warna 3D, jadi preview (tekstur WebGL) dan ekspor (lut3d FFmpeg) memakai angka yang sama persis.
+ * Warna lanjutan: file LUT, warna per bagian (merah, hijau, ...), roda warna, kurva, dan warna seluruh video.
+ * Semuanya dijadikan tabel warna 3D, jadi preview (tekstur WebGL) dan ekspor (kernel reframe.cl) memakai angka yang sama persis.
+ *
+ * Urutan warna satu gambar: rekaman log -> grade -> efek -> color -> masks -> grup klip -> seluruh video -> ketajaman.
+ * Untuk rekaman log, grade dikerjakan sesudah efek, karena grade baru berarti setelah lognya diubah.
  */
-import { HUES, type ColorPlus, type Curves, type Wheels } from './project.ts';
+import { fromLog } from './log.ts';
+import { Grade, HUES, type ClipGroup, type ColorPlus, type Curves, type LogKind, type LookLayer, type Mask, type Master, type Wheels } from './project.ts';
 import { clamp } from './math.ts';
 
 export interface Lut {
@@ -12,7 +16,7 @@ export interface Lut {
 }
 /** Ukuran tabel hasil gabungan per sumbu. */
 export const LUT_SIZE = 33;
-type Rgb = [number, number, number];
+export type Rgb = [number, number, number];
 
 // ---------- file .cube ----------
 /** Membaca file .cube (3D, atau 1D yang diubah menjadi 3D). Melempar Error dengan pesan yang bisa dimengerti. */
@@ -114,19 +118,40 @@ function shiftHues(c: Rgb, hues: ColorPlus['hues']): Rgb {
   return [v[0] + m, v[1] + m, v[2] + m];
 }
 
+// ---------- grade ----------
+export const toYuv = ([r, g, b]: Rgb): Rgb => { const y = 0.2126 * r + 0.7152 * g + 0.0722 * b; return [y, (b - y) / 1.8556, (r - y) / 1.5748]; };
+export const toRgb = ([y, u, v]: Rgb): Rgb => { const r = y + 1.5748 * v, b = y + 1.8556 * u; return [clamp(r, 0, 1), clamp((y - 0.2126 * r - 0.0722 * b) / 0.7152, 0, 1), clamp(b, 0, 1)]; };
+type Basic = Pick<Grade, 'exposure' | 'contrast' | 'saturation' | 'temperature' | 'tint' | 'highlights' | 'shadows'> & { fade?: number };
+/** Luma setelah koreksi dasar, sama dengan kernel (tanpa tepi gelap). */
+export function gradeLuma(y0: number, g: Pick<Basic, 'exposure' | 'contrast' | 'shadows' | 'highlights' | 'fade'>): number {
+  let y = clamp((y0 * g.exposure - 0.5) * g.contrast + 0.5, 0, 1);
+  y += (g.shadows > 0 ? 1.6 : 0.9) * g.shadows * y * (1 - y) ** 2;
+  y += (g.highlights > 0 ? 0.9 : 1.6) * g.highlights * y * y * (1 - y);
+  return y * (1 - 0.2 * (g.fade ?? 0)) + 0.1 * (g.fade ?? 0);
+}
+/** grade() pada kernel dan shader, tanpa tepi gelap karena itu bergantung pada letak. */
+export function gradeRgb(c: Rgb, g: Basic): Rgb {
+  const [y, u, v] = toYuv(c), k = g.exposure * g.contrast * g.saturation, f = 1 - 0.2 * (g.fade ?? 0);
+  const chroma = (x: number, add: number) => clamp((x * k + add) * f, -0.5, 0.5);
+  return toRgb([gradeLuma(y, g), chroma(u, -0.06 * g.temperature + 0.03 * g.tint), chroma(v, 0.06 * g.temperature + 0.03 * g.tint)]);
+}
+const BASIC = ['temperature', 'tint', 'highlights', 'shadows', 'fade'] as const;
+const idleGrade = (g: Basic) => [g.exposure, g.contrast, g.saturation].every((v) => Math.abs(v - 1) < 1e-4) && BASIC.every((k) => Math.abs(g[k] ?? 0) < 1e-4);
+
 // ---------- gabungan ----------
 const idleWheels = (w: Wheels) => [w.shadows, w.mids, w.highlights].every((k) => k.amount < 0.001 && Math.abs(k.level) < 0.001);
 const idleHues = (h: ColorPlus['hues']) => Object.values(h).every((k) => !k || (Math.abs(k.hue) < 0.001 && Math.abs(k.saturation) < 0.001 && Math.abs(k.light) < 0.001));
+const idleWhite = (w: ColorPlus['white']) => !w || w.every((v) => Math.abs(v - 1) < 0.001);
 /** true bila tidak ada yang mengubah warna; ekspor dan preview melewatinya tanpa biaya. */
-export const plainColor = (c: ColorPlus) => (!c.lut || c.lut.amount < 0.001) && flatCurves(c.curves) && idleWheels(c.wheels) && idleHues(c.hues);
+export const plainColor = (c: ColorPlus) => (!c.lut || c.lut.amount < 0.001) && idleWhite(c.white) && flatCurves(c.curves) && idleWheels(c.wheels) && idleHues(c.hues);
 
-/** Semua pengaturan menjadi satu tabel. `lut` = isi file yang dipilih (bila ada). null = tidak ada perubahan. */
-export function bakeColor(c: ColorPlus, lut: Lut | null): Lut | null {
-  if (plainColor(c)) return null;
-  const data = new Float32Array(LUT_SIZE ** 3 * 3), all = curveAt(c.curves.all), each = [curveAt(c.curves.r), curveAt(c.curves.g), curveAt(c.curves.b)];
-  const mix = c.lut && lut ? c.lut.amount : 0, wheels = idleWheels(c.wheels) ? null : wheelParts(c.wheels), hues = !idleHues(c.hues);
-  eachCell((o, start) => {
+/** Semua pengaturan lanjutan sebagai satu fungsi. `lut` = isi file yang dipilih (bila ada). */
+export function colorFn(c: ColorPlus, lut: Lut | null): (v: Rgb) => Rgb {
+  const all = curveAt(c.curves.all), each = [curveAt(c.curves.r), curveAt(c.curves.g), curveAt(c.curves.b)];
+  const mix = c.lut && lut ? c.lut.amount : 0, wheels = idleWheels(c.wheels) ? null : wheelParts(c.wheels), hues = !idleHues(c.hues), white = idleWhite(c.white) ? null : c.white;
+  return (start) => {
     let v = start;
+    if (white) v = v.map((x, k) => clamp(x * white[k]!, 0, 1)) as Rgb;
     if (mix > 0) { const t = sampleLut(lut!, v); v = v.map((x, k) => clamp(x + (t[k]! - x) * mix, 0, 1)) as Rgb; }
     if (hues) v = shiftHues(v, c.hues);
     if (wheels) {
@@ -134,7 +159,76 @@ export function bakeColor(c: ColorPlus, lut: Lut | null): Lut | null {
       // Hitam dan putih murni tetap di tempatnya untuk nada tengah; bayangan dan sorotan boleh bergeser.
       v = v.map((x, k) => clamp(x + wheels[0]![k]! * dark + wheels[1]![k]! * mid * 1.4 + wheels[2]![k]! * bright, 0, 1)) as Rgb;
     }
-    data.set(v.map((x, k) => each[k]!(all(clamp(x, 0, 1)))), o);
-  });
-  return { size: LUT_SIZE, data };
+    return v.map((x, k) => each[k]!(all(clamp(x, 0, 1)))) as Rgb;
+  };
 }
+export function bake(fn: (c: Rgb) => Rgb, size = LUT_SIZE): Lut {
+  const data = new Float32Array(size ** 3 * 3);
+  eachCell((o, c) => data.set(fn(c), o), size);
+  return { size, data };
+}
+/** Semua pengaturan menjadi satu tabel. null = tidak ada perubahan. */
+export const bakeColor = (c: ColorPlus, lut: Lut | null): Lut | null => (plainColor(c) ? null : bake(colorFn(c, lut)));
+
+// ---------- tampilan di atas warna klip ----------
+export type LutOf = (name: string) => Lut | null;
+type Layer = Pick<LookLayer, 'amount' | 'grade' | 'color'>;
+export const plainLayer = (l: Layer) => l.amount < 0.001 || (idleGrade(l.grade) && plainColor(l.color) && l.grade.vignette < 0.001 && l.grade.sharpness < 0.001);
+function layerFn({ amount, grade, color }: Layer, lutOf: LutOf): (v: Rgb) => Rgb {
+  const basic = !idleGrade(grade), more = plainColor(color) ? null : colorFn(color, color.lut ? lutOf(color.lut.name) : null);
+  return (v) => { const g = basic ? gradeRgb(v, grade) : v, t = more ? more(g) : g; return amount >= 0.999 ? t : v.map((x, k) => x + (t[k]! - x) * amount) as Rgb; };
+}
+/** Grup klip lalu warna seluruh video, dijadikan satu tabel. */
+export function bakeLayers(list: readonly Layer[], lutOf: LutOf): Lut | null {
+  const on = list.filter((l) => l.amount >= 0.001 && !(idleGrade(l.grade) && plainColor(l.color)));
+  if (!on.length) return null;
+  const fns = on.map((l) => layerFn(l, lutOf));
+  return bake((c) => fns.reduce((v, f) => f(v), c));
+}
+/** Satu gaya sebagai tabel, mis. untuk disimpan menjadi file .cube. */
+export const bakeStyle = (grade: Grade, color: ColorPlus, lutOf: LutOf): Lut => bake(layerFn({ amount: 1, grade, color }, lutOf));
+
+/** Gaya yang diencerkan: k = 0 netral, 1 penuh. Semua pengaturannya ikut mengecil, jadi hasilnya tetap bisa disetel satu per satu. */
+export function blendLook(grade: Grade, color: ColorPlus, k: number): { grade: Grade; color: ColorPlus } {
+  const n = Grade.parse({}), r = (v: number) => Math.round(v * 1000) / 1000, mix = (a: number, b: number) => r(a + (b - a) * k);
+  const wheel = (w: Wheels['mids']) => ({ hue: w.hue, amount: mix(0, w.amount), level: mix(0, w.level) }), curve = (p: Curves['all']): Curves['all'] => (k < 0.001 ? [] : p.map(([x, y]) => [x, mix(x, y)]));
+  return {
+    grade: Object.fromEntries(Object.entries(grade).map(([key, v]) => [key, mix(n[key as keyof Grade], v)])) as Grade,
+    color: {
+      lut: color.lut && { ...color.lut, amount: r(color.lut.amount * k) }, white: color.white && (color.white.map((v) => mix(1, v)) as [number, number, number]),
+      curves: { all: curve(color.curves.all), r: curve(color.curves.r), g: curve(color.curves.g), b: curve(color.curves.b) },
+      wheels: { shadows: wheel(color.wheels.shadows), mids: wheel(color.wheels.mids), highlights: wheel(color.wheels.highlights) },
+      hues: Object.fromEntries(Object.entries(color.hues).map(([h, v]) => [h, v && { hue: mix(0, v.hue), saturation: mix(0, v.saturation), light: mix(0, v.light) }])),
+    },
+  };
+}
+
+/** Rincian tabel rekaman log: lengkungnya curam, jadi lebih rapat dari tabel lain. */
+const LOG_SIZE = 65;
+const logs = new Map<string, Lut>();
+export function logTable(kind: LogKind, wide = false): Lut {
+  const key = `${kind}${wide}`, had = logs.get(key);
+  if (had) return had;
+  const l = bake(fromLog(kind, wide), LOG_SIZE);
+  logs.set(key, l);
+  return l;
+}
+
+/** Semua warna satu gambar selain grade-nya sendiri; dipakai preview dan ekspor supaya urutannya tidak pernah berbeda. */
+export interface Toning {
+  log: LogKind | null;
+  wide: boolean;
+  color: ColorPlus;
+  masks: Mask[];
+  after: Layer[];
+  /** tepi gelap dan ketajaman dari grup dan warna seluruh video */
+  edge: number;
+  sharp: number;
+}
+export function toningOf(p: { master?: Master; groups?: readonly ClipGroup[] }, c: { color: ColorPlus; masks?: readonly Mask[]; group?: string | null }, m: { log?: LogKind; wide?: boolean } | undefined, small = false): Toning {
+  const group = c.group ? p.groups?.find((g) => g.id === c.group) : undefined, after = [group, small && !p.master?.small ? undefined : p.master].filter((l) => !!l && !plainLayer(l)) as Layer[];
+  const sum = (k: 'vignette' | 'sharpness') => clamp(after.reduce((s, l) => s + l.grade[k] * l.amount, 0), 0, 1);
+  return { log: m?.log ?? null, wide: !!m?.wide, color: c.color, masks: (c.masks ?? []).filter((x) => x.on && x.amount > 0.001), after, edge: small ? 0 : sum('vignette'), sharp: small ? 0 : sum('sharpness') };
+}
+/** true bila warnanya butuh langkah tersendiri sesudah gambarnya jadi, bukan sekadar satu tabel klip. */
+export const layered = (t: Toning) => !!t.log || t.masks.length > 0 || t.edge > 0 || t.after.some((l) => !(idleGrade(l.grade) && plainColor(l.color)));

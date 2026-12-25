@@ -6,10 +6,9 @@ import { basename, extname, join, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { MOTION_FILE } from '../shared/camera.ts';
 import type { OpInput } from '../shared/ops.ts';
-import { Range } from '../shared/project.ts';
+import { LOGS, Optics, Range, Steady, type LogKind } from '../shared/project.ts';
 import { fontFile } from './lib/fonts.ts';
-import { library, importFile, refreshMotion, resumeImports, SUPPORTED } from './media.ts';
-import { Optics, Steady } from '../shared/project.ts';
+import { library, importFile, refreshMotion, refreshTech, resumeImports, SUPPORTED } from './media.ts';
 import { convertMedia, exportInfo, exportProject, FORMATS, freezeFrame, mediaFrame, projectFrame, savePhoto, type Format, type FrameView } from './render.ts';
 import { body, jpeg, json, num, on, oneOf, routes, sendFile, type Handler } from './http.ts';
 import { UserError } from './lib/errors.ts';
@@ -71,9 +70,19 @@ on('POST', '/api/media/:id/rebuild', ({ p }) => {
 on('PUT', '/api/media/upload', async ({ req, q }) => importFile(await saveUpload(req, q.get('name') ?? ''), { name: q.get('name')!, transcript: q.get('transcript') ?? undefined }));
 on('GET', '/api/media/:id', ({ p }) => store.getMedia(p[0]!));
 on('PATCH', '/api/media/:id', async ({ req, p }) => {
-  const { name } = await body(req);
-  if (typeof name !== 'string' || !name.trim()) throw new UserError('name wajib diisi');
-  return store.saveMedia(Object.assign(store.getMedia(p[0]!), { name: name.trim().slice(0, 200) }));
+  const { name, log } = await body(req), m = store.getMedia(p[0]!);
+  if (name === undefined && log === undefined) throw new UserError('Isi name (nama baru) atau log (jenis rekaman log)');
+  if (name !== undefined) {
+    if (typeof name !== 'string' || !name.trim()) throw new UserError('name wajib diisi');
+    m.name = name.trim().slice(0, 200);
+  }
+  if (log !== undefined) {
+    if (m.kind === 'audio') throw new UserError('Media suara tidak punya warna');
+    const kind = log ? oneOf(log, Object.keys(LOGS) as LogKind[], 'log') : undefined, root = m.derived?.from ?? m.id;
+    // Versi mundur dan gerak lambat halusnya berisi gambar yang sama, jadi ikut berubah.
+    for (const x of store.listMedia()) if (x === m || x.id === root || x.derived?.from === root) { if (kind) x.log = kind; else delete x.log; if (x !== m) store.saveMedia(x); }
+  }
+  return store.saveMedia(m);
 });
 on('DELETE', '/api/media/:id', ({ p }) => { store.removeMedia(p[0]!); return { ok: true }; });
 const derived = (name: (m: ReturnType<typeof store.getMedia>) => string) => ({ req, res, p }: Parameters<Handler>[0]) => {
@@ -124,7 +133,7 @@ function rangeOf(v: unknown, marked: Range | null): Range | undefined {
 }
 on('POST', '/api/projects/:id/export', async ({ req, p }) => {
   const b = await body(req);
-  return exportProject(p[0]!, { quality: oneOf(b.quality, ['high', 'medium', 'small'], 'quality', 'high'), mode: oneOf(b.mode, ['flat', '360'], 'mode', store.getProject(p[0]!).project.output), scale: [0.5, 1, 2].includes(b.scale) ? b.scale : 1, width: [3840, 5760, 7680].includes(b.width) ? b.width : undefined, range: rangeOf(b.range, store.getProject(p[0]!).project.range) });
+  return exportProject(p[0]!, { quality: oneOf(b.quality, ['high', 'medium', 'small'], 'quality', 'high'), mode: oneOf(b.mode, ['flat', '360'], 'mode', store.getProject(p[0]!).project.output), scale: [0.5, 1, 2].includes(b.scale) ? b.scale : 1, width: [3840, 5760, 7680].includes(b.width) ? b.width : undefined, range: rangeOf(b.range, store.getProject(p[0]!).project.range), deep: Number(b.depth) === 10 });
 });
 on('POST', '/api/convert', async ({ req }) => {
   const b = await body(req);
@@ -195,6 +204,7 @@ const server = createServer(async (req, res) => {
   }
 });
 await refreshMotion();
+void refreshTech();
 server.requestTimeout = 0; // unggahan video besar boleh lama
 server.listen(PORT, HOST, async () => {
   console.log(`Wastra Video siap: ${BASE}`);

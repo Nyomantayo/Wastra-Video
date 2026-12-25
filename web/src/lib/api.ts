@@ -1,4 +1,4 @@
-import type { Job, Media, Project } from '../../../shared/project.ts';
+import type { Job, LogKind, Media, Project } from '../../../shared/project.ts';
 import type { OpInput } from '../../../shared/ops.ts';
 
 export interface ProjectState { project: Project; canUndo: boolean; canRedo: boolean }
@@ -51,6 +51,7 @@ export const api = {
   pickMedia: () => call<{ media: Media[]; failed: { path: string; error: string }[] }>('POST', '/media/pick', {}),
   importPath: (path: string) => call<Media>('POST', '/media/import', { path }),
   renameMedia: (m: string, name: string) => call<Media>('PATCH', `/media/${id(m)}`, { name }),
+  setLog: (m: string, log: LogKind | null) => call<Media>('PATCH', `/media/${id(m)}`, { log }),
   rebuildMedia: (m: string) => call<unknown>('POST', `/media/${id(m)}/rebuild`, {}),
   removeMedia: (m: string) => call<unknown>('DELETE', `/media/${id(m)}`),
   thumbs: (m: string) => call<ThumbInfo>('GET', `/media/${id(m)}/thumbs.json`),
@@ -65,7 +66,7 @@ export const api = {
   duplicateProject: (p: string) => call<ProjectState>('POST', `/projects/${id(p)}/duplicate`, {}),
   deleteProject: (p: string) => call<unknown>('DELETE', `/projects/${id(p)}`),
 
-  exportProject: (p: string, o: { quality: 'high' | 'medium' | 'small'; mode: 'flat' | '360'; scale?: 0.5 | 1 | 2; /** 'marked' = hanya bagian yang ditandai di timeline */ range?: 'marked' | { from: number; to: number } }) => call<Job>('POST', `/projects/${id(p)}/export`, o),
+  exportProject: (p: string, o: { quality: 'high' | 'medium' | 'small'; mode: 'flat' | '360'; scale?: 0.5 | 1 | 2; depth?: 8 | 10; /** 'marked' = hanya bagian yang ditandai di timeline */ range?: 'marked' | { from: number; to: number } }) => call<Job>('POST', `/projects/${id(p)}/export`, o),
   convert: (o: { mediaId: string; format: ConvertFormat; stabilization: Stabilization }) => call<Job>('POST', '/convert', o),
   jobs: () => call<Job[]>('GET', '/jobs'),
   cancelJob: (j: string) => call<unknown>('POST', `/jobs/${id(j)}/cancel`, {}),

@@ -1,4 +1,5 @@
 /** Lapisan di atas klip: teks, gambar, video kecil, lalu teks otomatis. Teks memakai fungsi yang sama seperti ekspor. */
+import { plainLayer } from '../../../shared/color.ts';
 import { anchorPoint, captionAt } from '../../../shared/layers.ts';
 import { DEG } from '../../../shared/math.ts';
 import type { ImageOverlay, Project, TextOverlay, VideoOverlay } from '../../../shared/project.ts';
@@ -13,6 +14,8 @@ export interface OverlayTools {
   assets: Assets;
   /** menggambar video kecil w x h piksel; hasilnya ada di pojok kiri bawah kanvas yang dikembalikan */
   inset: (o: VideoOverlay, w: number, h: number, t: number) => HTMLCanvasElement | null;
+  /** gambar w x h piksel dengan warnanya sendiri; null = warnanya tidak diubah */
+  tint: (o: ImageOverlay, image: HTMLImageElement, w: number, h: number) => HTMLCanvasElement | null;
   layout: readonly PlacedClip[];
   /** waktu timeline dari frame klip utama yang sedang tampil */
   shown: number;
@@ -39,7 +42,7 @@ export function drawOverlays(ctx: CanvasRenderingContext2D, project: Project, t:
     if (k !== 1) ctx.scale(k, k);
     ctx.translate(-o.x * W, -o.y * H);
     const plain = k === 1 && (still || s.alpha === 1);
-    const box = o.type === 'text' ? (plain && !pose.rotation ? drawText(text, o, W, H) : drawTextSprite(ctx, o, W, H, Math.min(4, Math.max(1, k)))) : o.type === 'image' ? drawImage(ctx, o, W, H, tools.assets) : drawVideo(ctx, o, W, H, t, tools);
+    const box = o.type === 'text' ? (plain && !pose.rotation ? drawText(text, o, W, H) : drawTextSprite(ctx, o, W, H, Math.min(4, Math.max(1, k)))) : o.type === 'image' ? drawImage(ctx, o, W, H, tools) : drawVideo(ctx, o, W, H, t, tools);
     ctx.restore();
     // Kotak pilihan ikut membesar dari titik tengahnya, kecuali oleh animasi masuk/keluar.
     if (box) { const g = pose.scale - 1; boxes.set(o.id, { x: box.x + dx - (box.width * g) / 2, y: box.y + dy - (box.height * g) / 2, width: box.width * pose.scale, height: box.height * pose.scale, turn: pose.rotation }); }
@@ -70,12 +73,14 @@ function frame(ctx: CanvasRenderingContext2D, o: ImageOverlay | VideoOverlay, W:
   ctx.roundRect(box.x, box.y, width, height, o.radius * Math.min(width, height));
   return box;
 }
-function drawImage(ctx: CanvasRenderingContext2D, o: ImageOverlay, W: number, H: number, assets: Assets): Area | null {
-  const a = assets.image(o.mediaId);
+/** Sama dengan imageTable() di server/lib/grading.ts: tepi gelap dan ketajaman tidak berlaku untuk gambar tempelan. */
+const plainImage = (o: ImageOverlay) => plainLayer({ amount: 1, grade: { ...o.grade, vignette: 0, sharpness: 0 }, color: o.tone });
+function drawImage(ctx: CanvasRenderingContext2D, o: ImageOverlay, W: number, H: number, tools: OverlayTools): Area | null {
+  const a = tools.assets.image(o.mediaId);
   if (!a) return null;
   const b = frame(ctx, o, W, H, a.width / a.height);
   if (o.radius > 0) ctx.clip();
-  ctx.drawImage(a.image, b.x, b.y, b.width, b.height);
+  ctx.drawImage((plainImage(o) ? null : tools.tint(o, a.image, b.width, b.height)) ?? a.image, b.x, b.y, b.width, b.height);
   return b;
 }
 const masks = new Map<string, HTMLCanvasElement>();

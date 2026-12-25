@@ -3,7 +3,8 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createCanvas } from '@napi-rs/canvas';
 import { applyOps, createProject, newId, type OpInput } from '../shared/ops.ts';
-import { CANVAS_PRESETS, type CanvasPreset, type Job, type Media, type Project } from '../shared/project.ts';
+import { blendLook } from '../shared/color.ts';
+import { CANVAS_PRESETS, ColorPlus, Grade, type CanvasPreset, type Job, type Media, type Project } from '../shared/project.ts';
 import type { MediaSpeech, SpokenWord } from '../shared/speech.ts';
 import { projectDuration } from '../shared/timeline.ts';
 import { parseSrt } from '../server/lib/captions.ts';
@@ -92,6 +93,8 @@ export class FakeEditor {
       case 'POST media/detect': return { items: [{ kind: 'face', yaw: 30, pitch: -4, size: 6, score: 0.93 }, { kind: 'person', yaw: 31, pitch: -20, size: 18, score: 0.8 }] };
       case 'POST media/auto-censor': return analyzed({ censors: Array.from({ length: 2 }, (_, i) => ({ id: newId('sen'), name: `Wajah ${i + 1}`, shape: 'circle', size: 9, from: null, to: null, keys: [{ t: 0, yaw: i * 40, pitch: 0 }] })), found: 3 });
       case 'POST media/auto-grade': return { grade: { exposure: 1.4, contrast: 1, saturation: 1, temperature: 0, tint: 0, highlights: 0, shadows: 0.3, fade: 0, vignette: 0, sharpness: 0 } };
+      case 'POST projects/match-color': return { clips: body.clipIds.map((id: string) => ({ id, ...blendLook(Grade.parse({ saturation: 0.8 }), ColorPlus.parse({ wheels: { mids: { hue: 200, amount: 0.2 } } }), body.strength) })) };
+      case 'PATCH media/': return Object.assign(this.media.get(p[1]!)!, 'log' in body ? { log: body.log ?? undefined } : { name: body.name });
       case 'POST media/beats': return { bpm: 120, beats: Array.from({ length: 16 }, (_, i) => i / 2), strong: [0, 2, 4, 6] };
       case 'POST media/photo': return { file: 'foto.jpg', path: 'C:\\hasil\\foto.jpg', url: '/x', size: 2e6, createdAt: '' };
       case 'POST media/freeze': { const from = this.media.get(p[1]!)!, m = media({ id: 'med_beku', kind: 'image', is360: from.is360, duration: 0, hasAudio: false }); this.media.set(m.id, m); return m; }

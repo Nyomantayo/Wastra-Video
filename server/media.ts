@@ -1,6 +1,6 @@
 /** Impor media: mengenali jenis file, lalu menyiapkan proxy, thumbnail, gelombang suara, dan data gerakan. */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { MOTION_FILE, MOTION_STRIDE } from '../shared/camera.ts';
@@ -11,7 +11,8 @@ import { ffmpeg, ffmpegFrames, packetTimes, probe } from './lib/ffmpeg.ts';
 import { gpu, proxyArgs } from './lib/gpu.ts';
 import { exactFps, Graph } from './lib/graph.ts';
 import { readInsv } from './lib/insv.ts';
-import { mediaDir, mediaFile, motionOf, shakeStamp, type Tech } from './lib/mediadata.ts';
+import { guessLog } from './lib/logguess.ts';
+import { mediaDir, mediaFile, motionOf, saveTech, shakeStamp, type Tech } from './lib/mediadata.ts';
 import { lensBlock, NEUTRAL_SEAM } from './lib/params.ts';
 import { DIR, DISK_RESERVE, freeBytes, ROOT } from './lib/paths.ts';
 import { computeMotion, upgradeMotion, writeMotion } from './lib/stabilize.ts';
@@ -97,9 +98,20 @@ async function identify(path: string, name: string, extra: Partial<Media>, force
     duration: fps ? frames / fps : kind === 'image' ? 0 : seconds, width, height, fps, frames,
     hasAudio: !!audio && kind !== 'image', hasMotion: false, camera: '', createdAt: new Date().toISOString(), status: 'processing', progress: 0, ...(old?.derived && { derived: old.derived, is360: old.is360 }), ...extra,
   };
+  if (v) {
+    // Versi mundur dan gerak lambat halus berisi gambar log yang sama dengan rekaman asalnya, tetapi filenya tidak lagi mencatat itu.
+    const from = media.derived && (findMedia(media.derived.from) ?? old);
+    if (from ? from.wide : isFull(v) && kind !== 'image') media.wide = true;
+    // Pilihan pemakai pada media lama tidak ditebak ulang.
+    const log = (old ?? from) ? (old ?? from)!.log : kind === 'image' ? undefined : guessLog(path, v, info);
+    if (log) media.log = log;
+  }
   return { media, prepare: () => prepare(media, v, info) };
 }
 
+const isFull = (v: any) => v?.color_range === 'pc' || /^yuvj/.test(v?.pix_fmt ?? '');
+/** Bit per warna, dari nama format pikselnya (yuv420p10le, p010le, ...). */
+export const depthOf = (v: any) => { const n = Number(/(?:p|p0|gray|gbrp)(\d\d)(?:le|be)?$/.exec(v?.pix_fmt ?? '')?.[1] ?? 8); return n >= 9 && n <= 16 ? n : 8; };
 /** Normalisasi warna sumber ke BT.709 rentang terbatas. */
 function colorFix(v: any): string {
   if (!v) return '';
@@ -128,8 +140,7 @@ async function prepare(m: Media, v: any, info: any): Promise<void> {
     }
   };
   const { cuda } = await gpu(), hw = cuda ? ['-hwaccel', 'cuda'] : [];
-  const pc = v?.color_range === 'pc' || /^yuvj/.test(v?.pix_fmt ?? '');
-  const tech: Tech = { fullRange: pc && m.kind !== 'image', colorFix: m.kind === 'image' ? '' : colorFix(v), density: m.width / (2 * Math.PI) };
+  const tech: Tech = { fullRange: isFull(v) && m.kind !== 'image', colorFix: m.kind === 'image' ? '' : colorFix(v), depth: depthOf(v), density: m.width / (2 * Math.PI) };
   if (m.kind === 'video') {
     const [w, h] = [90, 270].includes(Math.abs(Number(v.side_data_list?.find((d: any) => d.rotation !== undefined)?.rotation ?? 0))) ? [v.height, v.width] : [v.width, v.height], q = squareUp(v, w, h);
     Object.assign(tech, { deinterlace: q.deinterlace, shape: q.shape });
@@ -153,7 +164,7 @@ async function prepare(m: Media, v: any, info: any): Promise<void> {
     tech.density = (tech.lensA[1]! * m.width) / (tech.lensA[0]! + 1);
     report(0.1, true);
   }
-  writeFileSync(file('tech.json'), JSON.stringify(tech));
+  saveTech(m.id, tech);
   // Goyangannya dibaca dari gambar, yang tidak berubah saat media disiapkan ulang.
   if (m.kind === 'video' && shakeStamp(m.id)) m.hasShake = true;
   inheritMotion(m);
@@ -187,7 +198,7 @@ async function prepare(m: Media, v: any, info: any): Promise<void> {
     if (m.is360) {
       const g = await Graph.create(2880, 1440, m.fps, m.frames);
       const clip = Clip.parse({ id: 'p', mediaId: m.id, in: 0, out: m.duration, stabilization: 'off' });
-      const out = await g.clip({ canvas: { width: 2880, height: 1440, fps: 30, background: { type: 'color', color: '#000000' } } }, clip, m, 0, { mode: '360' });
+      const out = await g.clip({ canvas: { width: 2880, height: 1440, fps: 30, background: { type: 'color', color: '#000000' } } }, clip, { ...m, log: undefined }, 0, { mode: '360' }); // log diubah saat ditampilkan, jadi pilihannya bisa diganti tanpa membuat ulang proxy
       const a = m.hasAudio ? g.input('-i', file('audio.m4a')) : -1;
       const { args, input } = g.build(out, [...h264, ...(a >= 0 ? ['-map', `${a}:a`] : []), ...tail]);
       await ffmpeg({ args, input, cwd: ROOT, onProgress });
@@ -258,6 +269,17 @@ export async function refreshMotion(list: Media[] = listMedia()): Promise<void> 
       if (motion) writeMotion(mediaDir(m.id), motion);
     } catch (e) { console.error(`Data stabilisasi ${m.name} belum bisa diperbarui:`, (e as Error).message); }
   }
+}
+/**
+ * Media dari versi lama belum mencatat jumlah bit warna dan rentangnya. Lengkungnya sengaja tidak ditebak di sini,
+ * supaya warna proyek yang sudah ada tidak berubah sendiri.
+ */
+export async function refreshTech(list: Media[] = listMedia()): Promise<void> {
+  for (const m of list) if (m.status === 'ready' && m.kind !== 'audio' && m.kind !== 'image') try {
+    const file = mediaFile(m.id, 'tech.json'), tech = JSON.parse(readFileSync(file, 'utf8')) as Tech;
+    if (tech.depth === undefined && existsSync(m.path)) saveTech(m.id, { ...tech, depth: depthOf((await probe(m.path)).streams.find((s: any) => s.codec_type === 'video')) });
+    if (tech.fullRange && !m.wide) saveMedia(Object.assign(m, { wide: true }));
+  } catch (e) { console.error(`Data warna ${m.name} belum bisa dilengkapi:`, (e as Error).message); }
 }
 export function resumeImports(): void {
   for (const m of listMedia()) if (m.status === 'processing') {

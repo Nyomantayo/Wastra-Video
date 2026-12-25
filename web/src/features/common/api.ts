@@ -58,7 +58,7 @@ export const v2 = {
   slowmo: () => call<{ ai: boolean }>('GET', '/slowmo'),
   detect: (m: string, o: { t: number; kinds?: Detected['kind'][]; stabilization?: Stabilization }) => call<{ items: Detected[] }>('POST', `/media/${id(m)}/detect`, o),
   autoCensor: (m: string, o: { from?: number; to?: number; stabilization?: Stabilization }) => call<Job>('POST', `/media/${id(m)}/auto-censor`, o),
-  autoGrade: (m: string, o: { t?: number; yaw?: number; pitch?: number; fov?: number }) => call<{ grade: Partial<Grade> }>('POST', `/media/${id(m)}/auto-grade`, o),
+  autoGrade: (m: string, o: { t?: number; yaw?: number; pitch?: number; fov?: number }) => call<{ grade: Partial<Grade>; color: { white: [number, number, number] | null } }>('POST', `/media/${id(m)}/auto-grade`, o),
   autoEdit: (p: string, o: { mediaIds: string[]; duration: number; musicId?: string; style?: EditStyle }) => call<Job>('POST', `/projects/${id(p)}/auto-edit`, { ...o, origin }),
 
   autoCaptions: (p: string, o: { language: 'id' | 'en' | 'auto'; source: 'all' | 'voice' | 'clips' }) => call<Job>('POST', `/projects/${id(p)}/captions/auto`, { ...o, origin }),

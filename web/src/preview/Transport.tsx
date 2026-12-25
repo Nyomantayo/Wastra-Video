@@ -1,7 +1,9 @@
-import { ChevronLeft, ChevronRight, Diamond, Map as MapIcon, Maximize, Pause, Play, Settings2, SkipBack, Sparkle, StepBack, StepForward, Volume2, VolumeX } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Diamond, Map as MapIcon, Maximize, Pause, Play, Settings2, SkipBack, Sparkle, StepBack, StepForward, TriangleAlert, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { projectDuration } from '../../../shared/timeline.ts';
 import { player, usePlayback } from '../engine/player.ts';
+import { CompareButtons } from '../features/color/Compare.tsx';
+import { useColor } from '../features/color/state.ts';
 import { PhotoButton } from '../features/photo/PhotoButton.tsx';
 import { jumpKey, toggleKey, useCurrentClip } from '../lib/actions.ts';
 import { cameraMode, keyNear } from '../lib/camera-edit.ts';
@@ -32,9 +34,11 @@ export function Transport() {
         {playing && rate !== 1 && <span className="rate num" role="status">{rate < 0 ? 'Mundur ' : ''}{Math.abs(rate)}×</span>}
         <span className="time num"><span ref={code} /> <span className="faint">/ {timecode(projectDuration(project), project.canvas.fps)}</span></span>
         <IconButton icon={level ? Volume2 : VolumeX} tip={level ? 'Bisukan preview' : 'Bunyikan preview'} onClick={() => volume(level ? 0 : 1)} />
+        <CompareButtons />
         <IconButton icon={Settings2} tip="Pilihan preview" onClick={(e) => openMenu(e, [
           ...(has360 ? [{ label: 'Peta panorama', icon: MapIcon, on: minimap, run: () => setPreview({ minimap: !minimap }) }] : []),
           { label: 'Tajam saat jeda', icon: Sparkle, on: sharp, run: () => setPreview({ sharp: !sharp }) },
+          { label: 'Tandai bagian tanpa detail', icon: TriangleAlert, on: useColor.getState().zebra, run: () => useColor.setState((s) => ({ zebra: !s.zebra })) },
         ])} />
         <PhotoButton />
         <IconButton icon={Maximize} tip="Layar penuh" onClick={full} />

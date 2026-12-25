@@ -2,13 +2,15 @@
  * Penyusun filtergraph FFmpeg untuk satu potongan output.
  * Setiap lapisan klip menghasilkan aliran yuv420p seukuran kanvas, fps tetap, mulai dari waktu 0.
  */
-import { Clip, TRANSITIONS, type ChromaKey, type Fx, type Media, type Project } from '../../shared/project.ts';
+import { toningOf, type Toning } from '../../shared/color.ts';
+import { Clip, Grade, TRANSITIONS, type ChromaKey, type Fx, type Media, type Project } from '../../shared/project.ts';
 import { cameraAt, projectionRadius, steadyAt, viewRotation } from '../../shared/camera.ts';
 import { anchorAt, anchorPoint, censorBlock, censorsFor, clipBox, flatLook } from '../../shared/layers.ts';
+import { maskBlock } from '../../shared/mask.ts';
 import { clipDuration, frontAt, fronts, layoutClips, overlayState, sourceAt } from '../../shared/timeline.ts';
 import { DEG, IDENTITY } from '../../shared/math.ts';
 import { seamAt } from './calibrate.ts';
-import { colorFile } from './luts.ts';
+import { imageTable, tonePlain, toneRow, toneTables, type ToneSetup } from './grading.ts';
 import { findMedia } from './store.ts';
 import { mediaFile, motionOf, techOf } from './mediadata.ts';
 import { NEUTRAL_SEAM, PARAM_FRAME_FLOATS, PARAM_W, writeParams, writeRow, type FrameParams, type StaticParams } from './params.ts';
@@ -75,6 +77,11 @@ export function retime(clip: Clip, srcFps: number, f0: number, seconds: number):
 
 interface LayerState { alpha: number; x: number; y: number; width: number; height: number; radius: number; border: number; color: [number, number, number]; soft?: number; turn?: number; yaw?: number; pitch?: number }
 type Row = (out: Float32Array, frame: number, row: number, rows: number, j: number) => void;
+/** Warna sesudah grade (tabel, area, warna seluruh video), dikerjakan kernel tone_* dalam angka pecahan. */
+interface Tone { toning: Toning; setup: ToneSetup; /** grade klip yang dikerjakan di langkah ini */ late: Grade | null }
+export type Colored = Pick<Project, 'canvas'> & Partial<Pick<Project, 'master' | 'groups'>>;
+const NEUTRAL = Grade.parse({}), GRADED = Object.keys(NEUTRAL).filter((k) => k !== 'sharpness') as (keyof Grade)[];
+const touched = (g: Grade) => GRADED.some((k) => g[k] !== NEUTRAL[k]);
 
 export class Graph {
   readonly inputs: string[][] = [];
@@ -86,18 +93,24 @@ export class Graph {
   private rows: Row[] = [];
   private labels = 0;
   private hw: boolean;
+  /** hasil 10-bit: semua gambar perantara ikut 10-bit */
+  readonly deep: boolean;
 
-  private constructor(width: number, height: number, fps: number, count: number, hw: boolean) {
-    this.width = width; this.height = height; this.fps = exactFps(fps); this.count = count; this.hw = hw;
+  private constructor(width: number, height: number, fps: number, count: number, hw: boolean, deep = false) {
+    this.width = width; this.height = height; this.fps = exactFps(fps); this.count = count; this.hw = hw; this.deep = deep;
   }
-  static async create(width: number, height: number, fps: number, count: number): Promise<Graph> {
+  static async create(width: number, height: number, fps: number, count: number, deep = false): Promise<Graph> {
     const g = await gpu();
     if (!g.opencl) throw new UserError('GPU dengan OpenCL tidak terdeteksi, padahal dibutuhkan untuk render 360. Perbarui driver kartu grafis lalu nyalakan ulang aplikasi.', 503);
-    return new Graph(width, height, fps, count, g.cuda);
+    return new Graph(width, height, fps, count, g.cuda, deep);
   }
   label(p = 'v') { return `${p}${this.labels++}`; }
   input(...args: string[]) { this.inputs.push(args); return this.inputs.length - 1; }
   add(f: string) { this.filters.push(f); }
+  /** format gambar di CPU dan di GPU */
+  private get flat() { return this.deep ? 'yuv420p10le' : 'yuv420p'; }
+  private get semi() { return this.deep ? 'p010le' : 'nv12'; }
+  private get bits() { return this.deep ? 10 : 8; }
   private get rate() { const [n, d] = rational(this.fps); return `${n}/${d}`; }
 
   /** Gambar diam sepanjang `count` frame. */
@@ -111,9 +124,9 @@ export class Graph {
    * Gambar satu klip seukuran bw x bh tanpa latar, sebagai aliran nv12 di GPU.
    * `first` = nomor frame output pertama sejak awal klip (negatif = klip belum mulai, frame pertamanya ditahan).
    */
-  private picture(clip: Clip, media: Media, bw: number, bh: number, first: number, crop: [number, number], o: { pano: boolean; draft: boolean; shifts: number[]; under?: string; front?: number }): string[] {
+  private picture(clip: Clip, media: Media, bw: number, bh: number, first: number, crop: [number, number], o: { pano: boolean; draft: boolean; shifts: number[]; under?: string; front?: number; /** langsung sampai warna akhir; hasilnya untuk unpack() */ tone?: Tone; /** masih akan diolah lagi: simpan 16-bit */ more?: boolean; /** diisi pandangan tiap gambar */ views?: ((j: number) => FrameParams)[] }): string[] {
     const tech = techOf(media), motion = motionOf(media), { pano, draft } = o, still = media.kind === 'image';
-    const srcFps = still ? this.fps : exactFps(media.fps), dual = media.kind === 'insv' && !draft, n = o.shifts.length;
+    const srcFps = still ? this.fps : exactFps(media.fps), dual = media.kind === 'insv' && !draft, n = o.shifts.length, format = still || ((tech.depth ?? 8) > 8 && !draft) ? 'p010le' : 'nv12';
     const lead = Math.max(0, -first), begin = Math.max(0, first);
 
     // ---- pemetaan frame output -> frame sumber ----
@@ -137,14 +150,14 @@ export class Graph {
       const big = Math.max(media.width, media.height), near = Math.min(1, ...clip.camera.map((c) => c.fov / 100)), k = Math.min(1, pano || media.is360 ? 1 : (2 * Math.max(bw / crop[0], bh / crop[1])) / near / big, 8192 / big);
       // Bagian tembus pandang (logo PNG) diisi warna latar; tanpa ini tepinya bergerigi karena nv12 tidak punya alpha.
       const [a, b, c] = [this.label('alf'), this.label('alf'), this.label('alf')], solid = `format=rgba,split[${a}][${b}];[${a}]drawbox=c=${(o.under ?? '#000000').replace('#', '0x')}@1:t=fill:replace=1[${c}];[${c}][${b}]overlay=format=rgb,`;
-      const l = this.still(source, `${media.is360 ? '' : solid}scale=${even(media.width * k)}:${even(media.height * k)}:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=nv12`);
+      const l = this.still(source, `${media.is360 ? '' : solid}scale=${even(media.width * k)}:${even(media.height * k)}:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=${format}`);
       this.fan(l, n).forEach((x, i) => streams[i]!.push(x));
     } else {
       // `-t` dihitung dari frame pertama yang terbaca, jadi setelah noaccurate_seek batasnya dipasang di filter.
       const i = this.input(...(this.hw ? ['-hwaccel', 'cuda'] : []), ...seek, ...(count ? ['-t', Math.max(0.5, need).toFixed(3)] : []), '-an', '-i', source);
       for (const v of dual ? [0, 1] : [0]) {
         const l = this.label('src');
-        this.add(`[${i}:v:${v}]${steady}${tech.colorFix && !draft ? `${tech.colorFix},` : ''}format=nv12,settb=1/1000000[${l}]`);
+        this.add(`[${i}:v:${v}]${steady}${tech.colorFix && !draft ? `${tech.colorFix},` : ''}format=${format},settb=1/1000000[${l}]`);
         this.fan(l, n).forEach((x, k) => {
           const t = this.label('tim');
           // start_time=0 menahan frame pertama bila videonya baru mulai di tengah potongan.
@@ -157,7 +170,7 @@ export class Graph {
     // ---- parameter per frame ----
     const st: StaticParams = {
       fullRange: draft ? false : tech.fullRange, seamWidth: 2.5, seam: tech.seam ?? NEUTRAL_SEAM,
-      lensA: tech.lensA, lensB: tech.lensB, grade: clip.grade,
+      lensA: tech.lensA, lensB: tech.lensB, grade: clip.grade, dither: o.more || (!this.deep && !touched(clip.grade)) ? 0 : this.bits,
     };
     const density = draft ? PROXY_DENSITY : media.kind === 'insv' ? tech.density : media.width / (2 * Math.PI), long = Math.max(bw, bh);
     const front = o.front ?? cameraAt(clip.camera, clip.in).yaw;
@@ -168,11 +181,11 @@ export class Graph {
         while (Math.round(((time.at(cursor + 1) + offset(k)) * this.fps) / 1e6) <= j) cursor++;
         return Math.min(media.frames - 1, f0 + cursor);
       };
-      this.rows.push((out, frame, row, rows, jj) => {
+      const view = (jj: number): FrameParams => {
         const j = Math.max(0, jj - lead), idx = still ? 0 : sourceFrame(jj), tSrc = idx / srcFps, tCam = sourceAt(clip, (begin + j) / this.fps + shift);
         let f: FrameParams;
         const flat = media.is360 ? undefined : flatLook(clip, crop, media, tCam, tSrc), near = flat ? flat.w * (flat.warp?.zoom ?? 1) : 1;
-        if (flat) f = { mode: 'flat', supersample: Math.max(1, Math.min(4, Math.ceil(((media.width * near) / bw) * 0.8))), flat, rHalf: 1, lens: 0, rot: IDENTITY, censors: censorBlock(clip.censors, tCam, null, media.height / media.width) };
+        if (flat) f = { mode: 'flat', supersample: Math.max(1, Math.min(4, Math.ceil(((media.width * near) / bw) * 0.8))), flat, rHalf: 1, lens: 0, rot: IDENTITY, censors: censorBlock(clip.censors, tCam, null, media.height / media.width), masks: maskBlock(clip.masks, tCam, null, media.height / media.width) };
         else {
           const cam = pano ? { ...cameraAt([], 0), yaw: frontAt(clip, front, tCam) } : cameraAt(clip.camera, tCam), rHalf = projectionRadius(cam.fov, cam.lens);
           const ratio = pano ? density / (bw / (2 * Math.PI)) : (density * rHalf) / (long / 2);
@@ -181,14 +194,72 @@ export class Graph {
             rot: viewRotation(cam, clip.stabilization, motion, tSrc, srcFps), steady: steadyAt(clip.stabilization, clip.stepDamping, motion, tSrc, srcFps),
             seamTable: dual && tech.seam ? seamAt(tech.seam, tSrc) : undefined,
             censors: clip.censors.length ? censorBlock(clip.censors, tCam, viewRotation(cam, 'off', null, 0, 1)) : undefined,
+            masks: clip.masks.length ? maskBlock(clip.masks, tCam, viewRotation(cam, 'off', null, 0, 1)) : undefined,
           };
         }
-        writeParams(out, frame, row, rows, st, f);
-      });
-      const ups = sources.map((x) => this.up(x)), out = this.label('pic');
-      this.add(`${ups.map((l) => `[${l}]`).join('')}[par${this.rows.length - 1}]program_opencl=source=server/kernel/reframe.cl:kernel=${dual ? 'reframe_dual' : 'reframe_single'}:inputs=${ups.length + 1}:size=${bw}x${bh}[${out}]`);
+        return f;
+      };
+      o.views?.push(view);
+      this.rows.push((out, frame, row, rows, jj) => writeParams(out, frame, row, rows, st, view(jj)));
+      const par = `par${this.rows.length - 1}`;
+      if (o.tone) return this.tone(sources.flatMap((x) => this.planes(x, format !== 'nv12')), dual ? 'tone_dual' : 'tone_single', par, o.tone, view, bw, bh);
+      const kind = this.kind(o.more ? 'p016le' : this.semi), ups = sources.map((x) => this.up(x)), out = this.label('pic');
+      this.add(`${[kind, ...ups, par].map((l) => `[${l}]`).join('')}program_opencl=source=server/kernel/reframe.cl:kernel=${dual ? 'reframe_dual' : 'reframe_single'}:inputs=${ups.length + 2}:size=${bw}x${bh}[${out}]`);
       return out;
     });
+  }
+
+  // ---------- warna (kernel tone_* di reframe.cl, lihat grading.ts) ----------
+  /**
+   * Gambar kosong yang hanya menentukan format hasil kernel: FFmpeg menyamakannya dengan masukan pertama.
+   * Jumlah framenya harus sama dengan hasilnya, karena keluaran berhenti saat masukan pertama habis.
+   */
+  private kind(format: string): string {
+    const o = this.label('jns');
+    this.add(`color=c=black:s=2x2:r=${this.rate},trim=end_frame=${this.count},format=${format},${TAGS},hwupload[${o}]`);
+    return o;
+  }
+  /** Y, U, dan V sebagai tiga gambar abu-abu di GPU, supaya satu kernel bisa membaca ketiganya sekaligus. */
+  private planes(l: string, deep: boolean): string[] {
+    const out = ['y', 'u', 'v'].map((p) => this.label(p));
+    this.add(`[${l}]format=${deep ? 'yuv420p16le' : 'yuv420p'},extractplanes=y+u+v${out.map((x) => `[${x}]`).join('')}`);
+    return out.map((x) => this.up(x));
+  }
+  /** Langkah warna; hasilnya masih berupa satu gambar abu-abu setinggi 1,5 kali (lihat unpack). */
+  private tone(inputs: string[], kernel: string, par: string | null, t: Tone, view: (j: number) => FrameParams, w: number, h: number): string {
+    const { setup } = t, lut = this.label('tab'), out = this.label('wrn'), i = this.input('-f', 'rawvideo', '-pix_fmt', 'rgba64le', '-video_size', `${setup.width}x${setup.height}`, '-framerate', this.rate, '-i', setup.file);
+    this.add(`[${i}:v]hwupload[${lut}]`);
+    this.rows.push((buf, frame, row, rows, j) => writeRow(buf, frame, row, rows, toneRow(view(j), setup, t.toning, t.late, this.bits)));
+    const all = [this.kind(this.deep ? 'gray16le' : 'gray'), ...inputs, ...(par ? [par] : []), `par${this.rows.length - 1}`, lut];
+    this.add(`${all.map((l) => `[${l}]`).join('')}program_opencl=source=server/kernel/reframe.cl:kernel=${kernel}:inputs=${all.length}:size=${w}x${h * 1.5}[${out}]`);
+    return out;
+  }
+  /** Hasil langkah warna ke gambar yuv biasa di CPU: Y di atas, U kiri bawah, V kanan bawah. */
+  private unpack(l: string, w: number, h: number): string {
+    const [a, b, c, y, u, v] = ['a', 'b', 'c', 'y', 'u', 'v'].map((p) => this.label(p)), o = this.label('cpu');
+    this.add(`[${l}]hwdownload,format=${this.deep ? 'gray16le' : 'gray'},split=3[${a}][${b}][${c}];[${a}]crop=${w}:${h}:0:0[${y}];[${b}]crop=${w / 2}:${h / 2}:0:${h}[${u}];[${c}]crop=${w / 2}:${h / 2}:${w / 2}:${h}[${v}]`);
+    this.add(`[${y}][${u}][${v}]mergeplanes=map0s=0:map0p=0:map1s=1:map1p=0:map2s=2:map2p=0:format=${this.deep ? 'yuv420p16le,format=yuv420p10le' : 'yuv420p'},${TAGS},setsar=1[${o}]`);
+    return o;
+  }
+  /**
+   * Gambar klip sampai warna akhirnya, di CPU. Tanpa efek dan buram gerak semuanya selesai dalam satu kernel;
+   * selain itu gambar perantaranya 16-bit, jadi tidak ada pembulatan 8-bit di tengah jalan.
+   */
+  private colored(clip: Clip, media: Media, bw: number, bh: number, first: number, crop: [number, number], toning: Toning, o: { pano: boolean; draft: boolean; shifts: number[]; under?: string; front?: number }): string {
+    const plain = tonePlain(toning), fx = anyFx(clip.fx, o.pano), n = o.shifts.length, one = n === 1 && !fx, views: ((j: number) => FrameParams)[] = [];
+    const tone: Tone | undefined = plain ? undefined : { toning, setup: toneTables(toning), late: one || toning.log ? clip.grade : null };
+    if (tone && one) return this.unpack(this.picture(clip, media, bw, bh, first, crop, { ...o, tone })[0]!, bw, bh);
+    const layers = this.picture(tone?.late ? { ...clip, grade: NEUTRAL } : clip, media, bw, bh, first, crop, { ...o, more: !!tone || (this.deep && (n > 1 || fx)), views });
+    let frame = layers[0]!;
+    if (n > 1) {
+      frame = this.label('avg');
+      this.add(`${layers.map((l) => `[${l}]`).join('')}program_opencl=source=server/kernel/compose.cl:kernel=mean${n}:inputs=${n}:size=${bw}x${bh}[${frame}]`);
+    }
+    if (fx) frame = this.effects(frame, clip.fx, bw, bh, first, o.pano);
+    if (!tone) return this.down(frame);
+    const cpu = this.label('dlm');
+    this.add(`[${frame}]hwdownload,format=p016le[${cpu}]`);
+    return this.unpack(this.tone(this.planes(cpu, true), 'tone_frame', null, tone, views[0]!, bw, bh), bw, bh);
   }
   private fan(l: string, n: number): string[] {
     if (n === 1) return [l];
@@ -204,12 +275,12 @@ export class Graph {
   private up(l: string, rgb = false) { const u = this.label('up'); this.add(`[${l}]${rgb ? '' : `${TAGS},`}hwupload[${u}]`); return u; }
   private down(l: string) {
     const o = this.label('cpu');
-    this.add(`[${l}]hwdownload,format=nv12,format=yuv420p,${TAGS},setsar=1[${o}]`);
+    this.add(`[${l}]hwdownload,format=${this.semi},format=${this.flat},${TAGS},setsar=1[${o}]`);
     return o;
   }
 
   /** Lapisan satu klip lengkap dengan latar, mulai dari frame ke-`first` sejak awal klip. */
-  async clip(project: Pick<Project, 'canvas'>, clip: Clip, media: Media, first: number, opt: LayerOptions): Promise<string> {
+  async clip(project: Colored, clip: Clip, media: Media, first: number, opt: LayerOptions): Promise<string> {
     const W = this.width, H = this.height, pano = opt.mode === '360' && media.is360, draft = !!opt.draft && media.kind === 'insv';
     // Video atau foto biasa di hasil 360 menjadi layar datar yang melayang di depan penonton, bukan ditarik mengelilingi bola.
     if (opt.mode === '360' && !media.is360) return this.screen(project, clip, media, first, opt);
@@ -219,23 +290,11 @@ export class Graph {
     // Buram gerak: rata-rata beberapa saat di dalam selang satu frame.
     const span = clip.motionBlur / this.fps, moving = Math.max(clip.speed, ...clip.speedCurve.map((k) => k.speed)) * clip.motionBlur;
     const subs = opt.draft || clip.motionBlur <= 0 || media.kind === 'image' ? 1 : Math.max(3, Math.min(bw > 4096 ? 4 : 8, Math.ceil(moving * 1.5))); // hasil 5.7K/8K dibatasi supaya memori GPU cukup
-    const layers = this.picture(clip, media, bw, bh, first, box.crop, { pano, draft, front: opt.front, shifts: Array.from({ length: subs }, (_, k) => (span * k) / subs), under: project.canvas.background.type === 'color' ? project.canvas.background.color : undefined });
-    let gpuFrame = layers[0]!;
-    if (subs > 1) {
-      gpuFrame = this.label('avg');
-      this.add(`${layers.map((l) => `[${l}]`).join('')}program_opencl=source=server/kernel/compose.cl:kernel=mean${subs}:inputs=${subs}:size=${bw}x${bh}[${gpuFrame}]`);
-    }
-    if (anyFx(clip.fx, pano)) gpuFrame = this.effects(gpuFrame, clip.fx, bw, bh, first, pano);
-    let cur = this.down(gpuFrame);
-    const colors = colorFile(clip.color);
-    if (colors) {
-      const o = this.label('lut');
-      this.add(`[${cur}]scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=gbrp10le,lut3d=file=${colors}:interp=trilinear,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,${TAGS}[${o}]`);
-      cur = o;
-    }
+    const toning = toningOf(project, clip, media), sharp = Math.min(1, clip.grade.sharpness + toning.sharp);
+    let cur = this.colored(clip, media, bw, bh, first, box.crop, toning, { pano, draft, front: opt.front, shifts: Array.from({ length: subs }, (_, k) => (span * k) / subs), under: project.canvas.background.type === 'color' ? project.canvas.background.color : undefined });
     const finish = [
       clip.denoise > 0 && `hqdn3d=${(5 * clip.denoise).toFixed(2)}:${(4 * clip.denoise).toFixed(2)}:${(7 * clip.denoise).toFixed(2)}:${(6 * clip.denoise).toFixed(2)}`,
-      clip.grade.sharpness > 0 && `unsharp=${bh > 1500 ? '7:7' : '5:5'}:${(1.4 * clip.grade.sharpness).toFixed(3)}:3:3:0`,
+      sharp > 0 && `unsharp=${bh > 1500 ? '7:7' : '5:5'}:${(1.4 * sharp).toFixed(3)}:3:3:0`,
     ].filter(Boolean);
     if (finish.length) {
       const o = this.label('fin');
@@ -250,25 +309,26 @@ export class Graph {
     if (bg.type === 'blur') {
       const [a, b] = this.fan(cur, 2) as [string, string], sw = even(W / 8), sh = even(H / 8);
       cur = a;
-      this.add(`[${b}]scale=${sw}:${sh}:force_original_aspect_ratio=increase:flags=area,crop=${sw}:${sh},gblur=sigma=${(1 + bg.amount * Math.min(sw, sh) * 0.09).toFixed(2)}:steps=2,scale=${W}:${H}:flags=bicubic,lutyuv=y='(val-16)*0.8+16'[${back}]`);
+      this.add(`[${b}]scale=${sw}:${sh}:force_original_aspect_ratio=increase:flags=area,crop=${sw}:${sh},gblur=sigma=${(1 + bg.amount * Math.min(sw, sh) * 0.09).toFixed(2)}:steps=2,scale=${W}:${H}:flags=bicubic,lutyuv=y='(val-${this.deep ? 64 : 16})*0.8+${this.deep ? 64 : 16}'[${back}]`);
     } else back = await this.backdrop(bg);
     if (clip.radius > 0) {
-      const mask = this.still(await maskImage(bw, bh, clip.radius), 'format=gray'), r = this.label('rnd');
-      this.add(`[${cur}][${mask}]alphamerge[${r}]`);
+      const mask = this.still(await maskImage(bw, bh, clip.radius), this.deep ? 'format=gray10le' : 'format=gray'), r = this.label('rnd');
+      // alphamerge hanya mengenal 8-bit; menyusun planenya sendiri memberi hasil yang sama untuk 10-bit.
+      this.add(`[${cur}][${mask}]${this.deep ? 'mergeplanes=map0s=0:map0p=0:map1s=0:map1p=1:map2s=0:map2p=2:map3s=1:map3p=0:format=yuva420p10le' : 'alphamerge'}[${r}]`);
       cur = r;
     }
     const o = this.label('cmp');
-    this.add(`[${back}][${cur}]overlay=x=${Math.round(W * (0.5 + clip.x) - bw / 2)}:y=${Math.round(H * (0.5 + clip.y) - bh / 2)}:shortest=1:format=yuv420,format=yuv420p[${o}]`);
+    this.add(`[${back}][${cur}]overlay=x=${Math.round(W * (0.5 + clip.x) - bw / 2)}:y=${Math.round(H * (0.5 + clip.y) - bh / 2)}:shortest=1:format=${this.deep ? 'yuv420p10' : 'yuv420'},format=${this.flat}[${o}]`);
     return o;
   }
   /** Klip biasa di hasil 360: latar menyelimuti bola, gambarnya melayang di depan selebar layar teks. */
-  private async screen(project: Pick<Project, 'canvas'>, clip: Clip, media: Media, first: number, opt: LayerOptions): Promise<string> {
+  private async screen(project: Colored, clip: Clip, media: Media, first: number, opt: LayerOptions): Promise<string> {
     const vw = even(this.width * (PANO_SCREEN / 360) * 1.25), vh = even((vw * 9) / 16), bg = project.canvas.background;
     const back = await this.backdrop(bg.type === 'blur' ? { type: 'color', color: '#101314' } : bg);
-    const box = clipBox({ ...clip, fit: 'contain' }, media, vw, vh), bw = even(box.width), bh = even(box.height), g = new Graph(bw, bh, this.fps, this.count, this.hw);
+    const box = clipBox({ ...clip, fit: 'contain' }, media, vw, vh), bw = even(box.width), bh = even(box.height), g = new Graph(bw, bh, this.fps, this.count, this.hw, this.deep);
     // Gambarnya disusun seperti video biasa, jadi warna, efek, dan gerakannya tetap sama.
     g.share(this);
-    const flat = await g.clip({ canvas: project.canvas }, { ...clip, fit: 'cover', scale: 1, x: 0, y: 0, radius: 0 }, media, first, { ...opt, mode: 'flat' });
+    const flat = await g.clip(project, { ...clip, fit: 'cover', scale: 1, x: 0, y: 0, radius: 0 }, media, first, { ...opt, mode: 'flat' });
     this.labels = g.labels;
     const cx = (0.5 + clip.x) * vw, cy = (0.5 + clip.y) * vh;
     const out = this.layer(this.up(this.nv12(back)), 'compose_video', [this.up(this.nv12(flat))], () => ({ alpha: 1, x: cx - box.width / 2, y: cy - box.height / 2, width: box.width, height: box.height, radius: clip.radius * Math.min(box.width, box.height), border: 0, color: [0, 0, 0] }), { pano: true, vw, vh, t0: 0 });
@@ -291,7 +351,7 @@ export class Graph {
   transition(a: string, b: string, type: TransitionType, pano: boolean): string {
     const o = this.label('xf');
     if (!ownTransition(type, pano)) {
-      this.add(`[${a}]settb=1/1000000[${o}a];[${b}]settb=1/1000000[${o}b];[${o}a][${o}b]xfade=transition=${XFADE[type] ?? type}:duration=${(this.count / this.fps).toFixed(6)}:offset=0,format=yuv420p[${o}]`);
+      this.add(`[${a}]settb=1/1000000[${o}a];[${b}]settb=1/1000000[${o}b];[${o}a][${o}b]xfade=transition=${XFADE[type] ?? type}:duration=${(this.count / this.fps).toFixed(6)}:offset=0,format=${this.flat}[${o}]`);
       return o;
     }
     const kind = TRANSITIONS.indexOf(type);
@@ -310,13 +370,13 @@ export class Graph {
     const file = bg.type === 'image' ? await this.backgroundImage(bg.mediaId)
       : bg.type === 'gradient' ? await gradientImage(bg.from, bg.to, bg.angle, W, H)
         : await gradientImage(bg.type === 'color' ? bg.color : '#000000', bg.type === 'color' ? bg.color : '#000000', 180, W, H);
-    return this.still(file, `scale=${W}:${H}:out_color_matrix=bt709:out_range=tv,format=yuv420p`);
+    return this.still(file, `scale=${W}:${H}:out_color_matrix=bt709:out_range=tv,format=${this.flat}`);
   }
   /** Layar kosong berisi background saja (proyek tanpa klip). */
   blank(project: Pick<Project, 'canvas'>): Promise<string> { return this.backdrop(project.canvas.background); }
 
   /** Teks, gambar, video kecil, dan teks otomatis di atas video. `t0` = waktu timeline frame pertama potongan ini. */
-  async overlays(base: string, project: Pick<Project, 'overlays' | 'captions' | 'clips'>, t0: number, opt: LayerOptions): Promise<string> {
+  async overlays(base: string, project: Pick<Project, 'overlays' | 'captions' | 'clips'> & Partial<Pick<Project, 'master'>>, t0: number, opt: LayerOptions): Promise<string> {
     const t1 = t0 + this.count / this.fps, pano = opt.mode === '360', layout = layoutClips(project.clips), front = fronts(project.clips);
     // Pada hasil 360, lapisan berada di layar selebar 100 derajat tepat di depan penonton.
     const vw = pano ? even(this.width * (PANO_SCREEN / 360) * 1.25) : this.width, vh = pano ? even((vw * 9) / 16) : this.height;
@@ -341,13 +401,14 @@ export class Graph {
         // Bingkai kecil tidak butuh detail 8K: proxy panorama sudah lebih rapat dari layarnya, dan jauh lebih ringan.
         const wide = Math.min(...(o.camera.length ? o.camera : [cameraAt([], 0)]).map((k) => projectionRadius(k.fov, k.lens))), small = (Math.max(width, height) / 2 / wide) * 1.15 < PROXY_DENSITY;
         const fine = Math.min(top, 1920 / Math.max(width, height)), bw = even(width * Math.max(1, fine)), bh = even(height * Math.max(1, fine)), first = Math.round((t0 - o.start) * this.fps);
-        inputs = this.picture(clip, m, bw, bh, first, clipBox({ scale: 1, fit: 'cover' }, m, bw, bh).crop, { pano: false, draft: m.kind === 'insv' && (!!opt.draft || small), shifts: [0] });
+        const crop = clipBox({ scale: 1, fit: 'cover' }, m, bw, bh).crop, how = { pano: false, draft: m.kind === 'insv' && (!!opt.draft || small), shifts: [0] }, toning = toningOf(project, { color: o.tone }, m, true);
+        inputs = tonePlain(toning) ? this.picture(clip, m, bw, bh, first, crop, how) : [this.up(this.nv12(this.colored(clip, m, bw, bh, first, crop, toning, how)))];
         kernel = 'compose_video';
         if (o.chroma) { inputs = this.keyed(inputs[0]!, o.chroma); kernel = 'compose_sprite'; }
       } else {
         const k = Math.min(top, 6000 / vw), s = o.type === 'text' ? await textSprite(o, vw * k, vh * k) : await imageSprite(o, this.imagePath(o.mediaId), vw * k, vh * k);
         x = s.x / k; y = s.y / k; width = s.width / k; height = s.height / k;
-        inputs = this.sprite(['-i', s.file]);
+        inputs = this.sprite(['-i', s.file], o.type === 'image' ? imageTable(o) : null);
         kernel = 'compose_sprite';
       }
       cur = this.layer(cur, kernel, inputs, (t) => {
@@ -369,15 +430,15 @@ export class Graph {
     }
     return this.down(cur);
   }
-  private nv12(l: string) { const o = this.label('nv'); this.add(`[${l}]format=nv12[${o}]`); return o; }
+  private nv12(l: string) { const o = this.label('nv'); this.add(`[${l}]format=${this.semi}[${o}]`); return o; }
   /**
    * Gambar bertransparansi -> [warna (sudah dikali alfa), alfa] di GPU. Frame terakhirnya ditahan sampai video dasar selesai.
    * Satuan waktunya wajib sama dengan video dasar (1/fps): program_opencl mengeluarkan frame untuk setiap waktu dari SEMUA
    * masukannya, jadi waktu yang tidak sejajar akan menambah frame liar dan merusak tempo hasil.
    */
-  private sprite(input: string[]): string[] {
+  private sprite(input: string[], table: string | null = null): string[] {
     const i = this.input(...input), a = this.label('rgb'), b = this.label('alf'), c = this.label('col'), d = this.label('msk');
-    this.add(`[${i}:v]format=gbrap,split[${a}][${b}]`);
+    this.add(`[${i}:v]${table ? `format=gbrapf32le,lut3d=file=${table}:interp=trilinear,` : ''}format=gbrap,split[${a}][${b}]`);
     this.add(`[${a}]premultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv,format=nv12[${c}]`);
     this.add(`[${b}]colorchannelmixer=rr=0:ra=1:gg=0:ga=1:bb=0:ba=1,format=gbrp[${d}]`);
     return [c, d].map((x) => { const l = this.label('spr'); this.add(`[${this.up(x, x === d)}]fps=${this.rate}:round=near:start_time=0[${l}]`); return l; });
@@ -386,7 +447,7 @@ export class Graph {
   private keyed(frame: string, c: ChromaKey): string[] {
     const cpu = this.label('key'), a = this.label('rgb'), b = this.label('alf'), col = this.label('col'), msk = this.label('msk');
     const [y, u, v] = yuv(c.color).map((n) => Math.round(n * 255).toString(16).padStart(2, '0')), n = parseInt(c.color.slice(1), 16), blue = (n & 255) > ((n >> 8) & 255);
-    this.add(`[${frame}]hwdownload,format=nv12,format=yuva420p,${TAGS},chromakey=color=0x${y}${u}${v}:yuv=1:similarity=${c.similarity}:blend=${c.blend}[${cpu}]`);
+    this.add(`[${frame}]hwdownload,format=${this.semi},format=yuva420p,${TAGS},chromakey=color=0x${y}${u}${v}:yuv=1:similarity=${c.similarity}:blend=${c.blend}[${cpu}]`);
     this.add(`[${cpu}]scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=gbrap,despill=type=${blue ? 'blue' : 'green'}:mix=0.5:expand=0:${blue ? 'green=0:blue' : 'green'}=${-c.spill},split[${a}][${b}]`);
     this.add(`[${a}]premultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv,format=nv12[${col}]`);
     this.add(`[${b}]colorchannelmixer=rr=0:ra=1:gg=0:ga=1:bb=0:ba=1,format=gbrp[${msk}]`);

@@ -8,7 +8,8 @@ import { getMedia, putJob, useApp } from '../state/app.ts';
 import { useEditor } from '../state/editor.ts';
 import { setUi, toastError } from '../state/ui.ts';
 import { Dialog } from '../ui/Dialog.tsx';
-import { Button, Options, Progress } from '../ui/kit.tsx';
+import { More } from '../features/common/bits.tsx';
+import { Button, Options, Progress, Switch } from '../ui/kit.tsx';
 
 type Quality = 'high' | 'medium' | 'small';
 /** bit per piksel yang dipakai server, untuk perkiraan ukuran file */
@@ -17,13 +18,13 @@ const BPP: Record<Quality, number> = { high: 0.24, medium: 0.12, small: 0.06 };
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const project = useEditor((s) => s.project!), has360 = project.clips.some((c) => getMedia(c.mediaId)?.is360);
   const running = useApp((s) => s.jobs.find((j) => j.type === 'export' && j.projectId === project.id && (j.status === 'running' || j.status === 'queued')));
-  const [mode, setMode] = useState<'flat' | '360'>(has360 ? project.output : 'flat'), [quality, setQuality] = useState<Quality>('high'), [part, setPart] = useState<'all' | 'marked'>('all'), [busy, setBusy] = useState(false), [jobId, setJobId] = useState<string | null>(null);
+  const [mode, setMode] = useState<'flat' | '360'>(has360 ? project.output : 'flat'), [quality, setQuality] = useState<Quality>('high'), [part, setPart] = useState<'all' | 'marked'>('all'), [busy, setBusy] = useState(false), [jobId, setJobId] = useState<string | null>(null), [deep, setDeep] = useState(false);
   const job = useApp((s) => s.jobs.find((j) => j.id === (jobId ?? running?.id)));
   const { width, height, fps } = project.canvas, whole = projectDuration(project), marked = project.range && project.range.from < whole ? { from: project.range.from, to: Math.min(whole, project.range.to) } : null, only = part === 'marked' && marked, duration = only ? only.to - only.from : whole, size = (q: Quality) => `kira-kira ${bytes(((mode === '360' ? 3840 * 1920 : width * height) * BPP[q] * fps * duration) / 8)}`;
   const start = async () => {
     setBusy(true);
     player.pause();
-    try { const j = await api.exportProject(project.id, { quality, mode, ...(only && { range: 'marked' as const }) }); putJob(j); setJobId(j.id); } catch (e) { toastError(e); } finally { setBusy(false); }
+    try { const j = await api.exportProject(project.id, { quality, mode, ...(only && { range: 'marked' as const }), ...(deep && { depth: 10 as const }) }); putJob(j); setJobId(j.id); } catch (e) { toastError(e); } finally { setBusy(false); }
   };
 
   if (job) {
@@ -68,6 +69,9 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             { value: 'medium', label: 'Sedang', hint: `Cukup untuk media sosial, ${size('medium')}` },
             { value: 'small', label: 'Kecil', hint: `Cepat dikirim lewat chat, ${size('small')}` },
           ]} />
+          <More label="Pilihan lanjutan">
+            <Switch label="Warna 10-bit (HEVC)" hint="Peralihan langit lebih halus, berguna bila videonya masih akan diedit lagi. Beberapa HP dan aplikasi lama tidak bisa memutarnya." checked={deep} onChange={setDeep} />
+          </More>
           {mode === '360' && <p className="hint">Untuk YouTube, 8K terlihat jauh lebih tajam. <button type="button" className="link" onClick={() => setUi({ dialog: 'youtube' })}>Siapkan untuk YouTube</button></p>}
         </div>
       </div>

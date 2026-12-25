@@ -1,27 +1,28 @@
 /** Deteksi kemampuan mesin sekali saat server menyala. */
 import { ffmpeg } from './ffmpeg.ts';
 
-export interface Gpu { opencl: boolean; nvenc: boolean; cuda: boolean; name: string }
+export interface Gpu { opencl: boolean; nvenc: boolean; cuda: boolean; /** encoder HEVC 10-bit di kartu grafis */ hevc10: boolean; name: string }
 const works = async (args: string[]) => { try { await ffmpeg({ args }); return true; } catch { return false; } };
 let cached: Promise<Gpu> | null = null;
 
 export const gpu = (): Promise<Gpu> => (cached ??= (async () => {
   const src = ['-f', 'lavfi', '-i', 'color=black:s=256x256:d=0.1'];
-  const [opencl, nvenc, cuda] = await Promise.all([
+  const [opencl, nvenc, cuda, hevc10] = await Promise.all([
     works(['-init_hw_device', 'opencl=ocl', '-filter_hw_device', 'ocl', ...src, '-vf', 'format=nv12,hwupload,hwdownload,format=nv12', '-f', 'null', '-']),
     works([...src, '-c:v', 'h264_nvenc', '-f', 'null', '-']),
     works(['-init_hw_device', 'cuda', ...src, '-f', 'null', '-']),
+    works([...src, '-pix_fmt', 'p010le', '-c:v', 'hevc_nvenc', '-profile:v', 'main10', '-f', 'null', '-']),
   ]);
-  return { opencl, nvenc, cuda, name: nvenc ? 'NVIDIA NVENC' : 'CPU (x264)' };
+  return { opencl, nvenc, cuda, hevc10, name: nvenc ? 'NVIDIA NVENC' : 'CPU (x264)' };
 })());
 
 /** NVENC menolak gambar yang sangat kecil. */
 const TINY = 160;
 export type Quality = 'high' | 'medium' | 'small';
-/** Argumen encoder untuk segmen; tanpa B-frame supaya segmen bisa disambung tanpa encode ulang. */
-export async function encoderArgs(width: number, height: number, quality: Quality, fps: number): Promise<string[]> {
-  const nvenc = (await gpu()).nvenc && Math.min(width, height) >= TINY, hevc = width > 4096, g = String(Math.round(fps * 2));
-  const color = ['-color_range', 'tv', '-colorspace', 'bt709', '-color_trc', 'bt709', '-color_primaries', 'bt709', '-pix_fmt', 'yuv420p'];
+/** Argumen encoder untuk segmen; tanpa B-frame supaya segmen bisa disambung tanpa encode ulang. `deep` = 10-bit, selalu HEVC. */
+export async function encoderArgs(width: number, height: number, quality: Quality, fps: number, deep = false): Promise<string[]> {
+  const has = await gpu(), nvenc = (deep ? has.hevc10 : has.nvenc) && Math.min(width, height) >= TINY, hevc = deep || width > 4096, g = String(Math.round(fps * 2));
+  const color = ['-color_range', 'tv', '-colorspace', 'bt709', '-color_trc', 'bt709', '-color_primaries', 'bt709', ...(deep ? ['-profile:v', 'main10', '-pix_fmt', nvenc ? 'p010le' : 'yuv420p10le'] : ['-pix_fmt', 'yuv420p'])];
   // Batas atas bitrate: cukup untuk detail 360 yang rapat, tanpa file yang membengkak.
   const cap = `${Math.max(4, Math.round((width * height * fps * { high: 0.32, medium: 0.16, small: 0.07 }[quality] * (hevc ? 0.5 : 1)) / 1e6))}M`, limit = ['-maxrate', cap, '-bufsize', cap];
   const q = { high: 18, medium: 23, small: 28 }[quality] + (hevc ? 2 : 0);

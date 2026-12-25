@@ -5,9 +5,11 @@
  */
 import { create } from 'zustand';
 import { cameraAt, steadyAt, viewRotation, type CameraState } from '../../../shared/camera.ts';
+import { toningOf, type LutOf } from '../../../shared/color.ts';
 import { anchorAt, captionAt, censorBlock, censorsFor } from '../../../shared/layers.ts';
 import { clamp, DEG, mul, transpose, type Mat3 } from '../../../shared/math.ts';
-import type { CameraKeyframe, Censor, Clip, ColorPlus, Grade, Media, Optics, Overlay, Project, Steady, VideoOverlay } from '../../../shared/project.ts';
+import { maskBlock } from '../../../shared/mask.ts';
+import { ColorPlus, Grade, type CameraKeyframe, type Censor, type Clip, type ImageOverlay, type Mask, type Media, type Optics, type Overlay, type Project, type Steady, type VideoOverlay } from '../../../shared/project.ts';
 import { warpOf } from '../../../shared/warp.ts';
 import { clipsAt, duckingGain, frontAt, fronts, layoutClips, overlayState, projectDuration, speedAt, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
 import { onAir, trackGain, videoHidden } from '../../../shared/tracks.ts';
@@ -23,7 +25,9 @@ import { MAX_SLOTS, VideoPool, type VideoSlot } from './video-pool.ts';
 /** rate = kecepatan putar preview (J/K/L): 1, 2, 4, atau negatif untuk mundur. Tidak memengaruhi hasil ekspor. */
 export const usePlayback = create<{ playing: boolean; time: number; buffering: boolean; failed: boolean; rate: number }>(() => ({ playing: false, time: 0, buffering: false, failed: false, rate: 1 }));
 
-const PRELOAD_SECONDS = 4;
+const PRELOAD_SECONDS = 4, NO_GRADE = Grade.parse({}), NO_COLOR = ColorPlus.parse({});
+/** Bagian klip atau video kecil yang menentukan gambarnya. */
+type Shot = Pick<Clip, 'mediaId' | 'stabilization' | 'grade'> & { stepDamping?: number; camera: readonly CameraKeyframe[]; censors?: readonly Censor[]; color: ColorPlus; masks?: readonly Mask[]; group?: string | null; steady?: Steady; optics?: Optics };
 /** Satu video yang harus siap saat ini; id = id klip atau id overlay. */
 interface Need { id: string; media: Media; src: number; speed: number; gain: number; waiting: boolean }
 const playable = (mediaId: string) => { const m = getMedia(mediaId); return m && m.kind !== 'image' && m.status === 'ready' ? m : null; };
@@ -48,6 +52,18 @@ class Player {
   keepAlive = false;
   /** mode penonton: pandangan bebas terhadap arah depan video 360; null = kamera klip seperti biasa */
   look: Look | null = null;
+  /** lihat aslinya: seluruh gambar ('all') atau bagian kiri selebar pecahan ini; null = tidak membandingkan */
+  before: 'all' | number | null = null;
+  /** area warna yang batasnya sedang diperlihatkan */
+  showMask: { clip: string; mask: string } | null = null;
+  /** garis miring pada bagian yang hilang detailnya */
+  zebra = false;
+  /** sedang menggambar versi sebelum diwarnai */
+  private bare = false;
+  /** sedang mengambil contoh warna: berhenti sebelum pipet putih ('white') atau sebelum area warna urutan ke sekian */
+  private probe: 'white' | number | null = null;
+  /** warna seluruh video atau grup yang sedang dicoba untuk gambar contoh gaya */
+  private trial: { group: string | null; grade: Grade; color: ColorPlus } | null = null;
 
   private renderer: Renderer | null = null;
   private pool: VideoPool | null = null;
@@ -189,6 +205,9 @@ class Player {
     this.dirty = true;
   }
   setLook(l: Look | null) { this.look = l; this.dirty = true; }
+  setBefore(b: 'all' | number | null) { this.before = b; this.dirty = true; }
+  setShowMask(m: { clip: string; mask: string } | null) { this.showMask = m; this.dirty = true; }
+  setZebra(on: boolean) { this.zebra = on; this.dirty = true; }
   frontOf(clip: Clip, src: number) { return frontAt(clip, this.fronts.get(clip.id) ?? 0, src); }
   get peeking() { return this.peekTime !== null; }
   /** Sisi terpanjang kanvas preview dalam piksel. */
@@ -290,17 +309,49 @@ class Player {
 
   // ---- gambar ----
   /** Gambar milik klip atau video kecil. src = waktu sumber yang seharusnya tampil. */
-  private content(id: string, c: Pick<Clip, 'mediaId' | 'stabilization' | 'grade'> & { stepDamping?: number; camera: readonly CameraKeyframe[]; censors?: readonly Censor[]; color?: ColorPlus; steady?: Steady; optics?: Optics }, src: number): Content {
+  private content(id: string, c: Shot, src: number, small = false): Content {
     const media = getMedia(c.mediaId), assets = this.assets!, slot = this.sources.get(id);
     const live = slot && slot.mediaId === c.mediaId && slot.frameTime >= 0 ? slot : null;
     const picture = media?.kind === 'image' ? assets.image(media.id, media.is360) : live;
-    const marks = c.censors ?? [], table = c.color ? this.tableOf(c.color) : null;
-    if (!media?.is360) { const at = live && this.playing ? live.frameTime : src; return { picture, view: null, pan: cameraAt(c.camera, at), warp: media && warpOf(c, media, live ? live.frameTime : src), grade: c.grade, table, censors: marks.length && media ? censorBlock(marks, at, null, media.height / media.width) : [] }; }
+    const marks = c.censors ?? [], { bare, probe } = this, grade = bare ? NO_GRADE : probe === null ? c.grade : { ...c.grade, vignette: 0, sharpness: 0 };
+    const toning = bare ? toningOf({}, { color: NO_COLOR }, media, small) : probe !== null ? toningOf({}, probe === 'white' ? { color: NO_COLOR } : { color: c.color, masks: c.masks?.slice(0, probe) }, media, small) : toningOf(this.layers(), c, media, small), peek = !bare && this.showMask?.clip === id ? c.masks?.find((m) => m.id === this.showMask!.mask) : undefined;
+    const paint = (at: number, view: Mat3 | null) => {
+      const tall = media ? media.height / media.width : 1, block = maskBlock(toning.masks, at, view, tall);
+      // Area yang sedang diatur ikut dikirim sekali lagi sebagai area terakhir, hanya untuk memperlihatkan batasnya.
+      return this.renderer!.paint(toning, peek ? [...block, ...maskBlock([{ ...peek, on: true, amount: 1, from: null, to: null }], at, view, tall)] : block, this.lutOf, peek ? block.length / 32 : -1);
+    };
+    if (!media?.is360) { const at = live && this.playing ? live.frameTime : src; return { picture, view: null, pan: cameraAt(c.camera, at), warp: media && warpOf(c, media, live ? live.frameTime : src), grade, paint: paint(at, null), censors: marks.length && media ? censorBlock(marks, at, null, media.height / media.width) : [] }; }
     // Gyro selalu memakai waktu frame yang benar-benar tampil; kamera ikut frame saat diputar dan ikut playhead saat berhenti.
-    const frame = live ? live.frameTime : src, at = this.playing ? frame : src, cam = cameraAt(c.camera, at), motion = media.hasMotion ? assets.motion(media.id) : null;
-    return { picture, grade: c.grade, table, censors: marks.length ? censorBlock(marks, at, viewRotation(cam, 'off', null, 0, 1)) : [], view: { rotation: viewRotation(cam, c.stabilization, motion, frame, media.fps), steady: steadyAt(c.stabilization, c.stepDamping ?? 1, motion, frame, media.fps), fov: cam.fov, lens: cam.lens } };
+    const frame = live ? live.frameTime : src, at = this.playing ? frame : src, cam = cameraAt(c.camera, at), still = viewRotation(cam, 'off', null, 0, 1), motion = media.hasMotion ? assets.motion(media.id) : null;
+    return { picture, grade, paint: paint(at, still), censors: marks.length ? censorBlock(marks, at, still) : [], view: { rotation: viewRotation(cam, c.stabilization, motion, frame, media.fps), steady: steadyAt(c.stabilization, c.stepDamping ?? 1, motion, frame, media.fps), fov: cam.fov, lens: cam.lens } };
   }
-  private tableOf(c: ColorPlus) { return this.renderer!.table(c, c.lut ? this.assets!.lut(c.lut.name) : null); }
+  /** Warna bersama (seluruh video dan grup) yang berlaku sekarang. */
+  private layers(): Pick<Project, 'master' | 'groups'> {
+    const { master, groups } = this.project!, t = this.trial;
+    if (!t) return { master, groups };
+    const look = { grade: t.grade, color: t.color, amount: 1 };
+    return t.group === null ? { master: { ...master, ...look }, groups } : { master, groups: groups.map((g) => (g.id === t.group ? { ...g, ...look } : g)) };
+  }
+  private lutOf: LutOf = (name) => this.assets!.lut(name);
+  /** Gambar tempelan dengan warnanya sendiri, disalin ke kanvas kecil supaya tidak dihitung ulang tiap frame. */
+  private tints = new Map<string, { key: string; ctx: CanvasRenderingContext2D }>();
+  private tint = (o: ImageOverlay, image: HTMLImageElement, w: number, h: number): HTMLCanvasElement | null => {
+    const { renderer } = this;
+    if (!renderer || this.before === 'all') return null;
+    const k = Math.min(1, renderer.canvas.width / w, renderer.canvas.height / h), W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
+    const key = JSON.stringify([o.mediaId, W, H, o.grade, o.tone, o.tone.lut && this.lutOf(o.tone.lut.name) ? 1 : 0]), had = this.tints.get(o.id);
+    if (had?.key === key) { this.tints.delete(o.id); this.tints.set(o.id, had); return had.ctx.canvas; }
+    const ctx = had?.ctx ?? document.createElement('canvas').getContext('2d')!;
+    ctx.canvas.width = W; ctx.canvas.height = H;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(image, 0, 0, W, H);
+    if (!renderer.tinted(ctx.canvas, o, this.lutOf)) return null;
+    ctx.globalCompositeOperation = 'copy';
+    ctx.drawImage(renderer.canvas, 0, renderer.canvas.height - H, W, H, 0, 0, W, H);
+    this.tints.set(o.id, { key, ctx });
+    if (this.tints.size > 16) this.tints.delete(this.tints.keys().next().value!);
+    return ctx.canvas;
+  };
   private sceneFor(p: PlacedClip, t: number): Scene {
     const { canvas } = this.project!, bg = canvas.background, { look } = this, is360 = !!getMedia(p.clip.mediaId)?.is360, clip = look ? this.seen(p.clip, look, is360, toSourceTime(p, t)) : p.clip;
     return {
@@ -331,13 +382,15 @@ class Player {
     if (said && groups.at(-1)?.pinned !== false) groups.push({ yaw: 0, pitch: 0, pinned: false, items: [] });
     return groups.map((g, i) => {
       const captions = said && i === groups.length - 1 ? project.captions : { ...project.captions, visible: false };
-      drawOverlays(ctx, { ...project, overlays: g.items, captions }, t, { assets: this.assets!, inset: this.inset, layout: this.layout, shown, editing: null });
+      drawOverlays(ctx, { ...project, overlays: g.items, captions }, t, { assets: this.assets!, inset: this.inset, tint: this.tint, layout: this.layout, shown, editing: null });
       return { tex: renderer.upload(i, ctx.canvas), rot: boardRotation(l, g.yaw, g.pitch) };
     });
   }
   /** Video kecil digambar di kanvas WebGL lalu disalin, supaya urutan tumpukannya dengan teks dan gambar tetap benar. */
   private inset = (o: VideoOverlay, w: number, h: number, t: number): HTMLCanvasElement | null => {
-    const c = this.content(o.id, { ...o, censors: censorsFor(this.project!.clips, o.mediaId) }, o.in + (t - o.start) * o.speed);
+    this.bare = this.before === 'all';
+    const c = this.content(o.id, { ...o, color: o.tone, censors: censorsFor(this.project!.clips, o.mediaId) }, o.in + (t - o.start) * o.speed, true);
+    this.bare = false;
     if (!c.picture) return null;
     this.renderer!.inset(c, w, h, o.chroma);
     return this.renderer!.canvas;
@@ -353,28 +406,56 @@ class Player {
     const slot = to && this.sources.get(to.clip.id), shown = this.playing && to && slot && slot.frameTime >= 0 ? toTimelineTime(to, slot.frameTime) : t;
     const { look } = this;
     if (look) { overlayCtx.clearRect(0, 0, overlayCtx.canvas.width, overlayCtx.canvas.height); this.boxes = new Map(); }
-    else this.boxes = drawOverlays(overlayCtx, project, t, { assets: this.assets, inset: this.inset, layout: this.layout, shown, editing: this.playing ? null : this.editing });
+    else this.boxes = drawOverlays(overlayCtx, project, t, { assets: this.assets, inset: this.inset, tint: this.tint, layout: this.layout, shown, editing: this.playing ? null : this.editing });
     // Video kecil memakai kanvas utama sebagai tempat menggambar, jadi semua layar disiapkan sebelum frame utama.
     const boards = look ? this.boards(look, t, shown) : [];
-    // Trek video disembunyikan: hanya latarnya yang digambar, sama dengan ekspor.
-    if (videoHidden(project)) renderer.draw(null, to ? { ...this.sceneFor(to, t), picture: null, wall: null } : null, mix, boards, look?.fov);
-    else renderer.draw(from ? this.sceneFor(from, t) : null, to ? this.sceneFor(to, t) : null, mix, boards, look?.fov);
+    renderer.zebra = this.zebra;
+    const draw = (bare: boolean, left?: number) => {
+      this.bare = bare;
+      // Trek video disembunyikan: hanya latarnya yang digambar, sama dengan ekspor.
+      if (videoHidden(project)) renderer.draw(null, to ? { ...this.sceneFor(to, t), picture: null, wall: null } : null, mix, boards, look?.fov, left);
+      else renderer.draw(from ? this.sceneFor(from, t) : null, to ? this.sceneFor(to, t) : null, mix, boards, look?.fov, left);
+      this.bare = false;
+    };
+    draw(this.before === 'all');
+    if (typeof this.before === 'number' && this.before > 0) draw(true, this.before);
     for (const fn of this.frameListeners) fn();
   }
 
-  /** Cuplikan kecil frame sekarang dengan beberapa setelan warna; false bila klipnya sedang tidak tampil. */
-  swatches(clipId: string, items: { ctx: CanvasRenderingContext2D; grade: Grade; color: ColorPlus }[]): boolean {
+  /** Cuplikan kecil frame sekarang dengan beberapa setelan warna; false bila klipnya sedang tidak tampil. `layer` = contoh untuk warna seluruh video ('master') atau satu grup. */
+  swatches(clipId: string, items: { ctx: CanvasRenderingContext2D; grade: Grade; color: ColorPlus }[], layer?: string): boolean {
     const { from, to } = clipsAt(this.layout, this.time), p = [to, from].find((x) => x?.clip.id === clipId), { renderer } = this;
     const scene = p && renderer && this.assets ? this.sceneFor(p, this.time) : null;
-    if (!renderer || !scene?.picture) return false;
+    if (!renderer || !p || !scene?.picture) return false;
+    const media = getMedia(p.clip.mediaId), { showMask } = this;
+    this.showMask = null;
     for (const { ctx, grade, color } of items) {
       const w = Math.min(ctx.canvas.width, renderer.canvas.width), h = Math.min(ctx.canvas.height, renderer.canvas.height);
-      renderer.inset({ ...scene, grade, table: this.tableOf(color) }, w, h);
+      // Contoh gaya klip hanya memperlihatkan gayanya: area dan warna seluruh video tidak ikut, tetapi rekaman log tetap diubah dulu.
+      if (layer) this.trial = { group: layer === 'master' ? null : layer, grade, color };
+      renderer.inset(layer ? this.sceneFor(p, this.time) : { ...scene, grade, paint: renderer.paint(toningOf({}, { color }, media), [], this.lutOf) }, w, h);
+      this.trial = null;
       ctx.drawImage(renderer.canvas, 0, renderer.canvas.height - h, w, h, 0, 0, ctx.canvas.width, ctx.canvas.height);
     }
+    this.showMask = showMask;
     // Kanvas utama barusan dipakai menggambar cuplikan: kembalikan sebelum sempat terlihat.
     this.render(performance.now(), true);
     return true;
+  }
+  /** Warna rata-rata (0..1) di sekitar titik x,y (0..1 dari kiri atas), sebelum langkah warna `upTo`. Dipakai pipet. */
+  sample(x: number, y: number, upTo: 'white' | number): [number, number, number] | null {
+    const { renderer, before, showMask, zebra } = this;
+    if (!renderer) return null;
+    const { canvas } = renderer, n = 7, ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    ctx.canvas.width = n; ctx.canvas.height = n;
+    this.probe = upTo; this.before = null; this.showMask = null; this.zebra = false;
+    this.render(performance.now(), true);
+    ctx.drawImage(canvas, clamp(Math.round(x * canvas.width) - 3, 0, canvas.width - n), clamp(Math.round(y * canvas.height) - 3, 0, canvas.height - n), n, n, 0, 0, n, n);
+    Object.assign(this, { probe: null, before, showMask, zebra });
+    this.render(performance.now(), true);
+    const px = ctx.getImageData(0, 0, n, n).data, sum: [number, number, number] = [0, 0, 0];
+    for (let i = 0; i < px.length; i += 4) for (let k = 0; k < 3; k++) sum[k]! += px[i + k]! / 255 / (n * n);
+    return sum;
   }
 
   /** Salin frame yang baru digambar (tanpa teks) ke kanvas lain; hanya sah di dalam onFrame. */

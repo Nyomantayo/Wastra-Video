@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { player } from '../engine/player.ts';
 import { stopLook } from '../preview/audience.ts';
+import { useColor } from '../features/color/state.ts';
 import { redo, select, undo } from '../state/editor.ts';
 import { setUi, toast, useUi } from '../state/ui.ts';
 import { openSelectionMenu } from '../timeline/menus.tsx';
@@ -32,7 +33,8 @@ const RUN: Record<CommandId, (e: KeyboardEvent) => void> = {
   deselect: () => { if (useUi.getState().looking) stopLook(); else select(null); }, menu: openSelectionMenu,
   markIn: () => markRange('in'), markOut: () => markRange('out'), markClip, clearRange, marker: addMarker, key: toggleKey, prevKey: () => jumpKey(-1), nextKey: () => jumpKey(1),
   layerUp: () => moveLayer('up'), layerDown: () => moveLayer('down'), zoomIn: () => timelineView.zoom(1.4), zoomOut: () => timelineView.zoom(1 / 1.4), fit: () => timelineView.fit(),
-  undo, redo, help: () => setUi({ dialog: 'shortcuts' }),
+  // Dilepas di keyup di bawah.
+  compare: () => useColor.setState({ held: true }), undo, redo, help: () => setUi({ dialog: 'shortcuts' }),
 };
 /** Ditahan pun hanya berlaku sekali: tanpa ini satu tekanan yang lama memotong atau menempel berkali-kali. */
 const ONCE = new Set<CommandId>(['split', 'splitAll', 'trimStart', 'trimEnd', 'remove', 'removeKeep', 'copy', 'cut', 'paste', 'pasteLook', 'duplicate', 'marker', 'key', 'markIn', 'markOut', 'ripple', 'snap', 'menu']);
@@ -56,7 +58,7 @@ export function useShortcuts() {
       RUN[id](e);
     };
     // Spasi pada tombol yang sedang fokus tidak boleh ikut menekan tombol itu.
-    const up = (e: KeyboardEvent) => { if (e.key === ' ' && !typing(e.target) && !useUi.getState().dialog) e.preventDefault(); };
+    const up = (e: KeyboardEvent) => { useColor.setState({ held: false }); if (e.key === ' ' && !typing(e.target) && !useUi.getState().dialog) e.preventDefault(); };
     // Tombol Menu juga mengirim "contextmenu"; menunya sudah dibuka oleh pintasan di atas.
     const context = (e: MouseEvent) => { if (performance.now() - menuAt < 600) { e.preventDefault(); e.stopPropagation(); } };
     window.addEventListener('keydown', down);

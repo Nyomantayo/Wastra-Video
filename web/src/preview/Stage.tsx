@@ -17,6 +17,8 @@ import { Button, Spinner } from '../ui/kit.tsx';
 import { lookBy, lookNow, looksAround, lookZoom, stopLook } from './audience.ts';
 import { LookBar } from './LookBar.tsx';
 import { dragCamera, dragFlat, editNote, finishZoom, viewAt, wheelZoom } from './look.ts';
+import { ColorStage } from '../features/color/Compare.tsx';
+import { MaskBox } from '../features/color/MaskBox.tsx';
 import { StageTools } from '../features/smart/StageTools.tsx';
 import { MiniMap } from './MiniMap.tsx';
 import { CensorBox } from './CensorBox.tsx';
@@ -178,6 +180,8 @@ export function Stage() {
           <SelectionBox />
           <StageTools />
           <CensorBox />
+          <MaskBox />
+          <ColorStage />
         </>}
         <div className="hud num" ref={hud} role="status" />
         {buffering && <div className="buffering"><Spinner size={22} /></div>}

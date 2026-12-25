@@ -42,6 +42,10 @@ uniform sampler3D table;
 uniform float tableN;
 vec3 tone(vec3 c) { return tableN < 1.0 ? c : texture(table, clamp(c, 0.0, 1.0) * ((tableN - 1.0) / tableN) + 0.5 / tableN).rgb; }`;
 
+const YUV = `
+vec3 toYuv(vec3 c) { float y = dot(c, vec3(0.2126, 0.7152, 0.0722)); return vec3(y, (c.b - y) / 1.8556, (c.r - y) / 1.5748); }
+vec3 toRgb(vec3 k) { float r = k.x + 1.5748 * k.z, b = k.x + 1.8556 * k.y; return clamp(vec3(r, (k.x - 0.2126 * r - 0.0722 * b) / 0.7152, b), 0.0, 1.0); }`;
+
 /** Acak yang sama persis dengan kernel OpenCL. */
 const RANDOM = `
 uint mixbits(uint x) { x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
@@ -49,8 +53,7 @@ float rnd(uint a, uint b) { return float(mixbits(a * 73856093u ^ b * 19349663u) 
 vec2 disc(int i, int n) { float r = sqrt((float(i) + 0.5) / float(n)), a = float(i) * 2.39996323; return r * vec2(cos(a), sin(a)); }
 vec2 mirror(vec2 p) { return 1.0 - abs(mod(p, 2.0) - 1.0); }
 vec2 spinAt(vec2 p, float a, float aspect) { float c = cos(a), s = sin(a); vec2 q = (p - 0.5) * vec2(aspect, 1.0); return vec2((c * q.x - s * q.y) / aspect, s * q.x + c * q.y) + 0.5; }
-vec3 toYuv(vec3 c) { float y = dot(c, vec3(0.2126, 0.7152, 0.0722)); return vec3(y, (c.b - y) / 1.8556, (c.r - y) / 1.5748); }
-vec3 toRgb(vec3 k) { float r = k.x + 1.5748 * k.z, b = k.x + 1.8556 * k.y; return clamp(vec3(r, (k.x - 0.2126 * r - 0.0722 * b) / 0.7152, b), 0.0, 1.0); }`;
+${YUV}`;
 
 const FRAME = `
 uniform vec2 dim;      // ukuran bingkai dalam piksel
@@ -85,19 +88,9 @@ bool censor(inout vec3 v, vec2 s, bool plain) {
   return false;
 }`;
 
-/** Panorama equirect -> pandangan kamera virtual. */
-export const VIEW_FS = `${HEAD}
-in vec2 uv;
-out vec4 color;
-uniform sampler2D img;
+/** Titik bingkai -> arah pandang kamera virtual. */
+const RAY = `
 uniform float proj, rhalf, lens;
-uniform mat3 rot;
-uniform vec3 still[4];
-uniform int ss;
-${GRADE}
-${TABLE}
-${FRAME}
-${CENSOR}
 vec3 screenRay(vec2 px) {
   vec3 v;
   if (proj > 0.5) {
@@ -112,7 +105,21 @@ vec3 screenRay(vec2 px) {
   }
   return v;
 }
-// Ayunan langkah dan rolling shutter; sama dengan steady() di server/kernel/reframe.cl.
+`;
+
+/** Panorama equirect -> pandangan kamera virtual. */
+export const VIEW_FS = `${HEAD}
+in vec2 uv;
+out vec4 color;
+uniform sampler2D img;
+uniform mat3 rot;
+uniform vec3 still[4];
+uniform int ss;
+${GRADE}
+${TABLE}
+${FRAME}
+${CENSOR}
+${RAY}// Ayunan langkah dan rolling shutter; sama dengan steady() di server/kernel/reframe.cl.
 vec3 steady(vec3 b) {
   b = normalize(b - still[0] * (1.0 + dot(b, still[1])));
   float side = length(b.xy), row = side > 1e-5 ? acos(min(abs(b.z), 1.0)) * b.y / side : 0.0;
@@ -163,23 +170,13 @@ void main() {
   color = vec4(tone(grade(sum, uv)) * a, a);
 }`;
 
-/** Video/gambar biasa; view = lebar, tinggi, dan pusat bagian yang tampil (flatView), turn = cos dan sin kemiringannya. */
-export const FLAT_FS = `${HEAD}
-in vec2 uv;
-out vec4 color;
-uniform sampler2D img;
-uniform vec4 view;
-uniform vec2 turn;
-uniform vec3 under;
+/** Pembengkokan gambar biasa: dipakai gambarnya sendiri dan area warna yang menempel padanya. */
+const BEND = `
 /* pembengkokan: warp = aktif, perbesaran, perspektif x dan y; bulge = lengkung lensa; hold = goyangan; sweep = putaran per baris dan panjang fokus */
 uniform vec4 warp;
 uniform float bulge;
 uniform mat3 hold;
 uniform vec4 sweep;
-${GRADE}
-${TABLE}
-${FRAME}
-${CENSOR}
 /* sama dengan bend() di shared/warp.ts dan reframe.cl */
 vec2 bend(vec2 v) {
   vec2 q = v * (warp.y / (1.0 + warp.z * v.x + warp.w * v.y));
@@ -189,7 +186,21 @@ vec2 bend(vec2 v) {
   vec3 u = vec3(p.xy / sweep.w, 1.0);
   u += cross(p.y * sweep.xyz, u);
   return sweep.w * u.xy / u.z;
-}
+}`;
+
+/** Video/gambar biasa; view = lebar, tinggi, dan pusat bagian yang tampil (flatView), turn = cos dan sin kemiringannya. */
+export const FLAT_FS = `${HEAD}
+in vec2 uv;
+out vec4 color;
+uniform sampler2D img;
+uniform vec4 view;
+uniform vec2 turn;
+uniform vec3 under;
+${GRADE}
+${TABLE}
+${FRAME}
+${CENSOR}
+${BEND}
 /* bagian tembus pandang (logo PNG) diisi warna latar, sama dengan ekspor */
 vec3 solid(vec4 c) { return mix(under, c.rgb, c.a); }
 void main() {
@@ -208,6 +219,98 @@ void main() {
   float a = frameAlpha(uv);
   color = vec4(tone(grade(sum, uv)) * a, a);
 }`;
+
+/**
+ * Warna sesudah gambar jadi: rekaman log, grade klip log, tabel klip, area, lalu warna grup dan seluruh video.
+ * Kembar dengan toned() di server/kernel/reframe.cl dan shared/{color,mask}.ts; tata letak angka area: maskBlock().
+ */
+export const TONE_FS = `${HEAD}
+in vec2 uv;
+out vec4 color;
+uniform sampler2D img;
+uniform sampler3D logT, clipT, afterT;
+uniform vec3 sizes;     // ukuran tabel log, klip, seluruh video; 0 = tidak dipakai
+uniform float late, edge, plain;  // late = grade dikerjakan di sini, plain = video biasa
+uniform vec4 view;
+uniform vec2 turn;
+uniform int maskN, show;  // show = area yang diperlihatkan batasnya, -1 = tidak ada
+uniform vec4 m[56];
+${GRADE}
+${FRAME}
+${RAY}
+${YUV}
+${BEND}
+vec3 look(sampler3D t, float n, vec3 c) { return n < 1.0 ? c : texture(t, clamp(c, 0.0, 1.0) * ((n - 1.0) / n) + 0.5 / n).rgb; }
+float ramp(float lo, float hi, float x) { float u = clamp((x - lo) / (hi - lo), 0.0, 1.0); return u * u * (3.0 - 2.0 * u); }
+float area(int o, vec3 v) {
+  float shape = m[o].x;
+  if (shape > 2.5) return 1.0;
+  vec3 c = m[o].yzw, r = m[o + 1].xyz;
+  float a = m[o + 1].w, b = m[o + 2].x, f = m[o + 2].y;
+  if (shape > 1.5) return ramp(-b, b, (plain > 0.5 ? dot(v.xy, r.xy) : asin(clamp(dot(v, r), -1.0, 1.0))) - a);
+  vec2 q;
+  if (plain > 0.5) { vec2 d = v.xy - c.xy; q = vec2(d.x * r.x + d.y * r.y, d.y * r.x - d.x * r.y); }
+  else {
+    q = vec2(dot(v, r), dot(v, cross(c, r)));
+    float n = length(q);
+    if (n > 1e-6) q *= acos(clamp(dot(v, c), -1.0, 1.0)) / n;
+  }
+  if (shape > 0.5) return ramp(0.0, f, a - abs(q.x)) * ramp(0.0, f, b - abs(q.y));
+  return ramp(0.0, f, (1.0 - length(q / vec2(a, b))) * min(a, b));
+}
+float picked(int o, vec3 c) {
+  if (m[o + 3].x < 0.5) return 1.0;
+  float top = max(c.x, max(c.y, c.z)), chroma = top - min(c.x, min(c.y, c.z)), light = toYuv(c).x, sat = 0.0, hue = 0.0;
+  if (chroma >= 1e-5) {
+    hue = top == c.x ? (c.y - c.z) / chroma * 60.0 : top == c.y ? 120.0 + (c.z - c.x) / chroma * 60.0 : 240.0 + (c.x - c.y) / chroma * 60.0;
+    sat = chroma / max(top, 1e-4);
+  }
+  float range = m[o + 3].z, w = 1.0, s = m[o + 4].z, lo = m[o + 4].x, hi = m[o + 4].y;
+  if (range < 179.5) w = (1.0 - ramp(range, range + m[o + 3].w, abs(mod(hue - m[o + 3].y + 900.0, 360.0) - 180.0))) * ramp(0.015, 0.05, chroma);
+  w *= ramp(lo - s, lo, sat) * (1.0 - ramp(hi, hi + s, sat));
+  lo = m[o + 4].w; hi = m[o + 5].x; s = m[o + 5].y;
+  return w * ramp(lo - s, lo, light) * (1.0 - ramp(hi, hi + s, light));
+}
+float weight(int o, vec3 c, vec3 v) {
+  float w = area(o, v);
+  if (w > 0.0) w *= picked(o, c);
+  return (m[o + 2].z > 0.5 ? 1.0 - w : w) * m[o + 2].w;
+}
+void main() {
+  vec3 c = look(logT, sizes.x, texture(img, vec2(uv.x, 1.0 - uv.y)).rgb), v;
+  if (late > 0.5) c = grade(c, uv);
+  c = look(clipT, sizes.y, c);
+  if (plain > 0.5) { vec2 q = (uv - 0.5) * view.xy; q = vec2(turn.x * q.x - turn.y * q.y, turn.y * q.x + turn.x * q.y) + view.zw; v = vec3(warp.x > 0.5 ? bend(q) : q, 1.0); }
+  else v = screenRay(uv * dim);
+  float seen = 1.0;
+  for (int i = 0; i < maskN; i++) {
+    int o = i * 8;
+    float w = weight(o, c, v);
+    if (i == show) { seen = w; continue; }
+    if (w <= 0.0) continue;
+    // 22 terang, 23 kontras, 24 kepekatan, 25 suhu, 26 rona, 27 sorotan, 28 bayangan, 29 cos dan 30 sin putaran warna
+    float ex = m[o + 5].z, co = m[o + 5].w, sa = m[o + 6].x, t = m[o + 6].y, g = m[o + 6].z, hi = m[o + 6].w, sh = m[o + 7].x, y;
+    vec3 k = toYuv(c);
+    y = clamp((k.x * ex - 0.5) * co + 0.5, 0.0, 1.0);
+    y += (sh > 0.0 ? 1.6 : 0.9) * sh * y * (1.0 - y) * (1.0 - y);
+    y += (hi > 0.0 ? 0.9 : 1.6) * hi * y * y * (1.0 - y);
+    vec2 u = clamp(k.yz * (ex * co * sa) + vec2(-0.06 * t + 0.03 * g, 0.06 * t + 0.03 * g), -0.5, 0.5);
+    c = mix(c, toRgb(vec3(y, m[o + 7].y * u.x - m[o + 7].z * u.y, m[o + 7].z * u.x + m[o + 7].y * u.y)), w);
+  }
+  c = look(afterT, sizes.z, c) * (1.0 - 0.8 * edge * smoothstep(0.35, 1.0, length(uv - 0.5) * 1.41421356));
+  // Yang tidak ikut diubah tampil kelabu gelap; batasnya dibuat terlihat dengan garis tipis.
+  if (show >= 0) { float y = toYuv(c).x; c = mix(vec3(y * 0.45 + 0.02), c, seen); c = mix(c, vec3(1.0, 0.45, 0.2), 0.55 * (1.0 - smoothstep(0.0, 0.03, abs(seen - 0.5)))); }
+  float a = frameAlpha(uv);
+  color = vec4(c * a, a);
+}`;
+
+/** Gambar tempelan (PNG, foto) dengan warnanya sendiri; bagian tembus pandangnya tetap. */
+export const TINT_FS = `${HEAD}
+in vec2 uv;
+out vec4 color;
+uniform sampler2D img;
+${TABLE}
+void main() { vec4 c = texture(img, uv); color = vec4(tone(c.rgb) * c.a, c.a); }`;
 
 /** Pertajam luma seperti filter unsharp FFmpeg, lalu potong sudutnya. */
 export const SHARP_FS = `${HEAD}
@@ -336,9 +439,18 @@ in vec2 uv;
 out vec4 color;
 uniform sampler2D img;
 uniform float dim;  // hanya luma yang digelapkan, warna tetap
+uniform float top;  // 255 = bulatkan ke 8-bit dengan butir halus seperti rounded() di kernel, 0 = apa adanya
+uniform float zebra;  // 1 = garis miring pada bagian yang hilang detailnya
 void main() {
   vec3 c = texture(img, vec2(uv.x, 1.0 - uv.y)).rgb;
-  color = vec4(max(c - dim * dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0), 1.0);
+  c = max(c - dim * dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+  if (top > 0.0) c = floor(c * top + fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))))) / top;
+  if (zebra > 0.5) {
+    float stripe = step(0.5, fract((gl_FragCoord.x + gl_FragCoord.y) / 10.0));
+    if (max(c.r, max(c.g, c.b)) > 0.985) c = mix(c, vec3(1.0, 0.15, 0.1), stripe);
+    else if (max(c.r, max(c.g, c.b)) < 0.012) c = mix(c, vec3(0.15, 0.45, 1.0), stripe);
+  }
+  color = vec4(c, 1.0);
 }`;
 
 export const BLUR_FS = `${HEAD}

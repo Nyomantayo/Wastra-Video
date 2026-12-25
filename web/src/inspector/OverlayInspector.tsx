@@ -4,6 +4,7 @@ import type { OpInput } from '../../../shared/ops.ts';
 import { OVERLAY_MOVES, overlayMove } from '../../../shared/moves.ts';
 import { player, usePlayback } from '../engine/player.ts';
 import { duplicateSelection, removeSelection, useCurrentClip } from '../lib/actions.ts';
+import { pipSource } from '../lib/camera-edit.ts';
 import { keyText } from '../lib/keymap.ts';
 import { clock } from '../lib/format.ts';
 import { addPose, keyHere, poseNow, putPose, removePose, stopMoving } from '../lib/overlay-keys.ts';
@@ -13,6 +14,7 @@ import { setUi, useUi } from '../state/ui.ts';
 import { Button, ColorField, IconButton, Section, Segmented, Slider, Switch, TextField } from '../ui/kit.tsx';
 import { FontPicker } from '../ui/FontPicker.tsx';
 import { PipFields } from './PipFields.tsx';
+import { OverlayLook, overlayAside } from '../features/color/LookEditor.tsx';
 
 type Anim = Overlay['animIn'];
 const ANIMS: { value: Anim; label: string }[] = [{ value: 'none', label: 'Tanpa' }, { value: 'fade', label: 'Pudar' }, { value: 'slide-up', label: 'Naik' }, { value: 'slide-left', label: 'Geser' }, { value: 'pop', label: 'Memantul' }, { value: 'zoom', label: 'Zoom' }];
@@ -39,6 +41,7 @@ export function OverlayInspector({ o }: { o: Overlay }) {
           <Slider label="Kejelasan" value={pose.opacity} min={0} max={1} mul={100} unit="%" onChange={(opacity, f) => put({ opacity }, f)} />
         </Section>
       )}
+      {o.type !== 'text' && <Section title="Warna" aside={overlayAside({ grade: o.grade, color: o.tone })} open={false}><OverlayLook look={{ grade: o.grade, color: o.tone }} src={`/api/media/${encodeURIComponent(o.mediaId)}/frame?t=${o.type === 'video' ? pipSource(o, o.start + o.duration / 2).toFixed(2) : 0}&w=192&h=108`} set={set} /></Section>}
       <PlaceSection o={o} />
       <Section title="Posisi" aside={pose.rotation ? `${Math.round(pose.rotation)}°` : undefined}>
         {!o.anchor && <div className="row" style={{ alignItems: 'flex-start', gap: 14 }}>

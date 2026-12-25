@@ -47,13 +47,67 @@ export const Wheels = z.object({ shadows: Wheel.prefault({}), mids: Wheel.prefau
 export type Wheels = z.infer<typeof Wheels>;
 const HueShift = z.object({ hue: num(-1, 1).default(0).describe('geser ke warna tetangga'), saturation: num(-1, 1).default(0), light: num(-1, 1).default(0) });
 export type HueShift = z.infer<typeof HueShift>;
+const Gain = num(0.25, 4);
 export const ColorPlus = z.object({
+  white: z.tuple([Gain, Gain, Gain]).nullable().default(null).describe('putih yang dibetulkan: pengali merah, hijau, biru; dihitung dari pipet putih'),
   lut: z.object({ name: z.string().min(1).max(200), amount: num(0, 1).default(1) }).nullable().default(null).describe('file .cube milik pengguna; daftarnya di GET /api/luts'),
   curves: Curves.prefault({}),
   wheels: Wheels.prefault({}).describe('roda warna: bayangan, nada tengah, sorotan'),
   hues: z.partialRecord(z.enum(Object.keys(HUES) as [Hue, ...Hue[]]), HueShift).default({}).describe('ubah satu warna saja, mis. langit (biru) atau daun (hijau)'),
 });
 export type ColorPlus = z.infer<typeof ColorPlus>;
+
+// ---------- warna sebagian (lihat shared/mask.ts) ----------
+export const MASK_SHAPES = ['ellipse', 'box', 'line', 'all'] as const;
+/** Bagian grade yang masuk akal untuk sebagian gambar. */
+export const MaskGrade = Grade.pick({ exposure: true, contrast: true, saturation: true, temperature: true, tint: true, highlights: true, shadows: true });
+export const ColorPick = z.object({
+  hue: num(0, 360).describe('0 = merah, 120 = hijau, 240 = biru'),
+  range: num(1, 180).default(25).describe('lebar rentang warna ke tiap sisi, derajat; 180 = semua warna'),
+  satLo: num(0, 1).default(0.1), satHi: num(0, 1).default(1).describe('batas kepekatan'),
+  lightLo: num(0, 1).default(0), lightHi: num(0, 1).default(1).describe('batas terang'),
+  soft: num(0, 1).default(0.4).describe('kelembutan peralihan'),
+});
+export type ColorPick = z.infer<typeof ColorPick>;
+/** Koreksi warna yang hanya berlaku pada sebagian gambar. Satuannya sama dengan sensor. */
+export const Mask = z.object({
+  id: Id,
+  name: z.string().max(100).default(''),
+  on: z.boolean().default(true),
+  shape: z.enum(MASK_SHAPES).default('ellipse').describe('line = semua di atas garis, untuk langit; all = seluruh gambar, dipakai bersama pick'),
+  width: num(0.5, 360).default(40).describe('klip 360: derajat. Video biasa: persen lebar gambar'),
+  height: num(0.5, 360).default(40).describe('satuan sama dengan width; untuk line = panjang peralihan'),
+  turn: num(-180, 180).default(0).describe('kemiringan, derajat, + = searah jarum jam'),
+  soft: num(0, 1).default(0.5).describe('tepi memudar ke dalam: 0 = tegas, 1 = sejak titik tengah'),
+  invert: z.boolean().default(false).describe('berlaku di luar areanya'),
+  from: z.number().min(0).nullable().default(null).describe('waktu media sumber mulai berlaku; null = sejak awal'),
+  to: z.number().min(0).nullable().default(null),
+  keys: z.array(z.object({ t: z.number().min(0), yaw: num(-3600, 3600), pitch: num(-90, 90) })).min(1).max(5000).default([{ t: 0, yaw: 0, pitch: 0 }]).describe('pusat area, sama dengan keys pada censors; satu titik = diam, banyak titik = mengikuti objek'),
+  pick: ColorPick.nullable().default(null).describe('hanya warna tertentu di dalam area, mis. langit biru atau kulit'),
+  grade: MaskGrade.prefault({}),
+  hue: num(-180, 180).default(0).describe('putar warna, derajat'),
+  amount: num(0, 1).default(1),
+});
+export type Mask = z.infer<typeof Mask>;
+export const MAX_MASK = 6;
+
+/** Satu tampilan utuh yang dipasang di atas warna tiap klip. */
+export const LookLayer = z.object({
+  name: z.string().max(100).default('').describe('nama gaya yang dipakai'),
+  amount: num(0, 1).default(1).describe('kekuatan'),
+  grade: Grade.prefault({}),
+  color: ColorPlus.prefault({}),
+});
+export type LookLayer = z.infer<typeof LookLayer>;
+export const Master = LookLayer.extend({ small: z.boolean().default(true).describe('ikut mewarnai video kecil') });
+export type Master = z.infer<typeof Master>;
+/** Klip yang direkam di tempat atau cahaya yang sama, diwarnai bersama. */
+export const ClipGroup = LookLayer.extend({ id: Id, name: z.string().min(1).max(100) });
+export type ClipGroup = z.infer<typeof ClipGroup>;
+
+/** Rekaman log yang rumusnya diterbitkan pembuatnya (lihat shared/log.ts). */
+export const LOGS = { slog3: 'Sony S-Log3', clog3: 'Canon Log 3', vlog: 'Panasonic V-Log', applelog: 'Apple Log', dlog: 'DJI D-Log' } as const;
+export type LogKind = keyof typeof LOGS;
 
 /** Efek gambar. Pada hasil 360 semuanya dihitung di permukaan bola, jadi tidak ada garis sambungan. */
 export const Fx = z.object({
@@ -127,6 +181,8 @@ export const Clip = z.object({
   take: Id.nullable().default(null).describe('diisi saat klip yang kameranya bergerak dibelah: potongan dengan take yang sama punya satu arah depan di hasil 360'),
   grade: Grade.prefault({}),
   color: ColorPlus.prefault({}).describe('LUT, kurva, roda warna, dan warna per bagian; bekerja sesudah grade'),
+  masks: z.array(Mask).max(MAX_MASK).default([]).describe('koreksi untuk sebagian gambar saja; bekerja sesudah color'),
+  group: Id.nullable().default(null).describe('grup warna (project.groups); bekerja sesudah warna klip ini'),
   fx: Fx.prefault({}),
   transition: Transition.prefault({}).describe('transisi MASUK dari klip sebelumnya; kedua klip tumpang tindih selama durasi ini'),
   fit: z.enum(['cover', 'contain']).default('cover').describe('untuk media biasa: cover = penuhi layar, contain = tampil utuh dengan background'),
@@ -190,6 +246,8 @@ export const ImageOverlay = z.object({
   mediaId: Id,
   width: num(0.02, 2).default(0.3).describe('pecahan lebar layar'),
   radius: num(0, 0.5).default(0),
+  grade: Grade.prefault({}),
+  tone: ColorPlus.prefault({}).describe('warna lanjutan, isinya sama dengan color pada klip'),
 });
 /** Layar hijau: warna latar menjadi tembus pandang. */
 export const ChromaKey = z.object({ color: Color.default('#00d000'), similarity: num(0.01, 0.6).default(0.16).describe('makin besar makin banyak warna mirip yang hilang'), blend: num(0, 0.5).default(0.06).describe('kelembutan tepi'), spill: num(0, 1).default(0.8).describe('hapus pantulan warna latar di tepi objek') });
@@ -212,6 +270,7 @@ export const VideoOverlay = z.object({
   optics: Optics.prefault({}).describe('video biasa: luruskan lensa dan perspektif'),
   camera: z.array(CameraKeyframe).default([]).describe('media 360: arah pandang; video biasa: zoom dan geser'),
   grade: Grade.prefault({}),
+  tone: ColorPlus.prefault({}).describe('warna lanjutan, isinya sama dengan color pada klip'),
   chroma: ChromaKey.nullable().default(null).describe('hilangkan latar satu warna (layar hijau)'),
 });
 export type VideoOverlay = z.infer<typeof VideoOverlay>;
@@ -302,6 +361,9 @@ export const Project = z.object({
   ducking: z.object({ enabled: z.boolean(), amount: num(0, 1).describe('0 = tidak dikecilkan, 1 = hampir senyap') }),
   captions: Captions.prefault({}),
   markers: z.array(Marker).max(5000).default([]),
+  /** warna seluruh video, sesudah warna tiap klip */
+  master: Master.prefault({}),
+  groups: z.array(ClipGroup).max(20).default([]),
   /** bisukan, solo, sembunyikan, kunci per trek; yang tidak disebut = biasa saja */
   tracks: z.partialRecord(z.enum(TRACKS), Track).default({}),
   /** titik masuk dan keluar: diputar berulang, dan bisa diekspor sendiri */
@@ -325,20 +387,43 @@ export type CanvasPreset = keyof typeof CANVAS_PRESETS;
 /** Filter siap pakai: hanya kumpulan nilai grade, jadi tetap bisa disetel lagi. */
 /** Pengaturan warna lanjutan sebagian; sisanya netral. */
 export type ColorInput = z.input<typeof ColorPlus>;
-export const LOOKS: Record<string, { label: string; grade: Partial<Grade>; color?: ColorInput }> = {
-  asli: { label: 'Asli', grade: {} },
-  cerah: { label: 'Cerah', grade: { exposure: 1.1, contrast: 1.04, saturation: 1.12, shadows: 0.25, highlights: -0.15 } },
-  sinematik: { label: 'Sinematik', grade: { contrast: 1.12, saturation: 0.88, temperature: 0.12, tint: -0.06, shadows: -0.12, highlights: -0.25, fade: 0.12, vignette: 0.3 } },
-  hangat: { label: 'Hangat', grade: { exposure: 1.03, saturation: 1.05, temperature: 0.38, shadows: 0.12, highlights: -0.1 } },
-  dingin: { label: 'Dingin', grade: { contrast: 1.06, saturation: 0.95, temperature: -0.35, highlights: -0.1 } },
-  tropis: { label: 'Tropis', grade: { exposure: 1.05, contrast: 1.08, saturation: 1.3, temperature: 0.1, shadows: 0.2, highlights: -0.3, sharpness: 0.2 } },
-  film: { label: 'Film lama', grade: { contrast: 0.94, saturation: 0.75, temperature: 0.22, tint: 0.05, fade: 0.4, vignette: 0.35 } },
-  hitamputih: { label: 'Hitam putih', grade: { contrast: 1.18, saturation: 0, shadows: -0.05, vignette: 0.2 } },
-  tealorange: { label: 'Teal & Orange', grade: { contrast: 1.08, saturation: 1.05, highlights: -0.15 }, color: { wheels: { shadows: { hue: 190, amount: 0.42 }, mids: { hue: 25, amount: 0.12 }, highlights: { hue: 35, amount: 0.3 } }, hues: { hijau: { hue: -0.35, saturation: -0.35, light: 0 }, biru: { hue: -0.3, saturation: 0.1, light: 0 } } } },
-  senja: { label: 'Senja', grade: { exposure: 1.02, saturation: 1.08, temperature: 0.2, highlights: -0.2 }, color: { wheels: { shadows: { hue: 285, amount: 0.22 }, highlights: { hue: 32, amount: 0.45 } }, curves: { all: [[0, 0.02], [0.3, 0.27], [0.7, 0.75], [1, 0.98]] } } },
-  pastel: { label: 'Pastel', grade: { exposure: 1.06, saturation: 0.82, contrast: 0.92 }, color: { wheels: { shadows: { hue: 220, amount: 0.12, level: 0.12 }, highlights: { hue: 340, amount: 0.12 } }, curves: { all: [[0, 0.08], [0.5, 0.56], [1, 0.97]] } } },
-  neon: { label: 'Neon malam', grade: { contrast: 1.15, saturation: 1.25, shadows: 0.1 }, color: { wheels: { shadows: { hue: 250, amount: 0.38 }, highlights: { hue: 320, amount: 0.2 } }, hues: { hijau: { hue: 0.5, saturation: 0, light: 0 } } } },
-  malam: { label: 'Selamatkan gelap', grade: { exposure: 1.35, contrast: 1.03, saturation: 1.08, shadows: 0.6, highlights: -0.3 } },
+/** Kelompok gaya, menurut urutan tampilnya. */
+export const LOOK_GROUPS = { dasar: 'Dasar', jalan: 'Perjalanan', alam: 'Alam', malam: 'Malam', kuliner: 'Kuliner', orang: 'Orang', film: 'Film' } as const;
+export type LookGroup = keyof typeof LOOK_GROUPS;
+export interface LookPreset { label: string; group: LookGroup; grade: Partial<Grade>; color?: ColorInput }
+export const LOOKS: Record<string, LookPreset> = {
+  asli: { label: 'Asli', group: 'dasar', grade: {} },
+  cerah: { label: 'Cerah', group: 'dasar', grade: { exposure: 1.1, contrast: 1.04, saturation: 1.12, shadows: 0.25, highlights: -0.15 } },
+  sinematik: { label: 'Sinematik', group: 'film', grade: { contrast: 1.12, saturation: 0.88, temperature: 0.12, tint: -0.06, shadows: -0.12, highlights: -0.25, fade: 0.12, vignette: 0.3 } },
+  hangat: { label: 'Hangat', group: 'dasar', grade: { exposure: 1.03, saturation: 1.05, temperature: 0.38, shadows: 0.12, highlights: -0.1 } },
+  dingin: { label: 'Dingin', group: 'dasar', grade: { contrast: 1.06, saturation: 0.95, temperature: -0.35, highlights: -0.1 } },
+  tropis: { label: 'Tropis', group: 'jalan', grade: { exposure: 1.05, contrast: 1.08, saturation: 1.3, temperature: 0.1, shadows: 0.2, highlights: -0.3, sharpness: 0.2 } },
+  film: { label: 'Film lama', group: 'film', grade: { contrast: 0.94, saturation: 0.75, temperature: 0.22, tint: 0.05, fade: 0.4, vignette: 0.35 } },
+  hitamputih: { label: 'Hitam putih', group: 'dasar', grade: { contrast: 1.18, saturation: 0, shadows: -0.05, vignette: 0.2 } },
+  tealorange: { label: 'Teal & Orange', group: 'film', grade: { contrast: 1.08, saturation: 1.05, highlights: -0.15 }, color: { wheels: { shadows: { hue: 190, amount: 0.42 }, mids: { hue: 25, amount: 0.12 }, highlights: { hue: 35, amount: 0.3 } }, hues: { hijau: { hue: -0.35, saturation: -0.35, light: 0 }, biru: { hue: -0.3, saturation: 0.1, light: 0 } } } },
+  senja: { label: 'Senja', group: 'jalan', grade: { exposure: 1.02, saturation: 1.08, temperature: 0.2, highlights: -0.2 }, color: { wheels: { shadows: { hue: 285, amount: 0.22 }, highlights: { hue: 32, amount: 0.45 } }, curves: { all: [[0, 0.02], [0.3, 0.27], [0.7, 0.75], [1, 0.98]] } } },
+  pastel: { label: 'Pastel', group: 'orang', grade: { exposure: 1.06, saturation: 0.82, contrast: 0.92 }, color: { wheels: { shadows: { hue: 220, amount: 0.12, level: 0.12 }, highlights: { hue: 340, amount: 0.12 } }, curves: { all: [[0, 0.08], [0.5, 0.56], [1, 0.97]] } } },
+  neon: { label: 'Neon malam', group: 'malam', grade: { contrast: 1.15, saturation: 1.25, shadows: 0.1 }, color: { wheels: { shadows: { hue: 250, amount: 0.38 }, highlights: { hue: 320, amount: 0.2 } }, hues: { hijau: { hue: 0.5, saturation: 0, light: 0 } } } },
+  malam: { label: 'Selamatkan gelap', group: 'malam', grade: { exposure: 1.35, contrast: 1.03, saturation: 1.08, shadows: 0.6, highlights: -0.3 } },
+  // Gaya di bawah ini hanya memakai kurva, roda, dan warna per bagian yang bisa disetel lagi satu per satu.
+  jernih: { label: 'Jernih', group: 'dasar', grade: { contrast: 1.06, saturation: 1.06, highlights: -0.2, shadows: 0.15, sharpness: 0.15 } },
+  pantai: { label: 'Pantai', group: 'jalan', grade: { exposure: 1.05, saturation: 1.06, highlights: -0.25, shadows: 0.15 }, color: { hues: { toska: { hue: -0.1, saturation: 0.3, light: 0.1 }, biru: { hue: -0.15, saturation: 0.2, light: 0.05 } }, wheels: { highlights: { hue: 38, amount: 0.12 } } } },
+  kota: { label: 'Kota', group: 'jalan', grade: { contrast: 1.1, saturation: 0.86, highlights: -0.2 }, color: { wheels: { shadows: { hue: 205, amount: 0.22 }, mids: { hue: 200, amount: 0.05 } }, hues: { jingga: { hue: 0, saturation: 0.2, light: 0 } } } },
+  gurun: { label: 'Gurun', group: 'jalan', grade: { contrast: 1.06, temperature: 0.18, saturation: 0.95 }, color: { wheels: { mids: { hue: 34, amount: 0.14 }, shadows: { hue: 20, amount: 0.1 } }, hues: { biru: { hue: -0.25, saturation: -0.15, light: 0 }, hijau: { hue: -0.35, saturation: -0.2, light: 0 } } } },
+  hutan: { label: 'Hutan', group: 'alam', grade: { contrast: 1.06, saturation: 1, highlights: -0.25, shadows: 0.12 }, color: { hues: { hijau: { hue: 0.12, saturation: 0.15, light: -0.12 }, kuning: { hue: 0.25, saturation: 0, light: -0.05 } }, wheels: { shadows: { hue: 160, amount: 0.12 } } } },
+  sawah: { label: 'Sawah segar', group: 'alam', grade: { exposure: 1.05, saturation: 1.08, shadows: 0.15, highlights: -0.15 }, color: { hues: { hijau: { hue: -0.12, saturation: 0.25, light: 0.08 }, kuning: { hue: 0.1, saturation: 0.15, light: 0.05 } } } },
+  langit: { label: 'Langit biru', group: 'alam', grade: { contrast: 1.04, highlights: -0.35, shadows: 0.1 }, color: { hues: { biru: { hue: 0, saturation: 0.35, light: -0.18 }, toska: { hue: 0.2, saturation: 0.2, light: -0.1 } } } },
+  musimgugur: { label: 'Musim gugur', group: 'alam', grade: { contrast: 1.05, temperature: 0.1 }, color: { hues: { hijau: { hue: -0.8, saturation: -0.1, light: -0.05 }, kuning: { hue: -0.4, saturation: 0.15, light: 0 }, jingga: { hue: -0.05, saturation: 0.2, light: 0 } } } },
+  kabut: { label: 'Kabut pagi', group: 'alam', grade: { contrast: 0.92, saturation: 0.8, temperature: -0.12, fade: 0.2 }, color: { wheels: { shadows: { hue: 210, amount: 0.15, level: 0.06 } } } },
+  lampukota: { label: 'Lampu kota', group: 'malam', grade: { contrast: 1.1, saturation: 1.05, shadows: 0.15, highlights: -0.35 }, color: { wheels: { shadows: { hue: 215, amount: 0.3 }, highlights: { hue: 40, amount: 0.22 } } } },
+  bulan: { label: 'Cahaya bulan', group: 'malam', grade: { exposure: 0.92, contrast: 1.05, saturation: 0.7, temperature: -0.3 }, color: { wheels: { shadows: { hue: 225, amount: 0.25 }, mids: { hue: 215, amount: 0.12 } } } },
+  lezat: { label: 'Lezat', group: 'kuliner', grade: { exposure: 1.05, contrast: 1.06, saturation: 1.05, temperature: 0.14, shadows: 0.12, sharpness: 0.2 }, color: { hues: { merah: { hue: 0, saturation: 0.18, light: 0.03 }, jingga: { hue: 0, saturation: 0.2, light: 0.05 }, hijau: { hue: -0.1, saturation: 0.1, light: 0 }, biru: { hue: 0, saturation: -0.3, light: 0 } } } },
+  kopi: { label: 'Kedai kopi', group: 'kuliner', grade: { contrast: 1.04, saturation: 0.85, temperature: 0.2, fade: 0.15 }, color: { wheels: { shadows: { hue: 25, amount: 0.2 }, highlights: { hue: 42, amount: 0.12 } }, hues: { hijau: { hue: -0.2, saturation: -0.35, light: -0.05 } } } },
+  kulit: { label: 'Kulit sehat', group: 'orang', grade: { exposure: 1.05, contrast: 1.02, highlights: -0.2, shadows: 0.15 }, color: { hues: { jingga: { hue: 0.03, saturation: -0.06, light: 0.12 }, merah: { hue: 0.1, saturation: -0.1, light: 0.05 } }, wheels: { mids: { hue: 22, amount: 0.05 } } } },
+  nikah: { label: 'Hari bahagia', group: 'orang', grade: { exposure: 1.08, contrast: 0.97, saturation: 0.92, temperature: 0.1, highlights: -0.25, shadows: 0.2, fade: 0.12 }, color: { hues: { hijau: { hue: -0.15, saturation: -0.3, light: 0.1 } }, wheels: { highlights: { hue: 35, amount: 0.1 } } } },
+  filmhangat: { label: 'Film hangat', group: 'film', grade: { contrast: 1.03, saturation: 0.95, fade: 0.1 }, color: { curves: { all: [[0, 0.03], [0.25, 0.23], [0.6, 0.64], [1, 0.97]], b: [[0, 0.04], [0.5, 0.47], [1, 0.93]] }, wheels: { shadows: { hue: 170, amount: 0.08 }, highlights: { hue: 45, amount: 0.15 } } } },
+  filmpekat: { label: 'Film pekat', group: 'film', grade: { contrast: 1.2, saturation: 0.55, highlights: -0.15 }, color: { wheels: { shadows: { hue: 200, amount: 0.1 } } } },
+  noir: { label: 'Hitam putih pekat', group: 'film', grade: { exposure: 0.98, contrast: 1.35, saturation: 0, vignette: 0.35 }, color: { curves: { all: [[0, 0], [0.3, 0.22], [0.7, 0.76], [1, 1]] } } },
 };
 
 /** Sudut pandang siap pakai. */
@@ -385,6 +470,10 @@ export interface Media {
   hasShake?: boolean;
   /** model kamera bila diketahui */
   camera: string;
+  /** rekaman log: diubah ke warna biasa sebelum semua koreksi lain */
+  log?: LogKind;
+  /** direkam memakai seluruh rentang angka (bukan rentang TV); hanya menentukan cara membaca log */
+  wide?: boolean;
   /** voice over hasil TTS menyimpan naskahnya di sini */
   transcript?: string;
   /** terisi bila media ini dibuat dari media lain */

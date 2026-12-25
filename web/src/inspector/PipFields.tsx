@@ -1,6 +1,6 @@
 import { Hand, Pipette, RectangleHorizontal, RectangleVertical, Circle, Square } from 'lucide-react';
 import { cameraAt, maxFov, type CameraState } from '../../../shared/camera.ts';
-import { LOOKS, VIEW_PRESETS, Grade, type VideoOverlay, type ViewPreset } from '../../../shared/project.ts';
+import { VIEW_PRESETS, type VideoOverlay, type ViewPreset } from '../../../shared/project.ts';
 import { player, usePlayback } from '../engine/player.ts';
 import { More } from '../features/common/bits.tsx';
 import { SteadyFields } from '../features/motion/SteadySection.tsx';
@@ -9,7 +9,6 @@ import { poseNow, putPose } from '../lib/overlay-keys.ts';
 import { useMedia } from '../state/app.ts';
 import { setUi, useUi } from '../state/ui.ts';
 import { Button, ColorField, Section, Segmented, Slider, Switch } from '../ui/kit.tsx';
-import { lookOf } from './ColorSection.tsx';
 
 type Set = (patch: Partial<Omit<VideoOverlay, 'id' | 'type'>>, final?: boolean) => void;
 const SHAPES = [
@@ -79,8 +78,6 @@ export function PipFields({ o, set }: { o: VideoOverlay; set: Set }) {
           <Slider label="Sudut membulat" value={o.radius} min={0} max={0.5} step={0.005} mul={200} unit="%" onChange={(radius, f) => set({ radius }, f)} />
           {!o.chroma && <Slider label="Tepi lembut" value={o.softness} min={0} max={1} mul={100} unit="%" onChange={(softness, f) => set({ softness }, f)} />}
           <Slider label="Kejelasan" value={poseNow(o).opacity} min={0} max={1} mul={100} unit="%" onChange={(opacity, f) => putPose(o, { opacity }, f)} />
-          <span className="label">Warna</span>
-          <select className="field" aria-label="Filter warna video kecil" value={lookOf(o.grade)?.id ?? ''} onChange={(e) => set({ grade: Grade.parse(LOOKS[e.target.value]?.grade ?? {}) })}>{!lookOf(o.grade) && <option value="">Diatur sendiri</option>}{Object.entries(LOOKS).filter(([, l]) => !l.color).map(([id, l]) => <option key={id} value={id}>{l.label}</option>)}</select>
           {media?.is360 && media.hasMotion && <><span className="label">Stabilisasi</span><Segmented label="Stabilisasi" value={o.stabilization} onChange={(stabilization) => set({ stabilization })} options={[{ value: 'lock', label: 'Terkunci' }, { value: 'follow', label: 'Ikuti' }, { value: 'off', label: 'Mati' }]} /></>}
         </More>
       </Section>

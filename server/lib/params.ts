@@ -62,6 +62,8 @@ export interface FrameParams {
   seamTable?: number[];
   /** hasil censorBlock() */
   censors?: number[];
+  /** hasil maskBlock(): area koreksi sebagian, dipakai langkah warna (lihat grading.ts) */
+  masks?: number[];
 }
 export interface StaticParams {
   fullRange: boolean;
@@ -71,6 +73,8 @@ export interface StaticParams {
   lensB?: number[];
   seam: SeamFit;
   grade: Grade;
+  /** bulatkan hasilnya ke 8 atau 10 bit dengan butir halus; 0 = apa adanya */
+  dither?: number;
 }
 
 /** Salin angka apa adanya ke satu baris (dipakai compose.cl). */
@@ -108,6 +112,7 @@ export function writeParams(out: Float32Array, frame: number, row: number, rows:
   p[101] = s.grade.shadows;
   p[102] = s.grade.fade;
   p[103] = f.mode === 'equirect' ? 0 : s.grade.vignette;
+  p[120] = s.dither ?? 0;
   if (f.steady) p.set(f.steady, 108);
   if (f.censors) p.set(f.censors, 128);
   out.copyWithin(offset + plane, offset, offset + PARAM_W);

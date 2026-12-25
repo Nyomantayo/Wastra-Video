@@ -36,7 +36,7 @@ const near = (a: number, b: number, eps = 0.02) => assert.ok(Math.abs(a - b) <= 
 
 test('daftar alat, instruksi, prompt, dan resource', async () => {
   const { tools } = await client.listTools();
-  assert.ok(tools.length >= 30 && tools.length <= 37, `${tools.length} alat`);
+  assert.ok(tools.length >= 30 && tools.length <= 40, `${tools.length} alat`);
   for (const t of tools) {
     assert.ok(t.description!.length > 40 && t.annotations?.title, t.name);
     assert.equal(t.inputSchema.additionalProperties, false, t.name);
@@ -334,6 +334,27 @@ test('mengikuti objek: kamera, sensor, dan tempelan', async () => {
   assert.equal(p().clips[0]!.censors.length, 4);
   await ok('censor', { project_id: id, scene_id: 1, action: 'remove', censor_ids: [p().clips[0]!.censors[0]!.id] }); assert.equal(p().clips[0]!.censors.length, 3);
   await ok('censor', { project_id: id, scene_id: 1, action: 'remove' }); assert.equal(p().clips[0]!.censors.length, 0);
+});
+
+test('warna sebagian, menyamakan klip, dan warna seluruh video', async () => {
+  const { id, p } = await fresh([{ media_id: 'med_360', in: 2, out: 12 }, { media_id: 'med_vid', in: 0, out: 4 }]), at = (i: number) => p().clips[i]!;
+  const sky = await ok('color_area', { project_id: id, scene_id: 1, action: 'add', shape: 'line', pitch: 8, height: 20, only_color: '#6fa8dc', color_range: 30, grade: { exposure: 0.85, saturation: 1.2 } });
+  assert.equal(sky.images.length, 1); const m = at(0).masks[0]!;
+  assert.deepEqual([m.shape, m.keys[0]!.pitch, m.height, m.pick!.range, m.grade.exposure, m.grade.contrast], ['line', 8, 20, 30, 0.85, 1]); near(m.pick!.hue, 209, 2);
+  await ok('color_area', { project_id: id, scene_id: 1, action: 'update', area_id: m.id, pitch: 12, only_color: null, grade: { temperature: -0.2 } });
+  assert.deepEqual([at(0).masks[0]!.keys[0]!.pitch, at(0).masks[0]!.pick, at(0).masks[0]!.grade.exposure, at(0).masks[0]!.grade.temperature], [12, null, 0.85, -0.2]);
+  await ok('color_area', { project_id: id, scene_id: 1, action: 'add', shape: 'ellipse', yaw: 160, pitch: -5, width: 10, height: 10, grade: { exposure: 1.3 }, follow: true, t: 5 });
+  assert.ok(at(0).masks[1]!.keys.length > 1); assert.match((await ok('get_project', { project_id: id })).text, /colour areas area_\S+ line; area_\S+ ellipse following/);
+  assert.match((await call('color_area', { project_id: id, scene_id: 1, action: 'update', area_id: 'x' })).text, /has no colour area "x"/); assert.match((await call('color_area', { project_id: id, scene_id: 1, action: 'add', shape: 'box' })).text, /needs grade or hue/);
+  await ok('color_area', { project_id: id, scene_id: 1, action: 'remove', area_id: m.id }); assert.equal(at(0).masks.length, 1);
+  await ok('match_colors', { project_id: id, like_scene: at(0).id, strength: 0.5 }); near(at(1).grade.saturation, 0.9, 0.001); near(at(1).color.wheels.mids.amount, 0.1, 0.001); assert.equal(at(0).grade.saturation, 1);
+  await ok('update_scene', { project_id: id, scene_id: 1, grade: { contrast: 1.2 } }); await ok('match_colors', { project_id: id, like_scene: at(0).id, copy: true }); assert.equal(at(1).grade.contrast, 1.2);
+  assert.match((await call('match_colors', { project_id: id })).text, /either like_scene or like_media/);
+  const look = await ok('update_project', { project_id: id, look: { filter: 'hangat', strength: 0.6 } }); assert.match(look.text, /WHOLE-VIDEO COLOUR: Hangat at 60%/);
+  assert.deepEqual([p().master.amount, p().master.small, at(1).grade.contrast], [0.6, true, 1.2]);
+  await ok('update_project', { project_id: id, look: { filter: 'asli' } }); assert.equal(p().master.grade.temperature, 0);
+  assert.match((await ok('update_scene', { project_id: id, scene_id: 2, footage: 'slog3' })).text, /S-Log3/); assert.equal(fake.media.get('med_vid')!.log, 'slog3'); await ok('update_scene', { project_id: id, scene_id: 2, footage: 'normal' }); assert.equal(fake.media.get('med_vid')!.log, undefined);
+  fake.log.length = 0; await ok('export_project', { project_id: id, ten_bit: true, wait_seconds: 0 }); assert.equal((fake.log.find((x) => x.url.endsWith('/export'))!.body as { depth: number }).depth, 10);
 });
 
 test('warna lanjutan, efek, zoom, gerakan, dan layar hijau', async () => {

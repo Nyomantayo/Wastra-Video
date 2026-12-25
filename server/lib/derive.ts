@@ -81,7 +81,8 @@ async function backwards(m: Media, first: number, count: number, w: number, h: n
   for (let done = 0; done < count; done += step) {
     const n = Math.min(step, count - done), from = first + count - done - n, file = join(work, `${String(files.length).padStart(5, '0')}.mp4`);
     const g = await Graph.create(w, h, m.fps, n), clip = Clip.parse({ id: 'm', mediaId: m.id, in: (from + 0.01) / fps, out: (from + n) / fps, stabilization: 'off' });
-    const out = await g.clip({ canvas: { width: w, height: h, fps: 30, background: { type: 'color', color: '#000000' } } }, clip, m, 0, { mode: m.is360 ? '360' : 'flat' }), back = g.label('mundur');
+    // Rekaman log tetap disimpan sebagai log: jenisnya ikut diwarisi, jadi mengubahnya nanti berlaku juga untuk versi ini.
+    const out = await g.clip({ canvas: { width: w, height: h, fps: 30, background: { type: 'color', color: '#000000' } } }, clip, { ...m, log: undefined }, 0, { mode: m.is360 ? '360' : 'flat' }), back = g.label('mundur');
     // Aliran itu masih berlanjut sesudah frame terakhir potongan, jadi dipotong dulu sebelum dibalik.
     g.add(`[${out}]trim=end_frame=${n},reverse,setpts=N/(${rational(m.fps).join("/")})/TB[${back}]`);
     const { args, input } = g.build(back, [...encode, file]);

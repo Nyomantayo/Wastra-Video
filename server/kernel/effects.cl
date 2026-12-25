@@ -33,6 +33,10 @@ __constant sampler_t MIRROR = CLK_NORMALIZED_COORDS_TRUE | CLK_ADDRESS_MIRRORED_
 __constant sampler_t WRAP = CLK_NORMALIZED_COORDS_TRUE | CLK_ADDRESS_REPEAT | CLK_FILTER_LINEAR;
 __constant sampler_t NEAR = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
 
+/* Hitungan memakai skala 8-bit; gambar 16-bit menyimpan kode 8-bit x 256 (lihat reframe.cl). */
+#define SCALE_IN(img) (get_image_channel_data_type(img) == CLK_UNORM_INT16 ? 65535.0f / 65280.0f : 1.0f)
+#define SCALE_OUT(img) (get_image_channel_data_type(img) == CLK_UNORM_INT16 ? 65280.0f / 65535.0f : 1.0f)
+
 static float prm(__read_only image2d_t p, int i) { return read_imagef(p, NEAR, (int2)(i, 0)).x; }
 
 static uint mixbits(uint x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
@@ -45,8 +49,8 @@ static float3 dir_of(float2 uv) {
 static float2 uv_of(float3 v) { return (float2)(atan2(v.x, v.z) / (2.0f * M_PI_F) + 0.5f, asin(clamp(v.y, -1.0f, 1.0f)) / M_PI_F + 0.5f); }
 
 static float4 tap(__read_only image2d_t img, float2 uv, bool pano) {
-    if (!pano) return read_imagef(img, MIRROR, uv);
-    return read_imagef(img, WRAP, (float2)(uv.x, clamp(uv.y, 0.0005f, 0.9995f)));
+    if (!pano) return read_imagef(img, MIRROR, uv) * SCALE_IN(img);
+    return read_imagef(img, WRAP, (float2)(uv.x, clamp(uv.y, 0.0005f, 0.9995f))) * SCALE_IN(img);
 }
 /* Geser sejauh o; satuan tinggi gambar (datar) atau setengah putaran (bola). */
 static float2 nudge(float2 uv, float2 o, bool pano, float aspect) {
@@ -118,7 +122,7 @@ __kernel void transition(__write_only image2d_t dst, unsigned int index, __read_
         float s = acos(clamp(dir_of(uv).z, -1.0f, 1.0f)) / M_PI_F + (0.5f - p) * 3.0f;
         c = mix(tap(b, uv, pano), tap(a, uv, pano), smoothstep(0.0f, 1.0f, s));
     }
-    write_imagef(dst, xy, c);
+    write_imagef(dst, xy, c * SCALE_OUT(dst));
 }
 
 __kernel void fx(__write_only image2d_t dst, unsigned int index, __read_only image2d_t img, __read_only image2d_t par) {
@@ -164,5 +168,5 @@ __kernel void fx(__write_only image2d_t dst, unsigned int index, __read_only ima
         uint gx = (uint)(xy.x / cell), gy = (uint)(xy.y / cell), f = (uint)prm(par, F_FRAME);
         c.x += (rnd(gx + gy * 8192U, f) + rnd(gx + gy * 8192U, f + 7919U) - 1.0f) * 0.13f * grain * (1.0f - 0.6f * fabs(2.0f * y - 1.0f));
     }
-    write_imagef(dst, xy, c);
+    write_imagef(dst, xy, c * SCALE_OUT(dst));
 }

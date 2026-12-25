@@ -25,7 +25,7 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | `POST /api/media/:id/rebuild` | Siapkan ulang proxy & kalibrasi. |
 | `POST /api/cache/clear` | Hapus potongan render sementara buatan aplikasi (hanya atas permintaan pengguna). Balas `{freed}`. |
 | `PUT /api/media/upload?name=liburan.insv` body = byte mentah | Simpan ke folder `uploads`, lalu impor. Query opsional `transcript`. Balas `Media`. |
-| `PATCH /api/media/:id` `{name}` | |
+| `PATCH /api/media/:id` `{name?, log?}` | `log` = jenis rekaman log (`slog3`, `clog3`, `vlog`, `applelog`, `dlog`) atau `null` untuk video biasa. Berlaku untuk semua klip dari media itu, juga versi mundur dan gerak lambat halusnya. Biasanya sudah ditebak dari catatan kamera saat impor. |
 | `DELETE /api/media/:id` | Hanya melepas dari daftar. File tidak pernah dihapus. 409 bila masih dipakai proyek. |
 | `GET /api/media/:id/proxy` | Untuk preview, mendukung Range. 360: MP4 equirect 2880x1440 TANPA stabilisasi, GOP pendek, dengan audio. Video: MP4 maks 1280 px. Gambar: JPG/PNG. Audio: M4A. |
 | `GET /api/media/:id/motion` | Float32 LE mentah, 14 angka per frame sumber (susunannya di `MOTION_STRIDE`, `shared/camera.ts`). 404 bila `hasMotion` false. |
@@ -57,6 +57,9 @@ Isi `ops` selengkapnya ada di `shared/ops.ts` (dan `editor360://guide` untuk AI 
 | `items.move {ids, by}` | Geser teks, gambar, video kecil, suara, teks otomatis, atau penanda sekaligus, `by` detik. |
 | `overlay.order {id, to?: 'front'\|'back'\|'up'\|'down', lane?}` | Urutan tumpukan: yang lebih atas menutupi yang di bawahnya. `lane` = lajur tujuan, 0 paling bawah, -1 lajur baru di bawah semuanya. |
 | `track.update {track, patch}` | `track`: `overlay`, `caption`, `video`, `voice`, `sfx`, `music`. `patch`: `muted`, `solo`, `hidden`, `locked`. Berlaku sama di preview dan ekspor; isi trek terkunci menolak diubah. |
+| `project.update {master: {name?, amount?, grade?, color?, small?}}` | Warna seluruh video, dipasang sesudah warna tiap klip. `amount` = kekuatan 0..1, `small` = ikut mewarnai video kecil. |
+| `group.add {group: {name, ...}, clipIds?}` `group.update {id, patch}` `group.remove {id}` | Grup warna: beberapa klip mendapat satu lapisan warna yang sama (isinya seperti `master`). Klip menunjuk grupnya lewat `clip.update {patch: {group}}`. |
+| `clip.update {patch: {masks}}` | Warna sebagian, paling banyak 6 area per klip (`shared/mask.ts`). Letak dan satuannya sama dengan sensor; pada klip 360 menempel pada arah dunia. |
 | `project.update {range: {from, to} \| null}` | Titik masuk dan keluar di penggaris (detik timeline). |
 
 ## Huruf dan LUT
@@ -68,10 +71,23 @@ Isi `ops` selengkapnya ada di `shared/ops.ts` (dan `editor360://guide` untuk AI 
 | `GET /api/luts/:name` | Isi file `.cube`. |
 | `PUT /api/luts?name=` (isi file) | Tambah LUT; ditolak bila bukan `.cube` yang benar. |
 
+## Warna
+Urutan perhitungannya, sekali jalan dengan ketelitian pecahan: rekaman log → `grade` → `color` (pipet putih, LUT, per warna, roda, kurva) → `masks` → grup → seluruh video.
+
+| Rute | Keterangan |
+|---|---|
+| `GET /api/projects/:id/clips/:clip/frame?at=0.5&w=320&bare=1` | JPG satu klip dengan warnanya sekarang, tanpa teks. `at` = bagian klip 0..1; `bare=1` = tanpa koreksi klip itu sendiri. |
+| `POST /api/projects/:id/match-color` `{clipIds, clipId \| mediaId, strength?}` | Hitung pengaturan supaya klip-klip mirip acuan (klip atau gambar). Balas `{clips: [{id, grade, color}]}`. Proyek belum diubah: pasang dengan `clip.update`. |
+| `POST /api/media/:id/auto-grade` | `{grade, color: {white}}`: terang, kontras, dan putih yang dibetulkan. |
+| `GET /api/styles` | `{styles: [{name, grade, color}]}`, gaya simpanan pemakai (folder `styles`). |
+| `PUT /api/styles?replace=1` `{name, grade, color}` | Simpan gaya. Nama yang sudah ada diberi nomor, kecuali `replace=1`. |
+| `DELETE /api/styles/:name` | Dipindah ke folder `trash`. |
+| `POST /api/styles/cube` `{grade, color}` | `{cube}`: isi file `.cube` untuk aplikasi lain. |
+
 ## Render
 | | |
 |---|---|
-| `POST /api/projects/:id/export` `{ quality: 'high'\|'medium'\|'small', mode: 'flat'\|'360', scale?: 0.5\|1\|2, width?: 3840\|5760\|7680, range?: {from, to} \| 'marked' }` | Balas `Job`, dengan `result.loudness` setelah selesai. `range` = hanya bagian timeline itu (detik), gambar dan suaranya; `'marked'` = titik masuk dan keluar proyek. Potongan yang sudah pernah dirender dipakai ulang. `360` = equirect selebar `width` (bawaan 3840) + metadata spherical. Arah pembuka kamera tiap klip menjadi arah depan (dengan `clip.turnFront`, arah depan ikut menoleh bersama kameranya); gerakan kamera lainnya, bingkai, dan latar diabaikan; teks, gambar, video kecil, dan caption melayang di layar 100 derajat di depan penonton, atau di titik jangkarnya. |
+| `POST /api/projects/:id/export` `{ quality: 'high'\|'medium'\|'small', mode: 'flat'\|'360', scale?: 0.5\|1\|2, width?: 3840\|5760\|7680, range?: {from, to} \| 'marked', depth?: 10 }` | `depth: 10` = HEVC 10-bit. Balas `Job`, dengan `result.loudness` setelah selesai. `range` = hanya bagian timeline itu (detik), gambar dan suaranya; `'marked'` = titik masuk dan keluar proyek. Potongan yang sudah pernah dirender dipakai ulang. `360` = equirect selebar `width` (bawaan 3840) + metadata spherical. Arah pembuka kamera tiap klip menjadi arah depan (dengan `clip.turnFront`, arah depan ikut menoleh bersama kameranya); gerakan kamera lainnya, bingkai, dan latar diabaikan; teks, gambar, video kecil, dan caption melayang di layar 100 derajat di depan penonton, atau di titik jangkarnya. |
 | `POST /api/convert` `{ mediaId, format, stabilization }` | format: `mp4-360-4k` (H.264 3840x1920), `mp4-360-8k` (H.265 7680x3840), `mov-prores-360` (ProRes 422 3840x1920), `mp4-flat-1080` (H.264 1920x1080 pandangan lurus). Balas `Job`. |
 | `GET /api/jobs` , `POST /api/jobs/:id/cancel` | |
 | `GET /api/exports` | `[{ file, path, url, size, createdAt }]`; unduh lewat `GET /api/exports/:file` (Range; `?download=1` memaksa unduh) |
