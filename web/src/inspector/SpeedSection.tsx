@@ -9,7 +9,7 @@ import { More } from '../features/common/bits.tsx';
 import { MotionTools } from '../features/motion/MotionTools.tsx';
 import { clock } from '../lib/format.ts';
 import { track } from '../ui/drag.ts';
-import { cx, IconButton, Section, Segmented, Slider } from '../ui/kit.tsx';
+import { cx, IconButton, Section, Slider } from '../ui/kit.tsx';
 import { changeClip } from './change.ts';
 
 const LOW = Math.log2(0.1), HIGH = 4;
@@ -29,7 +29,7 @@ export function SpeedSection({ p, media }: { p: PlacedClip; media: Media | undef
   const fastest = curved ? Math.max(...curve.map((k) => k.speed)) : clip.speed;
   const key = curve[Math.min(chosen, curve.length - 1)];
   return (
-    <Section title="Kecepatan dan suara" aside={clock(p.duration)}>
+    <Section title="Kecepatan" aside={clock(p.duration)}>
       <div className="curve-grid">
         <button type="button" aria-pressed={!curved} onClick={() => set({ speedCurve: [] })}><CurveIcon points={[[0, 1], [1, 1]]} />Tetap</button>
         {PRESETS.map(([id, c]) => <button key={id} type="button" data-tip={c.tip} aria-pressed={curved && sameSpeed(curve, speedKeys(clip, c.points))} onClick={() => { setChosen(0); set({ speedCurve: speedKeys(clip, c.points) }); }}><CurveIcon points={c.points} />{c.label}</button>)}
@@ -44,22 +44,11 @@ export function SpeedSection({ p, media }: { p: PlacedClip; media: Media | undef
         <p className="hint">Geser titiknya: ke atas makin cepat, ke bawah makin pelan. Klik dua kali pada garis untuk menambah titik.</p>
       </>}
       {media && <MotionTools clip={clip} media={media} />}
-      {media?.hasAudio && <Slider label="Suara asli" value={clip.volume} min={0} max={2} mul={100} unit="%" origin={1} onChange={(volume, f) => set({ volume }, f)} />}
-      {media?.hasAudio && clip.volume > 0 && <Enhance value={clip.audioEnhance} onChange={(audioEnhance) => set({ audioEnhance })} />}
       <More>
         <Slider label="Buram gerak" value={clip.motionBlur} min={0} max={1} mul={100} unit="%" origin={0} onChange={(motionBlur, f) => set({ motionBlur }, f)} />
         <p className="hint">{fastest > 1.5 ? 'Membuat bagian yang dipercepat terlihat mengalir.' : 'Paling terasa pada klip yang dipercepat.'} Baru terlihat di hasil ekspor.</p>
       </More>
     </Section>
-  );
-}
-
-export function Enhance({ value, onChange }: { value: Clip['audioEnhance']; onChange: (v: Clip['audioEnhance']) => void }) {
-  return (
-    <div className="stack" style={{ gap: 6 }}>
-      <Segmented label="Perbaiki suara" value={value} onChange={onChange} options={[{ value: 'none', label: 'Asli' }, { value: 'voice', label: 'Jernihkan', tip: 'Suara orang lebih jelas' }, { value: 'wind', label: 'Kurangi angin', tip: 'Gemuruh angin diredam' }]} />
-      {value !== 'none' && <p className="hint">Perbaikan suara baru terdengar di hasil ekspor.</p>}
-    </div>
   );
 }
 

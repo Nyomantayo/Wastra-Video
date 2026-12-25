@@ -6,13 +6,15 @@ import { findMedia, getProject } from '../lib/store.ts';
 import { whisperReady, type Language } from '../lib/whisper.ts';
 import { knownSpeech, learnSpeech } from '../lib/words.ts';
 import type { Project } from '../../shared/project.ts';
+import { hasSound } from '../../shared/sound.ts';
 import type { MediaSpeech } from '../../shared/speech.ts';
 
 const LANGUAGES = ['id', 'en', 'auto'] as const;
 /** Bagian rekaman yang terdengar di timeline, per media. */
 function heard(p: Project): { id: string; ranges: [number, number][] }[] {
   const all = new Map<string, [number, number][]>();
-  for (const c of p.clips) if (c.volume > 0 && findMedia(c.mediaId)?.hasAudio) all.set(c.mediaId, [...(all.get(c.mediaId) ?? []), [c.in, c.out]]);
+  // Suara yang dipisahkan tetap milik klipnya: memotong katanya memotong keduanya.
+  for (const c of p.clips) if (hasSound(c, p.audio) && findMedia(c.mediaId)?.hasAudio) all.set(c.mediaId, [...(all.get(c.mediaId) ?? []), [c.in, c.out]]);
   return [...all].map(([id, ranges]) => ({ id, ranges }));
 }
 function speechOf(p: Project, language: Language) {

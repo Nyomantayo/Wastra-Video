@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { cameraAt } from '../shared/camera.ts';
 import { slowFactor } from '../shared/derive.ts';
+import { keyVolume } from '../shared/sound.ts';
 import { applyOps, createProject, OpError } from '../shared/ops.ts';
 import type { Derived, Media } from '../shared/project.ts';
 import { layoutClips, sourceAt, speedAt } from '../shared/timeline.ts';
@@ -48,6 +49,24 @@ test('gerak lambat halus hanya menggeser waktu, dan titik sebelum awal file diri
   assert.throws(() => applyOps(applyOps(createProject('t'), [{ op: 'clip.add', clip: { id: 'k', mediaId: 'asli', in: 30, out: 40 } }], LIST), [{ op: 'clip.source', id: 'k', mediaId: 'halus' }], LIST), /Buat ulang/);
 });
 
+test('suara ikut pindah ke media turunan: titik volume, mikrofon terpisah, dan suara yang dipisahkan', () => {
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-5, `${a} seharusnya ${b}`), to = (p: ReturnType<typeof base>, mediaId: string) => applyOps(p, [{ op: 'clip.source', id: 'k', mediaId }], LIST);
+  const p = applyOps(base(), [{ op: 'clip.update', id: 'k', patch: { volumeKeys: [{ t: 4, v: 0 }, { t: 12, v: 1 }, { t: 15, v: 0.5 }], audioFrom: { mediaId: 'lain', offset: 3, rate: 1.0001 } } }], LIST), v = (c: { volumeKeys: { t: number; v: number }[] }, t: number) => keyVolume(c.volumeKeys, t);
+  const back = to(p, 'mundur').clips[0]!, slow = to(p, 'halus').clips[0]!, mic = p.clips[0]!.audioFrom!;
+  for (const t of [10, 11.5, 13, 16]) { near(v(back, 20 - t), v(p.clips[0]!, t)); near(v(slow, t - 8), v(p.clips[0]!, t)); near(slow.audioFrom!.offset + (t - 8) * mic.rate, mic.offset + t * mic.rate); }
+  assert.equal(back.audioFrom, null);
+  // Suara yang dipisahkan: pindah bersama gerak lambat, tetap maju saat gambarnya mundur, dan selalu ikut klipnya bergeser.
+  const own = applyOps(p, [{ op: 'clip.update', id: 'k', patch: { audioFrom: null } }, { op: 'clip.detachAudio', id: 'k', newId: 's' }], LIST), a = own.audio[0]!;
+  const s = to(own, 'halus').audio[0]!, r = to(own, 'mundur');
+  near(s.in, a.in - 8); assert.deepEqual([s.mediaId, s.start, s.duration], ['halus', a.start, a.duration]);
+  assert.deepEqual(r.audio[0], a);
+  const moved = applyOps(r, [{ op: 'clip.add', clip: { id: 'x', mediaId: 'lain', in: 0, out: 4 }, index: 0 }], LIST).audio[0]!;
+  near(moved.start, a.start + 4); near(moved.in, a.in);
+  const again = to(to(own, 'halus'), 'asli').audio[0]!;
+  near(again.in, a.in); assert.equal(again.mediaId, 'asli');
+  for (const t of [10, 12, 14]) near(v(applyOps(r, [{ op: 'clip.attachAudio', id: 'k' }], LIST).clips[0]!, 20 - t), v(p.clips[0]!, t));
+});
+
 test('banyaknya gambar antara mengikuti kecepatan, fps rekaman, dan fps proyek', () => {
   const clip = (speed: number, speedCurve: { t: number; speed: number }[] = []) => ({ in: 0, out: 10, speed, speedCurve });
   assert.equal(slowFactor(clip(1), 30, 30), 1);
@@ -62,7 +81,7 @@ test('banyaknya gambar antara mengikuti kecepatan, fps rekaman, dan fps proyek',
 /** Kotak terang yang berjalan ke kanan 4 piksel per frame, dengan adegan lain sesudah frame 45. */
 test('media turunan berisi frame yang tepat, juga di pergantian adegan', { skip: !opencl && 'GPU dengan OpenCL tidak ada' }, async () => {
   const file = join(DIR, 'jalan.mp4');
-  await ffmpeg({ args: ['-f', 'lavfi', '-i', "color=0x303030:s=640x360:r=30:d=2", '-f', 'lavfi', '-i', 'color=0xe0e0e0:s=64x64:r=30:d=2', '-f', 'lavfi', '-i', 'sine=f=300:d=1', '-filter_complex', "[0][1]overlay=x='60+n*4':y=140:eval=frame,noise=alls=8:allf=0,drawbox=x=0:y=0:w=iw:h=ih:c=0x806040@1:t=fill:enable='gte(n,45)'[v];[2]apad=whole_dur=2[a]", '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-qp', '10', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-c:a', 'aac', file] });
+  await ffmpeg({ args: ['-f', 'lavfi', '-i', "color=0x303030:s=640x360:r=30:d=2", '-f', 'lavfi', '-i', 'color=0xe0e0e0:s=64x64:r=30:d=2', '-f', 'lavfi', '-i', 'sine=f=300:d=1', '-f', 'lavfi', '-i', 'sine=f=900:d=2', '-filter_complex', "[0][1]overlay=x='60+n*4':y=140:eval=frame,noise=alls=8:allf=0,drawbox=x=0:y=0:w=iw:h=ih:c=0x806040@1:t=fill:enable='gte(n,45)'[v];[2]apad=whole_dur=2[a]", '-map', '[v]', '-map', '[a]', '-map', '3:a', '-c:v', 'libx264', '-qp', '10', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-c:a', 'aac', file] });
   const m = await importFile(file, { wait: true });
   const make = async (o: Parameters<typeof deriveMedia>[1]) => { const j = deriveMedia(m, o); while (['queued', 'running'].includes(getJob(j.id).status)) await new Promise((r) => setTimeout(r, 50)); const end = getJob(j.id); assert.equal(end.status, 'done', end.error); return getMedia((end.result as { mediaId: string }).mediaId); };
   /** Letak kotak (piksel dari kiri) tiap frame; NaN = adegan kedua. */
@@ -78,6 +97,8 @@ test('media turunan berisi frame yang tepat, juga di pergantian adegan', { skip:
   const s = Buffer.concat(pcm), loud = (t: number) => Math.max(...Array.from({ length: 400 }, (_, i) => Math.abs(s.readInt16LE((Math.round(t * 8000) + i) * 2))));
   assert.ok(loud(0.5) < 200 && loud(1.5) > 1000, `${loud(0.5)} ${loud(1.5)}`);
   const slow = await make({ kind: 'smooth', start: 1, end: 2, factor: 3, sound: true, ai: false }), first = Math.round(slow.derived!.start * 30), b = await boxes(slow);
+  // Rekaman ini punya dua jalur suara (seperti OBS); pilihan jalur di klipnya harus tetap berlaku.
+  assert.deepEqual([m, back, slow].map((x) => x.audioTracks?.length), [2, 2, 2]);
   assert.equal(slow.frames, Math.round((slow.derived!.end - slow.derived!.start) * 30) * 3);
   b.forEach((x, i) => { const f = first + i / 3; if (f >= 45) assert.ok(Number.isNaN(x), `frame ${f} adegan kedua`); else assert.ok(Math.abs(x - (real[0]! + Math.min(44, f) * 4)) < 2.5, `frame ${f}: ${x}`); });
   assert.equal(getMedia((getJob(deriveMedia(m, { kind: 'reverse', start: 0.5, end: 1.5, factor: 1, sound: true, ai: false }).id).result as { mediaId: string } | undefined)?.mediaId ?? back.id).id, back.id);

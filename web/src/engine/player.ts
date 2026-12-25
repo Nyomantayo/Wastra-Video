@@ -1,5 +1,5 @@
 /**
- * Mesin preview. Satu jam utama (performance.now) menggerakkan video, musik, voice over, dan gambar.
+ * Mesin preview. Satu jam utama menggerakkan video, suara, dan gambar: performance.now, dirapikan supaya sama dengan suara yang sedang terdengar.
  * Berjalan di luar React: komponen berlangganan lewat onTime/onFrame, sedangkan `usePlayback`
  * hanya diperbarui saat perlu supaya panel tidak dirender ulang 60 kali per detik.
  */
@@ -10,14 +10,14 @@ import { anchorAt, captionAt, censorBlock, censorsFor } from '../../../shared/la
 import { clamp, DEG, mul, transpose, type Mat3 } from '../../../shared/math.ts';
 import { maskBlock } from '../../../shared/mask.ts';
 import { ColorPlus, Grade, type CameraKeyframe, type Censor, type Clip, type ImageOverlay, type Mask, type Media, type Optics, type Overlay, type Project, type Steady, type VideoOverlay } from '../../../shared/project.ts';
+import { clipsAt, frontAt, fronts, layoutClips, overlayState, projectDuration, speedAt, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
 import { warpOf } from '../../../shared/warp.ts';
-import { clipsAt, duckingGain, frontAt, fronts, layoutClips, overlayState, projectDuration, speedAt, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
-import { onAir, trackGain, videoHidden } from '../../../shared/tracks.ts';
+import { onAir, videoHidden } from '../../../shared/tracks.ts';
 import { getMedia } from '../state/app.ts';
 import type { Look } from '../viewer/sphere.ts';
 import { Assets } from './assets.ts';
 import { follow } from './follow.ts';
-import { clipGain, Mixer } from './mixer.ts';
+import { Mixer } from './mixer.ts';
 import { drawOverlays, type Box } from './overlays.ts';
 import { boardSize, Renderer, type Board, type Content, type Scene } from './renderer.ts';
 import { MAX_SLOTS, VideoPool, type VideoSlot } from './video-pool.ts';
@@ -29,7 +29,7 @@ const PRELOAD_SECONDS = 4, NO_GRADE = Grade.parse({}), NO_COLOR = ColorPlus.pars
 /** Bagian klip atau video kecil yang menentukan gambarnya. */
 type Shot = Pick<Clip, 'mediaId' | 'stabilization' | 'grade'> & { stepDamping?: number; camera: readonly CameraKeyframe[]; censors?: readonly Censor[]; color: ColorPlus; masks?: readonly Mask[]; group?: string | null; steady?: Steady; optics?: Optics };
 /** Satu video yang harus siap saat ini; id = id klip atau id overlay. */
-interface Need { id: string; media: Media; src: number; speed: number; gain: number; waiting: boolean }
+interface Need { id: string; media: Media; src: number; speed: number; waiting: boolean }
 const playable = (mediaId: string) => { const m = getMedia(mediaId); return m && m.kind !== 'image' && m.status === 'ready' ? m : null; };
 
 /** Dari arah pandang penonton ke arah layar datar yang menghadap yaw, pitch. */
@@ -98,7 +98,7 @@ class Player {
     this.overlayCtx = overlay.getContext('2d');
     this.assets = new Assets(this.renderer.gl, this.invalidate);
     this.pool = new VideoPool(this.renderer.gl, host, this.invalidate);
-    this.pool.onCreate = (s) => { s.gain = this.mixer.attach(s.el); if (!s.gain) s.el.muted = true; };
+
     document.addEventListener('visibilitychange', this.onVisibility);
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.tick);
@@ -134,6 +134,7 @@ class Player {
     this.fronts = fronts(p?.clips ?? []);
     this.duration = p ? projectDuration(p) : 0;
     if (this.time > this.duration) this.seek(this.duration);
+    this.mixer.setProject(this.project);
     this.dirty = true;
   }
 
@@ -152,12 +153,12 @@ class Player {
   play(until: number | null = null, rate = 1) {
     if (this.playing || !this.project || this.duration <= 0) return;
     this.mixer.start();
-    for (const s of this.pool?.slots ?? []) if (!s.gain) { s.gain = this.mixer.attach(s.el); s.el.muted = false; }
     // Mulai dari dalam bagian yang ditandai: bagian itu diulang terus. Mulai dari luarnya: diputar seperti biasa.
     const r = this.project.range, to = r && Math.min(r.to, this.duration);
     this.loop = until === null && rate > 0 && !this.keepAlive && r && to! - r.from > 0.1 && this.time > r.from - 0.02 && this.time < to! + 0.02 ? { from: r.from, to: to! } : null;
     if (this.loop ? this.time >= this.loop.to - 0.02 : rate > 0 && this.time >= this.duration - 0.02) this.setTime(this.loop?.from ?? 0);
     if (rate < 0 && this.time <= 0.02) this.setTime(this.duration);
+    this.mixer.rate = Math.max(1, rate);
     this.playing = true;
     this.rate = rate;
     this.stopAt = until;
@@ -172,7 +173,7 @@ class Player {
     if (!this.playing) return;
     this.playing = false;
     for (const s of this.pool?.slots ?? []) { s.el.pause(); s.release(); }
-    if (this.project) this.mixer.sync(this.project, this.time, false);
+    this.mixer.stop();
     this.dirty = true;
     usePlayback.setState({ playing: false, buffering: false, time: this.time });
   }
@@ -225,18 +226,26 @@ class Player {
     this.last = now;
     if (!this.project) return;
     if (this.playing) {
-      const hold = this.holding(now);
+      const waiting = this.holding(now), jump = this.exact;
+      // Mundur tidak bersuara.
+      if (this.rate > 0) this.mixer.run(this.time, waiting, jump);
+      // Suara boleh ditunggu sebentar saja; video yang sudah berjalan tidak ditahan karena sambungan yang lambat.
+      const hold = waiting || (!this.mixer.ready && now - this.startedAt < 1200);
       if (hold) { if (!this.holdSince) this.holdSince = now; } else this.holdSince = 0;
       const buffering = hold && now - this.holdSince > 250;
       if (buffering !== usePlayback.getState().buffering) usePlayback.setState({ buffering });
-      if (!hold) this.setTime(clamp(this.time + (this.keepAlive ? dt : Math.min(dt, 0.25)) * this.rate, 0, this.duration));
+      if (!hold) {
+        const next = this.time + (this.keepAlive ? dt : Math.min(dt, 0.25)) * this.rate, heard = jump || this.rate < 0 ? null : this.mixer.position(), off = heard === null ? 0 : heard - next;
+        // Jam suara dan jam layar berbeda tipis; dikejar pelan supaya gerakan gambarnya tetap mulus.
+        const to = next + (Math.abs(off) > 0.06 * Math.abs(this.rate) ? off : off * 0.1);
+        this.setTime(clamp(this.rate > 0 ? Math.max(this.time, to) : to, 0, this.duration));
+      }
       if (now - this.publishedAt > 125) { this.publishedAt = now; usePlayback.setState({ time: this.time }); }
       if (this.loop && this.time >= this.loop.to) this.seek(this.loop.from);
       if (this.rate < 0 ? this.time <= 0 : this.time >= this.duration || (this.stopAt !== null && this.time >= this.stopAt)) { this.pause(); return; }
     }
     this.syncVideos(now);
-    // Mundur tidak bersuara: elemen media hanya bisa berjalan maju.
-    if (this.playing) { this.mixer.rate = Math.max(1, this.rate); this.mixer.sync(this.project, this.time, this.rate > 0, this.exact); this.exact = false; }
+    if (this.playing) this.exact = false; else this.mixer.warm(this.time);
     if (this.playing || this.dirty) this.render(now);
   };
 
@@ -255,22 +264,22 @@ class Player {
 
   /** Daftar video yang dibutuhkan pada waktu t, terpenting lebih dulu. */
   private needs(t: number): { list: Need[]; twins: Map<string, string> } {
-    const project = this.project!, { from, to, mix } = clipsAt(this.layout, t), duck = this.playing ? duckingGain(project, t) : 1, heard = trackGain(project, 'video');
+    const project = this.project!, { from, to } = clipsAt(this.layout, t);
     const list: Need[] = [], twins = new Map<string, string>();
     for (const p of [to, from]) {
       const media = p && playable(p.clip.mediaId);
       if (!p || !media) continue;
       const src = clamp(toSourceTime(p, t), p.clip.in, Math.max(p.clip.in, Math.min(p.clip.out, media.duration) - 0.02));
-      list.push({ id: p.clip.id, media, src, speed: speedAt(p.clip, src), gain: clipGain(p.clip.volume * heard, duck, from && to ? (p === to ? mix : 1 - mix) : 1), waiting: false });
+      list.push({ id: p.clip.id, media, src, speed: speedAt(p.clip, src), waiting: false });
     }
     for (const o of project.overlays) {
       const media = o.type === 'video' && playable(o.mediaId), local = t - o.start;
       if (o.type !== 'video' || !media || local >= o.duration || local < (this.playing ? -PRELOAD_SECONDS / 2 : 0)) continue;
       const src = clamp(o.in + Math.max(0, local) * o.speed, 0, Math.max(0, media.duration - 0.02));
       // Sudut lain dari rekaman dan detik yang sama cukup memakai satu elemen video.
-      const twin = o.volume === 0 && list.find((n) => n.media.id === media.id && Math.abs(n.src - src) < 0.03 && Math.abs(n.speed - o.speed) < 0.01);
+      const twin = list.find((n) => n.media.id === media.id && Math.abs(n.src - src) < 0.03 && Math.abs(n.speed - o.speed) < 0.01);
       if (twin) twins.set(o.id, twin.id);
-      else list.push({ id: o.id, media, src, speed: o.speed, gain: clipGain(o.volume, duck, 1), waiting: local < 0 });
+      else list.push({ id: o.id, media, src, speed: o.speed, waiting: local < 0 });
     }
     const next = this.playing && this.rate > 0 && to && to.end - t < PRELOAD_SECONDS ? this.layout[to.index + 1] : undefined;
     if (next && next !== from) {
@@ -278,7 +287,7 @@ class Player {
       const a = to!.clip, b = next.clip, contiguous = a.mediaId === b.mediaId && next.transition === 0 && Math.abs(speedAt(b, b.in) - speedAt(a, a.out)) < 0.01 && Math.abs(b.in - a.out) < 0.05;
       const media = playable(b.mediaId), info = getMedia(b.mediaId);
       if (info?.kind === 'image') this.assets?.image(info.id, info.is360);
-      else if (media && !contiguous) list.push({ id: b.id, media, src: b.in, speed: 1, gain: 0, waiting: true });
+      else if (media && !contiguous) list.push({ id: b.id, media, src: b.in, speed: 1, waiting: true });
     }
     return { list: list.slice(0, MAX_SLOTS), twins };
   }
@@ -296,7 +305,6 @@ class Player {
       this.sources.set(n.id, slot);
       if (slot.failed) { failed ||= !n.waiting; continue; }
       const run = this.playing && this.rate > 0 && !n.waiting;
-      this.mixer.setGain(slot.gain, run ? n.gain : 0);
       if (run) follow(slot.el, n.src, n.speed * this.rate, this.exact);
       else { if (!slot.el.paused) slot.el.pause(); slot.seek(n.src); }
       if (!n.waiting) this.live.push(slot);

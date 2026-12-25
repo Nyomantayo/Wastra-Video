@@ -1,7 +1,8 @@
 import { Hand, Pipette, RectangleHorizontal, RectangleVertical, Circle, Square } from 'lucide-react';
 import { cameraAt, maxFov, type CameraState } from '../../../shared/camera.ts';
-import { VIEW_PRESETS, type VideoOverlay, type ViewPreset } from '../../../shared/project.ts';
+import { VIEW_PRESETS, type Media, type VideoOverlay, type ViewPreset } from '../../../shared/project.ts';
 import { player, usePlayback } from '../engine/player.ts';
+import { SoundTools, TrackFields, VolumeFields, type Heard, type Put } from '../features/audio/SoundTools.tsx';
 import { More } from '../features/common/bits.tsx';
 import { SteadyFields } from '../features/motion/SteadySection.tsx';
 import { pipCamera, pipSource } from '../lib/camera-edit.ts';
@@ -46,6 +47,18 @@ function KeySection({ o, set }: { o: VideoOverlay; set: Set }) {
   );
 }
 
+/** Video kecil biasanya hanya gambar, jadi alat suaranya baru muncul setelah suaranya dinyalakan. */
+function PipSound({ o, set, media }: { o: VideoOverlay; set: Set; media: Media }) {
+  const at = usePlayback((s) => (s.time >= o.start && s.time <= o.start + o.duration ? Math.round(pipSource(o, s.time) * 1000) / 1000 : null));
+  const h: Heard = { volume: o.volume, volumeKeys: o.volumeKeys, audioFx: o.audioFx, enhance: o.audioEnhance, audioMix: o.audioMix };
+  const put: Put = ({ enhance, ...patch }, f) => set({ ...patch, ...(enhance ? { audioEnhance: enhance } : {}) } as Parameters<Set>[0], f);
+  return (
+    <Section title="Suara" aside={o.volume > 0 ? undefined : 'bisu'} open={o.volume > 0}>
+      {o.volume > 0 ? <><VolumeFields h={h} put={put} at={at} /><TrackFields h={h} put={put} media={media} /><SoundTools h={h} put={put} /></> : <Switch label="Bunyikan video kecil ini" checked={false} onChange={() => set({ volume: 1 })} />}
+    </Section>
+  );
+}
+
 export function PipFields({ o, set }: { o: VideoOverlay; set: Set }) {
   const media = useMedia(o.mediaId), aim = useUi((s) => s.aim === o.id), shape = SHAPES.find((s) => Math.abs(s.aspect - o.aspect) < 0.02 && (s.radius === 0.5) === (o.radius > 0.45));
   usePlayback((s) => s.time);
@@ -72,7 +85,7 @@ export function PipFields({ o, set }: { o: VideoOverlay; set: Set }) {
       <KeySection o={o} set={set} />
       <Section title="Isi video">
         {!!media?.duration && <Slider label="Mulai dari detik ke" value={o.in} min={0} max={Math.max(0.1, media.duration - 0.2)} step={0.1} digits={1} unit=" dtk" onChange={(v, f) => set({ in: v }, f)} />}
-        {media?.hasAudio && <Slider label="Suara" value={o.volume} min={0} max={2} mul={100} unit="%" origin={0} onChange={(volume, f) => set({ volume }, f)} />}
+
         <More>
           <Slider label="Kecepatan" value={Math.log2(o.speed)} min={-3} max={4} step={0.01} origin={0} format={{ show: (v) => `${(2 ** v).toFixed(2).replace('.', ',')}×`, parse: (n) => Math.log2(Math.max(0.1, n)) }} onChange={(v, f) => set({ speed: Math.round(Math.min(16, Math.max(0.1, 2 ** v)) * 100) / 100 }, f)} />
           <Slider label="Sudut membulat" value={o.radius} min={0} max={0.5} step={0.005} mul={200} unit="%" onChange={(radius, f) => set({ radius }, f)} />
@@ -81,6 +94,7 @@ export function PipFields({ o, set }: { o: VideoOverlay; set: Set }) {
           {media?.is360 && media.hasMotion && <><span className="label">Stabilisasi</span><Segmented label="Stabilisasi" value={o.stabilization} onChange={(stabilization) => set({ stabilization })} options={[{ value: 'lock', label: 'Terkunci' }, { value: 'follow', label: 'Ikuti' }, { value: 'off', label: 'Mati' }]} /></>}
         </More>
       </Section>
+      {media?.hasAudio && <PipSound o={o} set={set} media={media} />}
     </>
   );
 }

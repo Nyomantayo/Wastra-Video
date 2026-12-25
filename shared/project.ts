@@ -142,6 +142,35 @@ export type Censor = z.infer<typeof Censor>;
 export const MAX_CENSOR = 8;
 
 export const AUDIO_ENHANCE = ['none', 'voice', 'wind'] as const;
+/** Titik volume. Waktunya waktu media sumber, jadi tetap menempel pada bunyinya saat item digeser, dipotong, atau dibelah. */
+export const VolumeKey = z.object({ t: z.number().min(0).describe('waktu MEDIA SUMBER (detik)'), v: num(0, 4).describe('pengali volume pada titik ini; di antara dua titik berubah lurus') });
+export type VolumeKey = z.infer<typeof VolumeKey>;
+/** Alat suara; semua 0 = suara asli. Dihitung shared/dsp.ts, sama di preview dan ekspor. */
+export const AudioFx = z.object({
+  lowCut: num(0, 1000).default(0).describe('Hz; bunyi di bawahnya dibuang, 0 = mati. 80 = gemuruh, 300 = telepon'),
+  highCut: num(0, 20000).default(0).describe('Hz; bunyi di atasnya dibuang, 0 = mati'),
+  bass: num(-15, 15).default(0).describe('dB'),
+  mid: num(-15, 15).default(0).describe('dB'),
+  treble: num(-15, 15).default(0).describe('dB'),
+  gate: num(0, 1).default(0).describe('gerbang derau: senyapkan jeda di antara ucapan'),
+  compress: num(0, 1).default(0).describe('ratakan keras-pelan'),
+  deess: num(0, 1).default(0).describe('lembutkan desis huruf S'),
+  drive: num(0, 1).default(0).describe('sedikit serak, seperti radio lama'),
+  echo: num(0, 1).default(0).describe('gema berulang'),
+  room: num(0, 1).default(0).describe('pantulan ruangan'),
+  roomSize: num(0, 1).default(0.5).describe('0 = kamar kecil, 1 = aula besar'),
+  pan: num(-1, 1).default(0).describe('- = kiri, + = kanan'),
+  pitch: num(-12, 12).default(0).describe('setengah nada; + = lebih tinggi. Kecepatannya tidak berubah'),
+});
+export type AudioFx = z.infer<typeof AudioFx>;
+/** Volume tiap jalur suara di dalam rekaman (OBS: mikrofon, game, ...). Kosong = hanya jalur pertama. */
+const AudioMix = z.array(num(0, 3)).max(16).default([]);
+/** Dipakai bersama oleh klip, video kecil, dan item audio. */
+const soundFields = {
+  volumeKeys: z.array(VolumeKey).max(500).default([]).describe('titik volume; dikalikan dengan volume'),
+  audioFx: AudioFx.prefault({}).describe('alat suara: EQ, kompresor, gema, dan lainnya'),
+  audioMix: AudioMix.describe('volume tiap jalur suara di dalam rekaman; kosong = hanya jalur pertama'),
+};
 
 /** Penghalus goyangan rekaman biasa (tanpa gyro); dibaca dari gambarnya. Rekaman 360 memakai `stabilization`. */
 export const Steady = z.object({
@@ -171,6 +200,9 @@ export const Clip = z.object({
   denoise: num(0, 1).default(0).describe('kurangi bintik pada rekaman gelap; hanya terlihat di hasil ekspor dan cek kualitas'),
   volume: num(0, 3).default(1).describe('volume suara asli klip'),
   audioEnhance: z.enum(AUDIO_ENHANCE).default('none').describe('voice = jernihkan suara orang, wind = kurangi angin & gemuruh'),
+  ...soundFields,
+  audioCut: num(-10, 10).default(0).describe('letak pergantian suara dari klip sebelumnya, detik terhadap pergantian gambarnya: - = suara klip ini terdengar lebih dulu (J-cut), + = suara klip sebelumnya diteruskan (L-cut)'),
+  audioFrom: z.object({ mediaId: Id, offset: num(-36000, 36000).describe('detik di rekaman pengganti saat rekaman gambar berada di detik 0'), rate: num(0.99, 1.01).default(1).describe('beda laju jam kedua alat perekam'), keep: num(0, 3).default(0).describe('volume suara kamera yang tetap terdengar') }).nullable().default(null).describe('ambil suara dari rekaman lain yang sudah dicocokkan, mis. mikrofon jepit'),
   censors: z.array(Censor).max(MAX_CENSOR).default([]),
   stabilization: z.enum(['lock', 'follow', 'off']).default('lock').describe('lock = horizon & arah terkunci ke dunia, follow = horizon rata tapi arah mengikuti kamera secara halus, off = mentah'),
   stepDamping: num(0, 1).default(1).describe('media 360: seberapa kuat ayunan langkah kaki diredam. Kecilkan bila pemandangannya sangat jauh atau direkam dari kendaraan'),
@@ -265,6 +297,8 @@ export const VideoOverlay = z.object({
   border: z.object({ color: Color, width: num(0, 0.1) }).nullable().default(null),
   softness: num(0, 1).default(0).describe('tepi memudar ke dalam: 0 = tegas, 1 = memudar sejak titik tengah. Tidak berlaku bersama layar hijau'),
   volume: num(0, 3).default(0),
+  audioEnhance: z.enum(AUDIO_ENHANCE).default('none'),
+  ...soundFields,
   stabilization: z.enum(['lock', 'follow', 'off']).default('lock'),
   steady: Steady.prefault({}).describe('video biasa: haluskan goyangan kamera'),
   optics: Optics.prefault({}).describe('video biasa: luruskan lensa dan perspektif'),
@@ -281,7 +315,7 @@ export type Overlay = z.infer<typeof Overlay>;
 
 export const AudioItem = z.object({
   id: Id,
-  kind: z.enum(['music', 'voice', 'sfx']).default('music'),
+  kind: z.enum(['music', 'voice', 'sfx', 'clip']).default('music').describe('clip = suara yang dipisahkan dari sebuah klip video'),
   mediaId: Id,
   name: z.string().max(200).default(''),
   start: z.number().min(0).describe('waktu timeline'),
@@ -292,6 +326,11 @@ export const AudioItem = z.object({
   fadeOut: num(0, 30).default(0),
   loop: z.boolean().default(false).describe('ulangi file bila duration lebih panjang dari audionya'),
   enhance: z.enum(AUDIO_ENHANCE).default('none'),
+  ...soundFields,
+  speed: num(0.1, 16).default(1).describe('kecepatan putar tanpa mengubah nada; diabaikan bila speedCurve terisi'),
+  speedCurve: z.array(SpeedKey).max(50).default([]).describe('waktu media sumber, sama dengan klip'),
+  crossfade: z.boolean().default(false).describe('musik: bila bertumpuk dengan musik sebelumnya, keduanya bersilang halus selama bagian yang bertumpuk'),
+  clipId: Id.nullable().default(null).describe('kind clip: klip asalnya. Selama terisi, suara ini ikut bergeser bersama klipnya'),
 });
 export type AudioItem = z.infer<typeof AudioItem>;
 
@@ -316,8 +355,8 @@ export type Captions = z.infer<typeof Captions>;
 export const Marker = z.object({ id: Id, t: z.number().min(0).describe('waktu timeline'), name: z.string().max(200).default(''), kind: z.enum(['chapter', 'note', 'beat']).default('note') });
 export type Marker = z.infer<typeof Marker>;
 
-/** Trek di timeline. overlay = teks, gambar, dan video kecil; video = klip utama; sisanya sama dengan jenis audio. */
-export const TRACKS = ['overlay', 'caption', 'video', 'voice', 'sfx', 'music'] as const;
+/** Trek di timeline. overlay = teks, gambar, dan video kecil; video = klip utama, clip = suara video yang dipisahkan; sisanya sama dengan jenis audio. */
+export const TRACKS = ['overlay', 'caption', 'video', 'clip', 'voice', 'sfx', 'music'] as const;
 export type TrackId = (typeof TRACKS)[number];
 export const Track = z.object({
   muted: z.boolean().default(false).describe('tidak terdengar'),
@@ -358,7 +397,13 @@ export const Project = z.object({
   overlays: z.array(Overlay),
   audio: z.array(AudioItem),
   /** kecilkan musik & suara klip otomatis saat ada voice over */
-  ducking: z.object({ enabled: z.boolean(), amount: num(0, 1).describe('0 = tidak dikecilkan, 1 = hampir senyap') }),
+  ducking: z.object({
+    enabled: z.boolean(), amount: num(0, 1).describe('0 = tidak dikecilkan, 1 = hampir senyap'),
+    mode: z.enum(['block', 'speech']).default('block').describe('block = sepanjang balok voice over, speech = hanya selama ada ucapan'),
+    clips: z.boolean().default(false).describe('mode speech: ucapan di dalam klip video juga mengecilkan musik dan efek suara'),
+    attack: num(0.02, 3).default(0.35).describe('detik untuk mengecil; selesai tepat saat ucapan mulai'),
+    release: num(0.02, 5).default(0.35).describe('detik untuk kembali sesudah ucapan selesai'),
+  }),
   captions: Captions.prefault({}),
   markers: z.array(Marker).max(5000).default([]),
   /** warna seluruh video, sesudah warna tiap klip */
@@ -474,6 +519,8 @@ export interface Media {
   log?: LogKind;
   /** direkam memakai seluruh rentang angka (bukan rentang TV); hanya menentukan cara membaca log */
   wide?: boolean;
+  /** jalur suara di dalam file, berurutan. Kosong pada media yang diimpor sebelum jalur kedua didukung */
+  audioTracks?: { name: string; channels: number }[];
   /** voice over hasil TTS menyimpan naskahnya di sini */
   transcript?: string;
   /** terisi bila media ini dibuat dari media lain */

@@ -4,8 +4,9 @@
  * jadi hasilnya bisa dikembalikan ke rekaman asli kapan saja.
  */
 import { cameraAt } from './camera.ts';
-import type { Censor, Clip, Derived, Media } from './project.ts';
-import { pointAt, speedAt } from './timeline.ts';
+import type { AudioItem, Censor, Clip, Derived, Media } from './project.ts';
+import { keyVolume } from './sound.ts';
+import { pointAt, sourceAt, speedAt } from './timeline.ts';
 
 type Source = Pick<Media, 'id' | 'duration'> & Partial<Pick<Media, 'derived'>>;
 export interface Remap { at: (t: number) => number; flip: boolean }
@@ -29,6 +30,13 @@ function move<K extends { t: number }>(keys: readonly K[], m: Remap, first: (t: 
   return inside.length && inside[0]!.t < 0.03 ? inside : [{ ...list.filter((k) => k.t < 0).at(-1)!, ...first(zero), t: 0 }, ...inside];
 }
 const spots = (keys: Censor['keys'], m: Remap) => move(keys, m, (t) => pointAt(keys, t));
+export const volumes = (keys: Clip['volumeKeys'], m: Remap) => move(keys, m, (t) => ({ v: keyVolume(keys, t) }));
+/** Suara yang dipisahkan pindah bersama klipnya bila seluruhnya ada di media itu; bila tidak, ia tetap memakai rekaman lamanya. Diputar mundur, suaranya dibiarkan maju. */
+export function remapSound(a: AudioItem, to: Source, m: Remap): AudioItem {
+  const from = tidy(m.at(a.in)), end = m.at(sourceAt(a, a.duration));
+  if (m.flip || from < -0.001 || end > to.duration + 0.02) return a;
+  return { ...a, mediaId: to.id, in: Math.max(0, from), volumeKeys: volumes(a.volumeKeys, m), speedCurve: move(a.speedCurve, m, (t) => ({ speed: speedAt(a, t) })) };
+}
 
 export function remapClip(c: Clip, to: Source, m: Remap): Clip {
   const a = m.at(m.flip ? c.out : c.in), b = m.at(m.flip ? c.in : c.out);
@@ -36,7 +44,10 @@ export function remapClip(c: Clip, to: Source, m: Remap): Clip {
   // Cara bergerak tercatat di titik awal tiap ruas; sesudah dibalik, titik awalnya adalah titik akhir yang lama.
   if (m.flip) for (const [i, k] of camera.entries()) k.ease = camera[i + 1]?.ease ?? k.ease;
   return {
-    ...c, mediaId: to.id, in: Math.max(0, tidy(a)), out: tidy(b), camera, speedCurve: move(c.speedCurve, m, (t) => ({ speed: speedAt(c, t) })),
+    ...c, mediaId: to.id, in: Math.max(0, tidy(a)), out: tidy(b), camera, volumeKeys: volumes(c.volumeKeys, m),
+    // Rekaman mikrofon terpisah hanya cocok dengan gambar yang berjalan maju.
+    audioFrom: c.audioFrom && !m.flip ? { ...c.audioFrom, offset: tidy(c.audioFrom.offset - m.at(0) * c.audioFrom.rate) } : null,
+    speedCurve: move(c.speedCurve, m, (t) => ({ speed: speedAt(c, t) })),
     censors: c.censors.map((x) => { const from = x.from === null ? null : Math.max(0, tidy(m.at(x.from))), end = x.to === null ? null : Math.max(0, tidy(m.at(x.to))); return { ...x, ...(m.flip ? { from: end, to: from } : { from, to: end }), keys: spots(x.keys, m) }; }),
   };
 }

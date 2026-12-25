@@ -2,7 +2,7 @@
  * Pembersih suara: mengurangi derau tetap (desis, dengung, jalan raya) dan embusan angin.
  * Spektrum dibagi per 20 ms; tiap frekuensi dikecilkan sesuai perbandingan suara terhadap derau yang terukur di rekaman itu sendiri.
  */
-import type { AUDIO_ENHANCE } from '../../shared/project.ts';
+import type { AUDIO_ENHANCE } from './project.ts';
 
 const N = 2048, HOP = 512, BINS = N / 2 + 1, RATE = 48000;
 /** jendela akar-Hann; dikali dua kali (analisis & sintesis) lalu dijumlah = 2 */

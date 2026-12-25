@@ -8,13 +8,15 @@ import { UserError } from '../lib/errors.ts';
 import { enqueue, type JobContext } from '../lib/jobs.ts';
 import { mediaDir, mediaFile } from '../lib/mediadata.ts';
 import { ROOT } from '../lib/paths.ts';
+import { trackFile } from '../lib/pcm.ts';
 import { editProject, findMedia, getMedia, getProject } from '../lib/store.ts';
 import { spokenInfo } from '../lib/tts.ts';
 import { monoPcm, type Language } from '../lib/whisper.ts';
 import { listen } from '../lib/words.ts';
 import { importFile } from '../media.ts';
 import type { AudioItem, Project } from '../../shared/project.ts';
-import { layoutClips, projectDuration, toTimelineTime } from '../../shared/timeline.ts';
+import { heardAt, heardTrack, soundsOf } from '../../shared/sound.ts';
+import { projectDuration, sourceAt } from '../../shared/timeline.ts';
 
 const RATE = 16000;
 type Source = 'all' | 'voice' | 'clips';
@@ -33,7 +35,7 @@ async function scriptWords(a: AudioItem, text: string, signal: AbortSignal): Pro
 async function autoCaptions(p: Project, language: Language, source: Source, { signal, progress }: JobContext): Promise<{ words: Word[]; language: Lang }> {
   const end = projectDuration(p), voices = p.audio.filter((a) => a.kind === 'voice' && a.volume > 0 && a.start < end && findMedia(a.mediaId)?.hasAudio);
   const words: Word[] = [], pcms: Float32Array[] = [], place: ((said: Word[]) => Word[])[] = [], known: string[] = [];
-  const load = async (mediaId: string, from: number, len: number) => { pcms.push(await monoPcm(mediaFile(mediaId, 'audio.m4a'), from, len, signal)); };
+  const load = async (mediaId: string, from: number, len: number, track = 0) => { pcms.push(await monoPcm(mediaFile(mediaId, trackFile(track)), from, len, signal)); };
 
   progress(0.02, 'Menyiapkan suara');
   if (source !== 'clips') for (const a of voices) {
@@ -44,11 +46,14 @@ async function autoCaptions(p: Project, language: Language, source: Source, { si
     await load(a.mediaId, a.in, a.duration);
     place.push((said) => said.flatMap((w) => shift({ ...w, start: w.start + a.in, end: w.end + a.in })));
   }
-  if (source !== 'voice') for (const c of layoutClips(p.clips)) {
-    if (c.clip.volume <= 0 || !findMedia(c.clip.mediaId)?.hasAudio) continue;
-    await load(c.clip.mediaId, c.clip.in, c.clip.out - c.clip.in);
+  // Didengarkan yang benar-benar terdengar: termasuk suara yang dipisahkan, mikrofon pengganti, dan jalur suara pilihan pemakai.
+  if (source !== 'voice') for (const c of soundsOf(p, findMedia).sounds) {
+    if (c.group !== 'clip' || c.id.endsWith('~kamera')) continue;
+    const from = Math.max(0, sourceAt(c.course, c.from - c.start)), to = Math.min(c.length, sourceAt(c.course, c.to - c.start));
+    if (to - from < 0.1) continue;
+    await load(c.mediaId, from, to - from, heardTrack(c));
     place.push((said) => said
-      .map((w) => ({ text: w.text, start: toTimelineTime(c, w.start + c.clip.in), end: toTimelineTime(c, w.end + c.clip.in), by: 'clip' }))
+      .map((w) => ({ text: w.text, start: heardAt(c, w.start + from), end: heardAt(c, w.end + from), by: 'clip' }))
       // Saat voice over berbunyi, suara klip dikecilkan; cukup voice over yang diberi teks.
       .filter((w) => source === 'clips' || !voices.some((v) => (w.start + w.end) / 2 > v.start && (w.start + w.end) / 2 < v.start + v.duration)));
   }

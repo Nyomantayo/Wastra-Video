@@ -6,7 +6,8 @@ export interface ProjectSummary { id: string; name: string; updatedAt: string; d
 export interface LibraryFile { path: string; name: string; size: number; kind: Media['kind']; mediaId: string | null }
 export interface Health { ok: boolean; version: string; gpu: { opencl: boolean; nvenc: boolean; name: string }; disk: { freeBytes: number }; cacheBytes: number; mcpUrl: string }
 export interface ThumbInfo { count: number; cols: number; tileW: number; tileH: number; interval: number }
-export interface Peaks { rate: number; peaks: number[] }
+/** rms = rata-rata per petak; tidak ada pada media yang disiapkan versi lama */
+export interface Peaks { rate: number; peaks: number[]; rms?: number[] }
 export interface StorageMove { to: string; stage: 'copy' | 'activate'; done: number; total: number }
 export interface StorageBrief { path: string; missing: boolean; moving: StorageMove | null; error: string | null }
 export interface StorageStatus extends StorageBrief {
@@ -55,7 +56,7 @@ export const api = {
   rebuildMedia: (m: string) => call<unknown>('POST', `/media/${id(m)}/rebuild`, {}),
   removeMedia: (m: string) => call<unknown>('DELETE', `/media/${id(m)}`),
   thumbs: (m: string) => call<ThumbInfo>('GET', `/media/${id(m)}/thumbs.json`),
-  peaks: (m: string) => call<Peaks>('GET', `/media/${id(m)}/peaks`),
+  peaks: (m: string, track = 0) => call<Peaks>('GET', `/media/${id(m)}/peaks${track ? `/${track}` : ''}`),
 
   projects: () => call<ProjectSummary[]>('GET', '/projects'),
   createProject: (name: string, preset?: string) => call<ProjectState>('POST', '/projects', { name, preset }),

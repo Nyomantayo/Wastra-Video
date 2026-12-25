@@ -30,7 +30,11 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | `GET /api/media/:id/proxy` | Untuk preview, mendukung Range. 360: MP4 equirect 2880x1440 TANPA stabilisasi, GOP pendek, dengan audio. Video: MP4 maks 1280 px. Gambar: JPG/PNG. Audio: M4A. |
 | `GET /api/media/:id/motion` | Float32 LE mentah, 14 angka per frame sumber (susunannya di `MOTION_STRIDE`, `shared/camera.ts`). 404 bila `hasMotion` false. |
 | `GET /api/media/:id/thumbs` | JPG sprite, kotak 192x108 berurutan, 10 kolom. Jumlah kotak & selang: header JSON di `GET /api/media/:id/thumbs.json` -> `{count, cols, tileW, tileH, interval}` |
-| `GET /api/media/:id/peaks` | `{ rate, peaks: number[] }` puncak audio 0..1, `rate` nilai per detik. 404 bila tanpa audio. |
+| `GET /api/media/:id/peaks` | `{ rate, peaks: number[], rms?: number[] }` puncak dan rata-rata audio 0..1, `rate` nilai per detik. Media lama belum punya `rms`. 404 bila tanpa audio. `/peaks/:track` = jalur suara lain (0 = pertama). |
+| `POST /api/media/:id/tracks` | Jalur suara di dalam rekaman (mis. OBS: mikrofon dan suara game terpisah). Media lama diperiksa saat itu juga. Balas `{ tracks }`. |
+| `GET /api/media/:id/pcm?track=&from=&count=` | Float32 LE stereo 48 kHz, tepat `count` sampel mulai sampel `from`; di luar rekaman = sunyi. Dipakai preview supaya suaranya sama dengan ekspor. |
+| `GET /api/media/:id/voice?track=&from=&to=` | Letak ucapan (detik): `{ part, spans }`. |
+| `POST /api/media/:id/sync` `{with}` | Mencari letak rekaman `with` (mis. mikrofon terpisah) dari bunyinya. Balas `{ offset, rate, confidence, spread }`, 422 bila tidak cocok. `offset` dan `rate` langsung bisa dipakai di `clip.audioFrom`. |
 | `GET /api/media/:id/frame?t=&yaw=&pitch=&roll=&fov=&lens=&stab=lock\|follow\|off&w=&h=` | JPG dirender dari file asli. `projection=equirect` memberi panorama penuh. |
 
 ## Proyek
@@ -42,6 +46,7 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | `POST /api/projects/:id/ops` `{ops: Op[], origin?}` | Atomik: semua berhasil atau tidak sama sekali. Satu panggilan = satu langkah undo. Balas `{project, canUndo, canRedo}` dan siarkan SSE `project` dengan `origin` yang sama. |
 | `POST /api/projects/:id/undo` / `redo` `{origin?}` | |
 | `POST /api/projects/:id/duplicate` | |
+| `POST /api/projects/:id/loudness` `{ids?, target?, apply?, origin?}` | Mengukur suara klip, voice over, dan video kecil sesudah alat suaranya, lalu menghitung volume supaya sama keras. Musik dan efek suara hanya diukur bila disebut di `ids`. Balas `{ target, quiet, short, items: [{id, lufs, volume}], ops }`: `quiet` = terlalu sunyi untuk diukur, `short` = tetap lebih pelan walau sudah dikeraskan semampunya. `apply: true` langsung memasang `ops`. |
 | `DELETE /api/projects/:id` | Dipindah ke folder `trash`, tidak dihapus. |
 | `GET /api/projects/:id/frame?t=&w=&mode=flat\|360` | JPG satu frame hasil akhir (termasuk teks & background) pada waktu timeline t. `mode=360` = panorama penuh seperti yang diunggah ke YouTube 360. |
 
@@ -52,15 +57,29 @@ Isi `ops` selengkapnya ada di `shared/ops.ts` (dan `editor360://guide` untuk AI 
 |---|---|
 | `clip.add` `clip.update` `clip.remove` `clip.move` `clip.split` `clip.duplicate` + `ripple: true` | Teks, gambar, video kecil, suara, teks otomatis, bab, dan titik masuk/keluar ikut bergeser supaya tetap di atas gambar yang sama (`shared/ripple.ts`). Dihitung sekali dari hasil akhir seluruh panggilan. Yang menempel pada klip yang dihapus ikut terhapus, kecuali `clip.remove` diberi `keepAttached: true`. Musik yang membentang sampai akhir video tetap sampai akhir. Tanpa `ripple` waktunya tidak disentuh. |
 | `clip.move {id, index, also?: id[]}` | `also` = klip lain yang ikut pindah sebagai satu rombongan; `index` dihitung di antara klip yang tidak ikut. |
-| `clip.source {id, mediaId}` | Pindahkan klip ke media turunannya, atau kembali ke asalnya. Potongan, kamera, sensor, kurva kecepatan, dan tempelan ikut dipetakan, jadi lamanya di timeline tetap. |
+| `clip.source {id, mediaId}` | Pindahkan klip ke media turunannya, atau kembali ke asalnya. Potongan, kamera, sensor, kurva kecepatan, titik volume, dan tempelan ikut dipetakan (rekaman mikrofon di `audioFrom` dilepas saat diputar mundur), jadi lamanya di timeline tetap. |
 | `clip.update {patch: {steady, optics}}` | Hanya video dan foto biasa, juga di `overlay.update` untuk video kecil. `steady`: `mode` `off`, `smooth` (seperti gimbal), `still` (seperti tripod), `amount` 0..1, `crop` 0..0.4 atau `null` = secukupnya. `optics`: `barrel`, `tiltX`, `tiltY`, -1..1. Rumusnya di `shared/steady.ts` dan `shared/warp.ts`. |
 | `items.move {ids, by}` | Geser teks, gambar, video kecil, suara, teks otomatis, atau penanda sekaligus, `by` detik. |
 | `overlay.order {id, to?: 'front'\|'back'\|'up'\|'down', lane?}` | Urutan tumpukan: yang lebih atas menutupi yang di bawahnya. `lane` = lajur tujuan, 0 paling bawah, -1 lajur baru di bawah semuanya. |
-| `track.update {track, patch}` | `track`: `overlay`, `caption`, `video`, `voice`, `sfx`, `music`. `patch`: `muted`, `solo`, `hidden`, `locked`. Berlaku sama di preview dan ekspor; isi trek terkunci menolak diubah. |
+| `clip.detachAudio {id, newId?}` / `clip.attachAudio {id}` | Suara klip menjadi item audio sendiri (`kind: 'clip'`, `clipId`) yang bisa digeser dan dipotong terpisah, lalu disatukan lagi. Selama terpisah, ia tetap ikut bila klipnya dipindah, dipotong, atau diubah kecepatannya. |
+| `track.update {track, patch}` | `track`: `overlay`, `caption`, `video`, `clip` (suara yang dipisahkan dari klipnya), `voice`, `sfx`, `music`. `patch`: `muted`, `solo`, `hidden`, `locked`. Berlaku sama di preview dan ekspor; isi trek terkunci menolak diubah. |
 | `project.update {master: {name?, amount?, grade?, color?, small?}}` | Warna seluruh video, dipasang sesudah warna tiap klip. `amount` = kekuatan 0..1, `small` = ikut mewarnai video kecil. |
 | `group.add {group: {name, ...}, clipIds?}` `group.update {id, patch}` `group.remove {id}` | Grup warna: beberapa klip mendapat satu lapisan warna yang sama (isinya seperti `master`). Klip menunjuk grupnya lewat `clip.update {patch: {group}}`. |
 | `clip.update {patch: {masks}}` | Warna sebagian, paling banyak 6 area per klip (`shared/mask.ts`). Letak dan satuannya sama dengan sensor; pada klip 360 menempel pada arah dunia. |
 | `project.update {range: {from, to} \| null}` | Titik masuk dan keluar di penggaris (detik timeline). |
+
+### Suara
+Rumusnya satu untuk preview dan ekspor (`shared/sound.ts`, `mix.ts`, `dsp.ts`). Semua isian di bawah punya nilai bawaan, jadi proyek lama terdengar sama.
+
+| Isian | Ada di | Keterangan |
+|---|---|---|
+| `volumeKeys: [{t, v}]` | klip, video kecil, audio | Titik volume. `t` = detik di rekaman SUMBER, `v` = pengali 0..4 di atas `volume`. |
+| `audioFx` | klip, video kecil, audio | `lowCut` `highCut` (Hz, 0 = mati), `bass` `mid` `treble` (dB), `gate` `compress` `deess` `drive` `echo` `room` `roomSize` (0..1), `pan` (-1..1), `pitch` (semiton). Gaya siap pakai: `SOUND_PRESETS`. |
+| `audioMix: number[]` | klip, video kecil, audio | Volume tiap jalur suara di dalam rekaman; kosong = hanya jalur pertama. |
+| `audioCut` | klip | Letak pergantian suara terhadap pergantian gambar (detik): minus = suara klip ini terdengar lebih dulu (J-cut), plus = suara klip sebelumnya diteruskan (L-cut). |
+| `audioFrom {mediaId, offset, rate, keep}` | klip | Suara diambil dari rekaman lain, mis. mikrofon terpisah. `keep` = volume suara kamera yang tetap terdengar. |
+| `crossfade` | musik | Bersilang halus dengan musik sebelumnya selama keduanya bertumpuk. |
+| `ducking {enabled, amount, mode, clips, attack, release}` | proyek | `mode: 'speech'` = musik mengecil hanya saat ada ucapan, `'block'` = sepanjang balok voice over (proyek lama). `clips` = ucapan di dalam klip ikut dihitung. |
 
 ## Huruf dan LUT
 | Rute | Keterangan |

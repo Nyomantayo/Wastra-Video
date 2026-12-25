@@ -1,9 +1,10 @@
 /** Menu klik kanan timeline. Semua isinya juga bisa dibuka dari keyboard (tombol Menu atau Shift F10). */
-import { ArrowLeftToLine, ArrowRightToLine, ArrowDown, ArrowUp, Blend, Bookmark, BringToFront, ClipboardPaste, Copy, CopyPlus, Eye, Headphones, Layers, ListChecks, Lock, Maximize, PaintRoller, Rows3, Scissors, ScissorsLineDashed, SendToBack, SquareDashedMousePointer, Trash2, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, ArrowDown, ArrowUp, Blend, Bookmark, BringToFront, ClipboardPaste, Copy, CopyPlus, Eye, Headphones, Layers, Link2, ListChecks, Lock, Maximize, PaintRoller, Rows3, Scissors, ScissorsLineDashed, SendToBack, SquareDashedMousePointer, Trash2, Unlink2, Volume2, VolumeX } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import type { TrackId } from '../../../shared/project.ts';
 import { TRACK_LABEL, trackOf } from '../../../shared/tracks.ts';
 import { player } from '../engine/player.ts';
+import { attachSound, detachSound } from '../features/audio/sound.ts';
 import { addMarker, duplicateSelection, removeSelection, splitAtPlayhead } from '../lib/actions.ts';
 import { clipboard, copySelection, openPasteLook, paste } from '../lib/clipboard.ts';
 import { keyText } from '../lib/keymap.ts';
@@ -27,10 +28,21 @@ const copyItems = (): MenuItem[] => [
 /** Bisukan atau bunyikan semua klip, suara, dan video kecil yang dipilih. */
 function soundItem(): MenuItem[] {
   const p = doc(), { picked } = useEditor.getState(), ids = new Set(picked.filter((x) => x.kind !== 'transition').map((x) => x.id));
-  const clips = p.clips.filter((c) => ids.has(c.id) && getMedia(c.mediaId)?.hasAudio), audio = p.audio.filter((a) => ids.has(a.id)), pips = p.overlays.filter((o) => ids.has(o.id) && o.type === 'video' && getMedia(o.mediaId)?.hasAudio);
+  // Klip yang suaranya dipisah: yang dibisukan suara terpisahnya, bukan klipnya.
+  const parted = new Set(p.audio.map((a) => a.clipId)), clips = p.clips.filter((c) => ids.has(c.id) && !parted.has(c.id) && getMedia(c.mediaId)?.hasAudio), audio = p.audio.filter((a) => ids.has(a.id) || (a.clipId !== null && ids.has(a.clipId))), pips = p.overlays.filter((o) => ids.has(o.id) && o.type === 'video' && getMedia(o.mediaId)?.hasAudio);
   const all = [...clips, ...audio, ...pips] as { volume: number }[], on = all.some((x) => x.volume > 0), volume = on ? 0 : 1;
   if (!all.length) return [];
   return [{ label: on ? 'Bisukan' : 'Bunyikan', icon: on ? VolumeX : Volume2, run: () => void commit([...clips.map((c) => ({ op: 'clip.update' as const, id: c.id, patch: { volume } })), ...audio.map((a) => ({ op: 'audio.update' as const, id: a.id, patch: { volume } })), ...pips.map((o) => ({ op: 'overlay.update' as const, id: o.id, patch: { volume } }))]) }];
+}
+
+/** Suara klip jadi balok sendiri, atau disatukan lagi. */
+function partItem(): MenuItem[] {
+  const p = doc(), ids = new Set(useEditor.getState().picked.map((x) => x.id)), clips = p.clips.filter((c) => ids.has(c.id)), parted = clips.filter((c) => p.audio.some((a) => a.clipId === c.id));
+  const whole = clips.filter((c) => !parted.includes(c) && c.volume > 0 && !c.audioFrom && getMedia(c.mediaId)?.hasAudio);
+  return [
+    ...(whole.length ? [{ label: 'Pisahkan suara', icon: Unlink2, run: () => detachSound(...whole.map((c) => c.id)) }] : []),
+    ...(parted.length ? [{ label: 'Satukan lagi suaranya', icon: Link2, run: () => attachSound(...parted.map((c) => c.id)) }] : []),
+  ];
 }
 
 export function clipMenu(): MenuItem[] {
@@ -40,7 +52,7 @@ export function clipMenu(): MenuItem[] {
     { label: 'Buang sebelum playhead', icon: ArrowRightToLine, keys: keyText('trimStart'), run: () => trimToPlayhead('start') },
     { label: 'Buang setelah playhead', icon: ArrowLeftToLine, keys: keyText('trimEnd'), run: () => trimToPlayhead('end') },
     'line', ...copyItems(), 'line',
-    ...soundItem(),
+    ...soundItem(), ...partItem(),
     ...(index > 0 ? [{ label: 'Atur transisi masuk', icon: Blend, run: () => select({ kind: 'transition', id: one!.id }) }] : []),
     ...(one ? [{ label: 'Pilih beserta isinya', icon: SquareDashedMousePointer, run: () => selectAttached(one.id) }] : []),
     { label: 'Tandai bagian ini', icon: Rows3, keys: keyText('markClip'), run: markClip },

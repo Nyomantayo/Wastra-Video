@@ -6,7 +6,7 @@
 import { captionWords, wordTimes } from './layers.ts';
 import { newId, type OpInput } from './ops.ts';
 import type { AudioItem, CameraKeyframe, CaptionItem, Clip, Overlay, Project } from './project.ts';
-import { layoutClips, overlayPose, projectDuration, toSourceTime, toTimelineTime, turns, type PlacedClip } from './timeline.ts';
+import { clipDuration, layoutClips, overlayPose, projectDuration, sourceAt, toSourceTime, toTimelineTime, turns, type PlacedClip } from './timeline.ts';
 
 /** `words` = kata yang ikut terbuang (waktu sumber), supaya teks otomatis kehilangan kata yang sama persis. */
 export interface SourceCut { clipId: string; from: number; to: number; words?: readonly { text: string; start: number; end: number }[] }
@@ -68,12 +68,16 @@ export function timeMap(before: readonly PlacedClip[], after: readonly PlacedCli
  */
 export function cutOps(p: Project, cuts: readonly SourceCut[], transitions: Readonly<Record<string, number>> = {}): CutResult {
   const ops: OpInput[] = [], before = layoutClips(p.clips), clips: Clip[] = [], home = new Map<string, string>(), late: OpInput[] = [];
-  let count = 0;
+  let count = 0, cutTail = false;
   for (const c of p.clips) {
     const pieces = piecesOf(c, cuts), whole = pieces.length === 1 && pieces[0]![0] === c.in && pieces[0]![1] === c.out, fade = transitions[c.id];
+    // Suara yang mendahului atau melewati gambarnya tidak boleh memunculkan lagi bagian yang baru saja dibuang.
+    const audioCut = (c.audioCut > 0 && cutTail) || (c.audioCut < 0 && pieces[0]?.[0] !== c.in) ? 0 : c.audioCut;
+    if (pieces.length) cutTail = pieces.at(-1)![1] !== c.out;
     if (whole) {
       const same = fade === undefined || fade >= c.transition.duration;
-      clips.push(same ? c : { ...c, transition: { ...c.transition, duration: fade } });
+      if (audioCut !== c.audioCut) ops.push({ op: 'clip.update', id: c.id, patch: { audioCut } });
+      clips.push(same ? { ...c, audioCut } : { ...c, audioCut, transition: { ...c.transition, duration: fade } });
       if (!same) ops.push({ op: 'clip.update', id: c.id, patch: { transition: { duration: ms(fade) } } });
       continue;
     }
@@ -85,11 +89,11 @@ export function cutOps(p: Project, cuts: readonly SourceCut[], transitions: Read
       const camera = cameraFor(c.camera, from, to);
       if (!i) {
         const transition = fade === undefined ? c.transition : { ...c.transition, duration: Math.min(fade, c.transition.duration) };
-        clips.push({ ...c, in: from, out: to, camera, transition, take });
-        ops.push({ op: 'clip.update', id: c.id, patch: { in: from, out: to, camera, ...(take === c.take ? {} : { take }), ...(fade === undefined ? {} : { transition: { duration: transition.duration } }) } });
+        clips.push({ ...c, in: from, out: to, camera, transition, take, audioCut });
+        ops.push({ op: 'clip.update', id: c.id, patch: { in: from, out: to, camera, ...(audioCut === c.audioCut ? {} : { audioCut }), ...(take === c.take ? {} : { take }), ...(fade === undefined ? {} : { transition: { duration: transition.duration } }) } });
         return;
       }
-      const piece: Clip = { ...c, id: newId('clip'), in: from, out: to, camera, transition: { type: 'none', duration: 0.6 }, take };
+      const piece: Clip = { ...c, id: newId('clip'), in: from, out: to, camera, transition: { type: 'none', duration: 0.6 }, take, audioCut: 0 };
       home.set(piece.id, c.id);
       clips.push(piece);
       ops.push({ op: 'clip.add', clip: piece, index: -1 });
@@ -124,6 +128,12 @@ export function cutOps(p: Project, cuts: readonly SourceCut[], transitions: Read
 
   const shift = new Map<string, number>(), audio: AudioItem[] = [];
   for (const a of p.audio) {
+    const own = linkedPieces(a, before, after, home);
+    if (own) {
+      if (!own.length) { ops.push({ op: 'audio.remove', id: a.id }); result.removed++; }
+      own.forEach((x, i) => ops.push(i ? { op: 'audio.add', item: { ...x, id: newId('aud') } } : { op: 'audio.update', id: a.id, patch: { clipId: x.clipId, in: x.in, start: x.start, duration: x.duration, fadeIn: x.fadeIn, fadeOut: x.fadeOut } }));
+      continue;
+    }
     const s = at(a.start), e = at(a.start + a.duration), start = ms(s.t);
     let duration = a.duration;
     if (a.kind === 'music') duration = ms(Math.min(a.duration, e.t - s.t));
@@ -156,6 +166,20 @@ export function cutOps(p: Project, cuts: readonly SourceCut[], transitions: Read
   // Semua geserannya sudah dihitung di sini, jadi jangan digeser lagi oleh "ikut bergeser".
   result.ops = ops.map((o) => (o.op.startsWith('clip.') ? { ...o, ripple: false } as OpInput : o));
   return result;
+}
+
+/** Suara yang dipisahkan dari klip kehilangan bagian yang sama dengan klipnya, dan tiap potongannya menempel pada potongan klipnya. */
+function linkedPieces(a: AudioItem, before: readonly PlacedClip[], after: readonly PlacedClip[], home: ReadonlyMap<string, string>): AudioItem[] | null {
+  const host = a.clipId ? before.find((x) => x.clip.id === a.clipId) : undefined;
+  if (!host || host.clip.mediaId !== a.mediaId) return null;
+  const lag = a.start - toTimelineTime(host, a.in), last = sourceAt(a, a.duration), own = after.filter((x) => (home.get(x.clip.id) ?? x.clip.id) === host.clip.id);
+  const list = own.flatMap((x): AudioItem[] => {
+    const from = Math.max(a.in, x.clip.in === host.clip.in ? 0 : x.clip.in), to = Math.min(last, x.clip.out === host.clip.out ? Infinity : x.clip.out);
+    if (to - from < 0.02) return [];
+    const start = toTimelineTime(x, from) + lag, duration = clipDuration({ in: from, out: to, speed: a.speed, speedCurve: a.speedCurve });
+    return [{ ...a, clipId: x.clip.id, in: from, start: Math.max(0, start), duration }];
+  });
+  return list.map((x, i) => ({ ...x, fadeIn: i ? 0 : a.fadeIn, fadeOut: i < list.length - 1 ? 0 : a.fadeOut }));
 }
 
 /** Video kecil yang memutar saat yang sama dari rekaman yang sama (sudut lain) harus ikut terpotong supaya tetap serempak. */

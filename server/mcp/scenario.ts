@@ -7,6 +7,7 @@ import { anchorPoint } from '../../shared/layers.ts';
 import { cameraMove } from '../../shared/moves.ts';
 import { newId, type OpInput } from '../../shared/ops.ts';
 import { EASES, Grade, VIEW_PRESETS, type AudioItem, type CameraKeyframe, type CaptionItem, type Clip, type Media, type Overlay, type Project, type TextOverlay, type Track, type TrackId, type ViewPreset } from '../../shared/project.ts';
+import { plainFx } from '../../shared/sound.ts';
 import { clipUnder } from '../../shared/ripple.ts';
 import { clipDuration, layoutClips, projectDuration, sourceAt, type PlacedClip } from '../../shared/timeline.ts';
 
@@ -223,7 +224,7 @@ const keyText = (k: CameraKeyframe) => `t${r2(k.t)} yaw ${r2(k.yaw)} pitch ${r2(
 const zoomText = (k: CameraKeyframe) => `t${r2(k.t)} zoom ${r2(100 / k.fov)}x at x ${r2(k.yaw)} y ${r2(k.pitch)}${k.roll ? ` tilt ${r2(k.roll)}` : ''} ${k.ease}`;
 const PLAIN = Grade.parse({});
 const extras = (c: Clip) => [
-  c.speedCurve.length ? `speed ramp ${c.speedCurve.slice(0, 8).map((k) => `${r2(k.t)}s:${r2(k.speed)}x`).join(' ')}` : c.speed !== 1 && `speed ${c.speed}`, c.volume !== 1 && `clip volume ${c.volume}`, c.stabilization !== 'lock' && `stabilization ${c.stabilization}`, c.turnFront && 'front turns with the camera yaw in 360 output', c.stepDamping !== 1 && `step damping ${c.stepDamping}`, c.fit !== 'cover' && `fit ${c.fit}`,
+  c.speedCurve.length ? `speed ramp ${c.speedCurve.slice(0, 8).map((k) => `${r2(k.t)}s:${r2(k.speed)}x`).join(' ')}` : c.speed !== 1 && `speed ${c.speed}`, c.volume !== 1 && `clip volume ${c.volume}`, c.volumeKeys.length && `${c.volumeKeys.length} volume points`, c.audioCut && `sound changes ${Math.abs(c.audioCut)} s ${c.audioCut < 0 ? 'before' : 'after'} the cut`, c.audioFrom && `sound from ${c.audioFrom.mediaId}`, !plainFx(c.audioFx) && 'sound effects on', c.stabilization !== 'lock' && `stabilization ${c.stabilization}`, c.turnFront && 'front turns with the camera yaw in 360 output', c.stepDamping !== 1 && `step damping ${c.stepDamping}`, c.fit !== 'cover' && `fit ${c.fit}`,
   c.scale !== 1 && `scale ${c.scale}`, (c.x || c.y) && `offset ${c.x},${c.y}`, c.radius && `radius ${c.radius}`,
   c.steady.mode !== 'off' && `steady ${c.steady.mode}${c.steady.mode === 'smooth' ? ` ${r2(c.steady.amount)}` : ''}`, (c.optics.barrel || c.optics.tiltX || c.optics.tiltY) && `optics barrel ${r2(c.optics.barrel)} tiltX ${r2(c.optics.tiltX)} tiltY ${r2(c.optics.tiltY)}`,
   c.motionBlur && `motion blur ${c.motionBlur}`, c.denoise && `denoise ${c.denoise}`, c.audioEnhance !== 'none' && `sound cleanup ${c.audioEnhance}`,
@@ -259,7 +260,7 @@ export function describe(p: Project, media: MediaMap, state: { canUndo?: boolean
   if (p.audio.length) lines.push('', 'AUDIO (timeline time)');
   for (const a of p.audio) {
     const m = media.get(a.mediaId);
-    lines.push(`- ${a.id} ${a.kind} "${short(a.name || m?.name || a.mediaId, 50)}" ${span(a)}${a.kind === 'music' ? '' : at(a)} volume ${a.volume}${a.loop ? ' loop' : ''}${a.enhance !== 'none' ? ` cleanup ${a.enhance}` : ''}${m?.transcript ? `\n   says: ${short(m.transcript, 220)}` : ''}`);
+    lines.push(`- ${a.id} ${a.kind} "${short(a.name || m?.name || a.mediaId, 50)}" ${span(a)}${a.kind === 'music' ? '' : at(a)} volume ${a.volume}${a.loop ? ' loop' : ''}${a.enhance !== 'none' ? ` cleanup ${a.enhance}` : ''}${a.volumeKeys.length ? ` ${a.volumeKeys.length} volume points` : ''}${plainFx(a.audioFx) ? '' : ' sound effects on'}${a.clipId ? ` (detached sound of ${a.clipId})` : ''}${m?.transcript ? `\n   says: ${short(m.transcript, 220)}` : ''}`);
   }
   const set = (Object.entries(p.tracks) as [TrackId, Track][]).map(([id, t]) => [id, (['muted', 'solo', 'hidden', 'locked'] as const).filter((k) => t[k]).join('+')] as const).filter(([, v]) => v);
   if (set.length) lines.push('', `TRACKS: ${set.map(([id, v]) => `${id} ${v}`).join(', ')} (change with update_project tracks)`);

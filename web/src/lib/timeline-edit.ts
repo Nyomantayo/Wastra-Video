@@ -5,6 +5,7 @@ import type { AudioItem, Clip, Overlay, Project, Track, TrackId } from '../../..
 import { clipsAt, layoutClips, projectDuration, speedAt, toSourceTime, type PlacedClip } from '../../../shared/timeline.ts';
 import { overlayLanes, trackOf, type OrderTo } from '../../../shared/tracks.ts';
 import { player } from '../engine/player.ts';
+import { rightPart } from '../features/audio/sound.ts';
 import { splitOps, splitWord } from '../features/captions/edit.ts';
 import { getMedia } from '../state/app.ts';
 import { commit, select, selectMany, undo, useEditor, type Picked } from '../state/editor.ts';
@@ -55,7 +56,7 @@ interface Span { start: number; duration: number }
 const inside = (x: Span, t: number, edge = MIN) => t > x.start + edge && t < x.start + x.duration - edge;
 export function splitAudioOps(a: AudioItem, t: number, id: string): OpInput[] {
   const left = t - a.start;
-  return [{ op: 'audio.update', id: a.id, patch: { duration: left, fadeOut: 0 } }, { op: 'audio.add', item: { ...a, id, start: t, in: a.in + left, duration: a.duration - left, fadeIn: 0 } }];
+  return [{ op: 'audio.update', id: a.id, patch: { duration: left, fadeOut: 0 } }, { op: 'audio.add', item: { ...a, id, ...rightPart(a, left, getMedia(a.mediaId)?.duration ?? 0), fadeIn: 0 } }];
 }
 export function splitOverlayOps(o: Overlay, t: number, id: string): OpInput[] {
   const left = t - o.start;
@@ -95,7 +96,7 @@ export function trimToPlayhead(side: 'start' | 'end') {
     if (!it || !inside(it, t, MIN)) continue;
     const d = t - it.start;
     if (side === 'end') ops.push({ op: `${x.kind as 'audio'}.update`, id: it.id, patch: { duration: d } });
-    else if (a) ops.push({ op: 'audio.update', id: a.id, patch: { start: t, duration: a.duration - d, ...(a.loop ? {} : { in: a.in + d }) } });
+    else if (a) ops.push({ op: 'audio.update', id: a.id, patch: rightPart(a, d, getMedia(a.mediaId)?.duration ?? 0) });
     else if (o) ops.push({ op: 'overlay.update', id: o.id, patch: { start: t, duration: o.duration - d, ...(o.type === 'video' ? { in: o.in + d * o.speed } : {}), ...(o.keys.length ? { keys: shiftPoses(o, d) } : {}) } });
   }
   const chosen = layout.find((c) => picked.some((x) => x.kind === 'clip' && x.id === c.clip.id) && t > c.start && t < c.end), c = chosen ?? (ops.length ? null : under);

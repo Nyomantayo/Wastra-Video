@@ -12,6 +12,7 @@ import { MediaPanel } from '../panels/MediaPanel.tsx';
 import { MusicPanel } from '../panels/MusicPanel.tsx';
 import { TextPanel } from '../panels/TextPanel.tsx';
 import { VoicePanel } from '../panels/VoicePanel.tsx';
+import { LevelMeter } from '../features/audio/LevelMeter.tsx';
 import { Stage } from '../preview/Stage.tsx';
 import { Transport } from '../preview/Transport.tsx';
 import { useApp } from '../state/app.ts';
@@ -80,7 +81,7 @@ function Workspace() {
         </nav>
         <aside className="left"><Panel /></aside>
         <Splitter panel="left" label="Lebar panel kiri" />
-        <div className="center"><Stage /><Transport /></div>
+        <div className="center"><div className="stage-row"><Stage /><LevelMeter /></div><Transport /></div>
         <Splitter panel="right" label="Lebar panel kanan" />
         <aside className="right"><Inspector /></aside>
       </div>

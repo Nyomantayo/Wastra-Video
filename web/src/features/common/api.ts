@@ -1,5 +1,6 @@
 /** Alamat server untuk fitur v2 (lihat docs/FITUR-V2.md). */
 import type { Censor, Clip, Derived, Grade, Job, Media } from '../../../../shared/project.ts';
+import type { OpInput } from '../../../../shared/ops.ts';
 import type { MediaSpeech } from '../../../../shared/speech.ts';
 import { ApiError, CLIENT_ID, type ProjectState, type Stabilization } from '../../lib/api.ts';
 
@@ -68,6 +69,9 @@ export const v2 = {
   exportSrt: (p: string) => call<string>('GET', `/projects/${id(p)}/captions.srt`),
   beats: (m: string) => call<Beats>('POST', `/media/${id(m)}/beats`, {}),
   sfx: () => call<Sfx[]>('GET', '/sfx'),
+  tracks: (m: string) => call<{ tracks: { name: string; channels: number }[] }>('POST', `/media/${id(m)}/tracks`, {}),
+  sync: (m: string, other: string) => call<{ offset: number; rate: number; confidence: number }>('POST', `/media/${id(m)}/sync`, { with: other }),
+  loudness: (p: string, ids?: string[]) => call<{ target: number; quiet: number; short: number; items: { id: string; lufs: number; volume: number }[]; ops: OpInput[] }>('POST', `/projects/${id(p)}/loudness`, { ids }),
   useSfx: (s: string) => call<Media>('POST', `/sfx/${id(s)}/use`, {}),
 
   thumbnail: (p: string, o: { t: number; title?: string; style?: ThumbStyle; yaw?: number; pitch?: number; fov?: number; lens?: number }) => call<SavedFile>('POST', `/projects/${id(p)}/thumbnail`, o),

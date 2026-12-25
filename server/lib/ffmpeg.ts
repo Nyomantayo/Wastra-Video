@@ -27,6 +27,13 @@ function track(p: ChildProcess) {
   p.on('close', () => children.delete(p));
 }
 
+/** Proses FFmpeg yang diatur sendiri oleh pemanggilnya; tetap dihentikan bila server berhenti. */
+export function startFfmpeg(args: string[], stdout: 'pipe' | 'ignore', o: { stdin?: boolean; level?: string } = {}): ChildProcess {
+  const p = spawn(FFMPEG, ['-hide_banner', '-nostdin', '-nostats', '-v', o.level ?? 'error', '-y', ...args], { stdio: [o.stdin ? 'pipe' : 'ignore', stdout, 'pipe'], windowsHide: true });
+  track(p);
+  return p;
+}
+
 export async function ffmpeg(o: RunOptions): Promise<void> {
   const args = ['-hide_banner', '-nostdin', '-v', 'error', ...(o.onProgress ? ['-progress', 'pipe:2', '-nostats'] : []), '-y', ...o.args];
   const p = spawn(FFMPEG, args, { stdio: [o.input ? 'pipe' : 'ignore', o.onStdout ? 'pipe' : 'ignore', 'pipe'], cwd: o.cwd, windowsHide: true });

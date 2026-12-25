@@ -9,10 +9,12 @@ import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/proto
 import type { CallToolResult, ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { cameraAt, type CameraState } from '../shared/camera.ts';
+import { SOUND_PRESETS } from '../shared/dsp.ts';
 import { clamp } from '../shared/math.ts';
 import { applyOps, OpError, type OpInput } from '../shared/ops.ts';
-import { AUDIO_ENHANCE, Background, CANVAS_PRESETS, CAPTION_STYLES, Clip, Grade, LOGS, LOOKS, Mask, MAX_CENSOR, MAX_MASK, OVERLAY_ANIMS, TextOverlay, TRACKS, TRANSITIONS, type AudioItem, type CanvasPreset, type Censor, type Job, type LogKind, type Media, type Project, type Track, type TrackId } from '../shared/project.ts';
+import { AUDIO_ENHANCE, Background, CANVAS_PRESETS, CAPTION_STYLES, Clip, Grade, LOGS, LOOKS, Mask, MAX_CENSOR, MAX_MASK, OVERLAY_ANIMS, TextOverlay, TRACKS, TRANSITIONS, AudioFx, type AudioItem, type CanvasPreset, type Censor, type Job, type LogKind, type Media, type Project, type Track, type TrackId } from '../shared/project.ts';
 import { slowFactor } from '../shared/derive.ts';
+import { heardRange } from '../shared/sound.ts';
 import { speedKeys, SPEED_PRESETS, type SpeedPresetId } from '../shared/speed.ts';
 import { clipsAt, layoutClips, pointAt, projectDuration, sourceAt, toSourceTime, toTimelineTime, type PlacedClip } from '../shared/timeline.ts';
 import { BUILTIN_FONTS } from '../shared/fonts.ts';
@@ -83,6 +85,11 @@ const presets = Object.keys(CANVAS_PRESETS) as [CanvasPreset, ...CanvasPreset[]]
 const ripple = z.boolean().default(true).describe('keep texts, voice overs and sound effects attached to their scene when scene times shift; music that ran to the end still does');
 const TransitionIn = z.strictObject({ type: z.enum(TRANSITIONS), duration: z.number().min(0).max(5).default(0.6) }).describe('transition INTO this scene; both scenes overlap for its duration, so the total gets shorter');
 const FILTERS = ['auto', ...Object.keys(LOOKS)] as [string, ...string[]];
+/** Gaya suara siap pakai untuk agent; nama kuncinya sama dengan di editor. */
+const soundPreset = z.enum(Object.keys(SOUND_PRESETS) as [string, ...string[]]);
+const PRESET_HELP = 'ready-made sound: asli = untouched, podcast = clear spoken voice, tebal = fuller voice, lembut = softer, telepon = phone call, radio = old radio, kamar = small room, aula = hall, gua = echo, tetangga = heard through a wall, raksasa = giant, tupai = chipmunk. Fine control: apply_operations with audioFx';
+const VolumeKeys = z.array(z.strictObject({ t: sec, v: z.number().min(0).max(4) })).max(500).describe('volume points: t = SOURCE seconds of the recording, v = multiplier on top of `volume`, straight lines between points; [] removes them');
+const withPreset = (name: string | undefined, pan = 0) => { const x = name === undefined ? null : SOUND_PRESETS[name]!; return x ? { audioFx: { ...AudioFx.parse({}), ...x.fx, pan }, enhance: x.enhance ?? 'none' as const } : null; };
 const sceneLook = {
   speed: z.number().min(0.1).max(16).optional().describe('2 = twice as fast; replaces a speed ramp'),
   speedCurve: z.array(z.strictObject({ t: sec, speed: z.number().min(0.1).max(16) })).max(50).optional().describe('speed ramp: t = SOURCE seconds, speed glides between points. Slow motion on the action: [{"t":4,"speed":1},{"t":4.6,"speed":0.3},{"t":6,"speed":0.3},{"t":6.6,"speed":2}]. [] = back to constant speed'),
@@ -90,6 +97,9 @@ const sceneLook = {
   denoise: z.number().min(0).max(1).optional().describe('less grain in dark footage; visible in the export only'),
   audioEnhance: z.enum(AUDIO_ENHANCE).optional().describe('original sound: voice = clearer speech, wind = less wind and rumble'),
   volume: z.number().min(0).max(3).optional().describe('original sound of the footage: 1 normal, 0 mute'),
+  volumeKeys: VolumeKeys.optional(),
+  sound_preset: soundPreset.optional().describe(PRESET_HELP),
+  audioCut: z.number().min(-10).max(10).optional().describe('where the sound changes from the previous scene to this one, relative to the picture cut: -0.8 = this scene is heard 0.8 s before it is seen (J-cut), 0.8 = the previous scene keeps sounding 0.8 s (L-cut)'),
   stabilization: stab.optional().describe('lock (default) = directions fixed to the world; follow = level horizon, yaw relative to where the camera heads; off = raw'),
   steady: z.strictObject({ mode: z.enum(['off', 'smooth', 'still']).optional(), amount: z.number().min(0).max(1).optional(), crop: z.number().min(0).max(0.4).nullable().optional() }).optional().describe('normal (not 360) footage only: remove hand shake. mode smooth = like a gimbal, still = like a tripod (only for shots that stay in one place), off. amount 0-1, default 0.5. crop = largest share of the picture that may be lost at the edges; leave it out for automatic. The first use reads the clip once, which takes a few seconds'),
   optics: z.strictObject({ barrel: z.number().min(-1).max(1).optional(), tiltX: z.number().min(-1).max(1).optional(), tiltY: z.number().min(-1).max(1).optional() }).optional().describe('normal footage and photos only: barrel above 0 straightens the bulge of a wide action camera (0.3-0.6 is typical); tiltY above 0 enlarges the top, for buildings that lean back; tiltX above 0 enlarges the right side. Edges are always filled'),
@@ -469,8 +479,8 @@ export function createMcpServer(baseUrl: string): McpServer {
     });
     // 3. Klip, lalu semua yang menempel padanya
     const clips = await pool(drafts, 2, async (d) => {
-      const { media_id: _m, camera, zoom, narration: _n, texts: _t, out: _o, in: _i, transition, filter, grade, color, ...look } = d.s, pace = { speed: look.speed ?? 1, speedCurve: look.speedCurve ?? [] }, keys = d.m.is360 ? cameraKeys(camera, d.in, d.out, pace) : zoom ? zoomKeys(zoom, d.in, d.out, pace) : [], mid = (d.in + d.out) / 2;
-      return Clip.parse({ id: d.id, mediaId: d.m.id, in: d.in, out: d.out, ...defined(look), ...(await gradeFor({ filter, grade, color }, d.m, mid, cameraAt(keys, mid))), transition: transition ?? {}, camera: keys });
+      const { media_id: _m, camera, zoom, narration: _n, texts: _t, out: _o, in: _i, transition, filter, grade, color, sound_preset, ...look } = d.s, sound = withPreset(sound_preset), pace = { speed: look.speed ?? 1, speedCurve: look.speedCurve ?? [] }, keys = d.m.is360 ? cameraKeys(camera, d.in, d.out, pace) : zoom ? zoomKeys(zoom, d.in, d.out, pace) : [], mid = (d.in + d.out) / 2;
+      return Clip.parse({ id: d.id, mediaId: d.m.id, in: d.in, out: d.out, ...defined(look), ...(sound ? { audioFx: sound.audioFx, audioEnhance: look.audioEnhance ?? sound.enhance } : {}), ...(await gradeFor({ filter, grade, color }, d.m, mid, cameraAt(keys, mid))), transition: transition ?? {}, camera: keys });
     });
     const ops: OpInput[] = [];
     if (a.mode === 'replace') ops.push(...p.clips.map((c) => ({ op: 'clip.remove' as const, id: c.id })), ...p.overlays.map((o) => ({ op: 'overlay.remove' as const, id: o.id })), ...p.captions.items.map((c) => ({ op: 'caption.remove' as const, id: c.id })), ...p.markers.filter((m) => m.kind !== 'beat').map((m) => ({ op: 'marker.remove' as const, id: m.id })), ...p.audio.filter((x) => a.music || x.kind !== 'music').map((x) => ({ op: 'audio.remove' as const, id: x.id })));
@@ -495,12 +505,12 @@ export function createMcpServer(baseUrl: string): McpServer {
   tool('update_scene', {
     title: 'Ubah scene', kind: 'change',
     input: { project_id: projectId, scene_id: sceneId, name: z.string().max(200).optional(), note: z.string().max(2000).optional(), in: sec.optional().describe('new source start'), out: sec.optional().describe('new source end'), transition: TransitionIn.optional(), zoom: ZoomSpec.optional(), speedPreset: z.enum(Object.keys(SPEED_PRESETS) as [SpeedPresetId, ...SpeedPresetId[]]).optional().describe('ready-made speed ramp over the whole scene: hero = rush, slow at the key moment, rush; bullet = sudden very slow middle; montage = fast and slow in turns; jump, flashIn, flashOut, slowMid, slowEnd. Instead of speed or speedCurve'), ...sceneLook, footage: z.enum(['normal', ...Object.keys(LOGS)] as [string, ...string[]]).optional().describe('how the camera recorded it: flat, pale log footage needs its profile so the colours become normal. Applies to EVERY scene from the same file; usually detected at import'), ripple },
-    description: 'Change one scene: trim (in/out in source seconds), name, speed or speed ramp, sound volume and cleanup, colour, effects, transition, framing, and the zoom of normal video and photos. Only the fields you give change. For the camera direction of 360 footage use set_camera; for order, splitting or removing use arrange_scene.',
+    description: 'Change one scene: trim (in/out in source seconds), name, speed or speed ramp, sound (volume, volume points, cleanup, presets, J/L cut), colour, effects, transition, framing, and the zoom of normal video and photos. Only the fields you give change. For the camera direction of 360 footage use set_camera; for order, splitting or removing use arrange_scene.',
   }, async (a) => {
-    const { project: p, media } = await load(a.project_id), s = findScene(p, a.scene_id), { project_id: _p, scene_id: _s, ripple: rip, filter, grade, color, zoom, speedPreset, footage, ...patch } = a, m = await getMedia(s.clip.mediaId, media), mid = clamp((s.clip.in + s.clip.out) / 2, a.in ?? 0, a.out ?? Infinity);
+    const { project: p, media } = await load(a.project_id), s = findScene(p, a.scene_id), { project_id: _p, scene_id: _s, ripple: rip, filter, grade, color, zoom, speedPreset, footage, sound_preset, ...patch } = a, sound = withPreset(sound_preset, s.clip.audioFx.pan), m = await getMedia(s.clip.mediaId, media), mid = clamp((s.clip.in + s.clip.out) / 2, a.in ?? 0, a.out ?? Infinity);
     if (m.is360 && (a.steady || a.optics)) throw new ToolError(`Scene ${s.index + 1} is 360 footage: use stabilization (lock, follow) instead of steady, and set_camera (lens) instead of optics.`);
     if (speedPreset) { if (m.kind === 'image') throw new ToolError('A photo has no speed.'); if (a.speed !== undefined || a.speedCurve) throw new ToolError('Give speedPreset, speed or speedCurve, not several of them.'); a.speedCurve = patch.speedCurve = speedKeys({ in: a.in ?? s.clip.in, out: Math.min(a.out ?? s.clip.out, m.duration || Infinity) }, SPEED_PRESETS[speedPreset].points); }
-    const change = { ...defined(patch), ...(a.speed !== undefined && !a.speedCurve ? { speedCurve: [] } : {}), ...(await gradeFor({ filter, grade, color }, m, mid, cameraAt(s.clip.camera, mid))) };
+    const change = { ...defined(patch), ...(sound ? { audioFx: sound.audioFx, audioEnhance: a.audioEnhance ?? sound.enhance } : {}), ...(a.speed !== undefined && !a.speedCurve ? { speedCurve: [] } : {}), ...(await gradeFor({ filter, grade, color }, m, mid, cameraAt(s.clip.camera, mid))) };
     if (zoom && m.is360) throw new ToolError(`Scene ${s.index + 1} is 360 footage; use set_camera (fov) instead of zoom.`);
     if (footage && (footage === 'normal' ? undefined : footage) !== m.log) await api.json('PATCH', `/api/media/${m.id}`, { log: footage === 'normal' ? null : footage });
     if (footage && !Object.keys(change).length && !zoom) return say(`Every scene from ${m.name} is now read as ${footage === 'normal' ? 'normal footage' : LOGS[footage as LogKind]}. Check the colours with check_frames.`);
@@ -524,7 +534,7 @@ export function createMcpServer(baseUrl: string): McpServer {
     const factor = slowFactor(c, m.fps, p.canvas.fps);
     if (a.play === 'smooth' && m.is360) throw new ToolError('Smooth slow motion is not available for 360 footage.');
     if (a.play === 'smooth' && factor < 2) throw new ToolError(`Scene ${s.index + 1} already has enough pictures for its speed. Slow it down first with update_scene, e.g. {"speed":0.5}.`);
-    const job = a.job_id ? await findJob(a.job_id) : await api.json<Job>('POST', `/api/media/${m.id}/derive`, { kind: a.play, start: c.in, end: c.out, ...(a.play === 'smooth' ? { factor } : { sound: a.sound }) });
+    const job = a.job_id ? await findJob(a.job_id) : await api.json<Job>('POST', `/api/media/${m.id}/derive`, { kind: a.play, ...(a.play === 'smooth' ? { ...heardRange(p.clips, c.id, (x) => media.get(x)), factor } : { start: c.in, end: c.out, sound: a.sound }) });
     const r = await analysis<{ mediaId: string }>(job, a.wait_seconds, extra);
     if (!r) return later(job, 'retime_scene');
     const fresh = await allMedia(), made = await getMedia(r.mediaId, fresh);
@@ -649,7 +659,7 @@ export function createMcpServer(baseUrl: string): McpServer {
     text: textBody, mediaId, name: z.string().max(200), start: sec.describe('TIMELINE time'), duration: z.number().min(0.05).max(36000), x: z.number().min(-0.5).max(1.5), y: z.number().min(-0.5).max(1.5), opacity: z.number().min(0).max(1),
     animIn: z.enum(OVERLAY_ANIMS), animOut: z.enum(OVERLAY_ANIMS), font: z.string().max(100).describe('see add_text'), size: z.number().min(0.01).max(0.5), bold: z.boolean(), italic: z.boolean(), color: z.string(), align: z.enum(['left', 'center', 'right']), maxWidth: z.number().min(0.1).max(1),
     boxColor: z.string().nullable(), boxOpacity: z.number().min(0).max(1), outline: z.string().nullable(), shadow: z.boolean(), width: z.number().min(0.02).max(2), radius: z.number().min(0).max(0.5), softness: z.number().min(0).max(1).describe('small video: edges fade inward, 0 = crisp, 1 = from the centre'),
-    in: sec, volume: z.number().min(0).max(3), fadeIn: z.number().min(0).max(30), fadeOut: z.number().min(0).max(30), loop: z.boolean(), enhance: z.enum(AUDIO_ENHANCE),
+    in: sec, volume: z.number().min(0).max(3), fadeIn: z.number().min(0).max(30), fadeOut: z.number().min(0).max(30), loop: z.boolean(), enhance: z.enum(AUDIO_ENHANCE), volumeKeys: VolumeKeys, sound_preset: soundPreset.describe(PRESET_HELP), crossfade: z.boolean().describe('music: fade over from the previous song while both overlap'),
     rotation: z.number().min(-360).max(360), pin: pin.nullable().describe('new direction in the 360 world, null = back to a fixed place on the screen'), speed: z.number().min(0.1).max(16), aspect: z.number().min(0.2).max(5),
     border: z.strictObject({ color: z.string(), width: z.number().min(0).max(0.1) }).nullable(), camera: PlainCamera.describe('small video from 360 footage; fields as in set_camera'), green_screen: greenScreen, ...bare(motionInput),
     layer: z.enum(['front', 'back', 'up', 'down']).describe('which covers which when they overlap: front = above every other text, image and small video, up = one step'),
@@ -657,7 +667,7 @@ export function createMcpServer(baseUrl: string): McpServer {
   const ALL = ['start', 'duration', 'x', 'y', 'opacity', 'rotation', 'animIn', 'animOut', 'pin', 'motion', 'keys', 'layer'];
   const FIELDS = {
     text: ['text', ...ALL, 'font', 'size', 'bold', 'italic', 'color', 'align', 'maxWidth', 'boxColor', 'boxOpacity', 'outline', 'shadow'],
-    image: ['mediaId', ...ALL, 'width', 'radius'], video: ['mediaId', ...ALL, 'width', 'radius', 'softness', 'aspect', 'border', 'in', 'speed', 'volume', 'camera', 'green_screen'], audio: ['name', 'start', 'duration', 'in', 'volume', 'fadeIn', 'fadeOut', 'loop', 'enhance'],
+    image: ['mediaId', ...ALL, 'width', 'radius'], video: ['mediaId', ...ALL, 'width', 'radius', 'softness', 'aspect', 'border', 'in', 'speed', 'volume', 'volumeKeys', 'sound_preset', 'camera', 'green_screen'], audio: ['name', 'start', 'duration', 'in', 'volume', 'volumeKeys', 'fadeIn', 'fadeOut', 'loop', 'enhance', 'sound_preset', 'crossfade'],
   };
   tool('update_item', {
     title: 'Ubah teks/gambar/audio', kind: 'change', input: { project_id: projectId, item_id: z.string().min(1).describe('ovl_... or aud_... id from get_project'), changes: itemChanges.describe('only the fields to change') },
@@ -679,6 +689,9 @@ export function createMcpServer(baseUrl: string): McpServer {
       delete patch.green_screen;
       Object.assign(patch, motion || keys ? motionKeys(now, a.changes.duration ?? o.duration, { motion, keys }) : shiftMotion(o, { x, y, rotation, opacity }), chroma === undefined ? {} : { chroma });
     }
+    const own = o?.type === 'video' ? o : s, sound = withPreset(a.changes.sound_preset, own?.audioFx.pan);
+    delete patch.sound_preset;
+    if (sound) Object.assign(patch, { audioFx: sound.audioFx }, s ? { enhance: a.changes.enhance ?? sound.enhance } : { audioEnhance: sound.enhance });
     delete patch.layer;
     const ops: OpInput[] = Object.keys(patch).length ? [{ op: o ? 'overlay.update' : 'audio.update', id: a.item_id, patch } as OpInput] : [];
     if (a.changes.layer) ops.push({ op: 'overlay.order', id: a.item_id, to: a.changes.layer });
@@ -978,6 +991,29 @@ export function createMcpServer(baseUrl: string): McpServer {
     return (await commit(p, media, [...(snap?.ops ?? []), { op: 'markers.set', kind: 'beat', items: times.slice(0, 5000).map((t) => ({ t })) }], { note, ripple: !!snap })).result;
   });
 
+  tool('fix_sound', {
+    title: 'Rapikan suara', kind: 'change',
+    input: {
+      project_id: projectId, action: z.enum(['match_loudness', 'use_microphone', 'camera_sound', 'detach', 'attach']), scene_id: sceneId.optional().describe('needed for every action except match_loudness'),
+      media_id: mediaId.optional().describe('use_microphone: the separate recording of the same event'), camera_sound: z.number().min(0).max(1).default(0).describe('use_microphone: how much of the camera sound stays audible'),
+    },
+    description: 'Sound jobs that need listening. match_loudness measures every scene and voice over and sets their volumes so they are equally loud (music is left alone). use_microphone finds where a separately recorded microphone file fits the camera sound and uses it for all scenes of that footage; camera_sound undoes that. detach turns the sound of a scene into its own audio item that can be moved and trimmed freely, attach puts it back. For a simple J or L cut use audioCut in update_scene.',
+  }, async (a) => {
+    const { project: p, media } = await load(a.project_id);
+    if (a.action === 'match_loudness') {
+      const r = await api.json<{ target: number; quiet: number; short: number; items: { id: string; lufs: number; volume: number }[]; ops: OpInput[] }>('POST', `/api/projects/${encodeURIComponent(p.id)}/loudness`, {});
+      return (await commit(p, media, r.ops, { note: `Matched to ${r.target} LUFS: ${r.items.map((x) => `${x.id} was ${x.lufs}, volume ${x.volume}`).join('; ')}.${r.short ? ` ${r.short} stay quieter because the recording is too soft.` : ''}${r.quiet ? ` ${r.quiet} nearly silent item(s) skipped.` : ''}` })).result;
+    }
+    if (!a.scene_id) throw new ToolError(`${a.action} needs scene_id.`);
+    const s = findScene(p, a.scene_id), c = s.clip, same = p.clips.filter((x) => x.mediaId === c.mediaId);
+    if (a.action === 'detach') { const id = newId('aud'); return (await commit(p, media, [{ op: 'clip.detachAudio', id: c.id, newId: id }], { note: `The sound of scene ${s.index + 1} is now audio item ${id}.` })).result; }
+    if (a.action === 'attach') return (await commit(p, media, [{ op: 'clip.attachAudio', id: c.id }], { note: `Scene ${s.index + 1} has its own sound again.` })).result;
+    if (a.action === 'camera_sound') return (await commit(p, media, same.map((x) => ({ op: 'clip.update' as const, id: x.id, patch: { audioFrom: null } })), { note: `${same.length} scene(s) use the camera sound again.` })).result;
+    if (!a.media_id) throw new ToolError('use_microphone needs media_id: the separate sound recording (import_media first).');
+    const f = await api.json<{ offset: number; rate: number; confidence: number }>('POST', `/api/media/${encodeURIComponent(c.mediaId)}/sync`, { with: a.media_id });
+    return (await commit(p, media, same.map((x) => ({ op: 'clip.update' as const, id: x.id, patch: { audioFrom: { mediaId: a.media_id!, offset: f.offset, rate: f.rate, keep: a.camera_sound } } })), { note: `Microphone sound fitted to ${same.length} scene(s): second 0 of the footage is second ${r2(f.offset)} of the recording.` })).result;
+  });
+
   tool('auto_edit', {
     title: 'Edit otomatis', kind: 'change',
     input: {
@@ -1038,7 +1074,7 @@ export function createMcpServer(baseUrl: string): McpServer {
     input: {
       project_id: projectId, name: z.string().min(1).max(200).optional(), preset: z.enum(presets).optional().describe('canvas shape'), fps: z.union([z.literal(24), z.literal(25), z.literal(29.97), z.literal(30), z.literal(50), z.literal(59.94), z.literal(60)]).optional(),
       background: Background.optional().describe('visible behind scaled-down or "contain" scenes: {"type":"color","color":"#101014"} | {"type":"gradient","from":"#..","to":"#..","angle":180} | {"type":"blur","amount":0.6} | {"type":"image","mediaId":"med_.."}'),
-      ducking: z.strictObject({ enabled: z.boolean().optional(), amount: z.number().min(0).max(1).optional() }).optional().describe('lower music and clip sound while a voice over speaks; amount 0-1, default 0.7'),
+      ducking: z.strictObject({ enabled: z.boolean().optional(), amount: z.number().min(0).max(1).optional(), mode: z.enum(['speech', 'block']).optional(), clips: z.boolean().optional(), attack: z.number().min(0.02).max(3).optional(), release: z.number().min(0.02).max(5).optional() }).optional().describe('lower music and clip sound while a voice over speaks; amount 0-1, default 0.7. mode speech = only while words are heard, block = during the whole voice over. clips = speech inside the footage lowers the music too. attack/release = seconds to go down and back up'),
       output: z.enum(['flat', '360']).optional().describe('360 = a video for YouTube 360 where viewers look around by themselves; flat = normal video (default). Decides what export_project and youtube_package do by default'),
       loudness: z.enum(['youtube', 'off']).optional().describe('youtube (default) = match the final volume to YouTube, -14 LUFS'),
       look: LayerSpec.optional(),

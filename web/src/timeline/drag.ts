@@ -1,6 +1,6 @@
 /** Menggeser di timeline: gulir otomatis di tepi, Esc membatalkan, dan klik dengan Ctrl atau Shift untuk memilih banyak. */
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import type { Project } from '../../../shared/project.ts';
+import type { Project, TrackId } from '../../../shared/project.ts';
 import { select, selectMany, setDraft, togglePick, useEditor, type Picked } from '../state/editor.ts';
 import { clearHints, HEAD } from './layout.ts';
 
@@ -66,7 +66,7 @@ export function settlePress(x: Picked) { if (useEditor.getState().picked.length 
 export function companions(id: string): Set<string> | null {
   const { picked, chosen, project } = useEditor.getState();
   if (!project || !chosen.has(id)) return null;
-  const locked = (k: 'overlay' | 'caption' | 'voice' | 'sfx' | 'music') => !!project.tracks[k]?.locked, kinds = new Map(project.audio.map((a) => [a.id, a.kind]));
+  const locked = (k: TrackId) => !!project.tracks[k]?.locked, kinds = new Map(project.audio.map((a) => [a.id, a.kind]));
   const ids = picked.filter((x) => (x.kind === 'overlay' && !locked('overlay')) || (x.kind === 'caption' && !locked('caption')) || x.kind === 'marker' || (x.kind === 'audio' && !locked(kinds.get(x.id)!))).map((x) => x.id);
   return ids.length > 1 ? new Set(ids) : null;
 }

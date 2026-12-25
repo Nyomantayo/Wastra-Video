@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import { cameraAt, maxFov, projectionRadius, screenToAngles, viewRotation } from '../shared/camera.ts';
 import { apply } from '../shared/math.ts';
 import { applyOps, createProject, OpError, type OpInput } from '../shared/ops.ts';
-import type { CameraKeyframe, Project } from '../shared/project.ts';
-import { clipsAt, duckingGain, frontAt, fronts, layoutClips, overlayState, projectDuration } from '../shared/timeline.ts';
+import { Project, type CameraKeyframe } from '../shared/project.ts';
+import { duckAt, soundsOf } from '../shared/sound.ts';
+import { clipsAt, frontAt, fronts, layoutClips, overlayState, projectDuration } from '../shared/timeline.ts';
 
 const media = (id: string) => ({
   pano: { kind: 'insv' as const, duration: 20, is360: true, status: 'ready' as const },
@@ -74,7 +75,9 @@ test('konvensi arah: yaw + ke kanan, pitch + ke atas (y ke bawah)', () => {
 });
 test('ducking dan animasi overlay', () => {
   const p = run(base(), { op: 'audio.add', item: { id: 'v', kind: 'voice', mediaId: 'lagu', start: 2, duration: 3 } }, { op: 'project.update', ducking: { amount: 1 } });
-  near(duckingGain(p, 0), 1); near(duckingGain(p, 3), 0.1); near(duckingGain(p, 5.175), 0.55, 1e-3);
+  // Proyek lama tidak punya pengaturan baru: mengecil sepanjang balok voice over dengan peralihan 0,35 dtk.
+  const { ducking, ...rest } = p, old = Project.parse({ ...rest, ducking: { enabled: ducking.enabled, amount: ducking.amount } }), { duck } = soundsOf(old, () => ({ duration: 60, hasAudio: true })), g = (t: number) => duckAt(duck, 'music', t);
+  near(g(0), 1); near(g(3), 0.1); near(g(5.175), 0.55, 1e-3); near(g(1.825), 0.55, 1e-3); near(duckAt(duck, 'voice', 3), 1);
   const o = run(p, { op: 'overlay.add', overlay: { id: 'o', type: 'text', text: 'Halo', start: 1, duration: 2 } }).overlays[0]!;
   assert.equal(overlayState(o, 0.9).visible, false); near(overlayState(o, 2).alpha, 1); assert.ok(overlayState(o, 1.1).alpha < 0.5);
 });

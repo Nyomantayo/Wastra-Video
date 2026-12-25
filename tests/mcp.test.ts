@@ -229,7 +229,7 @@ test('kamera, musik, pengaturan, operasi mentah', async () => {
   const t = p().overlays[0]!; assert.ok(t.x < 0.5 && t.y > 0.7 && t.y < 0.8);
   await ok('update_project', { project_id: id, preset: 'square-1080', background: { type: 'blur' }, ducking: { amount: 0.4 } });
   const w = p().overlays[0]!; assert.ok(w.x < 0.5 && w.x > 0.1);
-  assert.equal(p().canvas.width, 1080); assert.deepEqual(p().ducking, { enabled: true, amount: 0.4 });
+  assert.equal(p().canvas.width, 1080); assert.equal(p().ducking.enabled, true); assert.equal(p().ducking.amount, 0.4);
   await ok('apply_operations', { project_id: id, operations: [{ op: 'clip.update', id: p().clips[0]!.id, patch: { grade: { exposure: 1.3 } } }] });
   assert.equal(p().clips[0]!.grade.exposure, 1.3);
   assert.ok((await call('apply_operations', { project_id: id, operations: [{ op: 'clip.hapus' }] })).error);
@@ -474,4 +474,20 @@ test('stdio: jalan dengan editor hidup, dan pesan jelas saat editor mati', async
   assert.match((await run(fake.url)).content[0]!.text!, /Editor ready/);
   const dead = await run('http://127.0.0.1:9');
   assert.ok(dead.isError); assert.match(dead.content[0]!.text!, /start\.bat/);
+});
+
+test('suara: preset, titik volume, J-cut, dan memisahkan suara', async () => {
+  const { id, p } = await fresh([{ media_id: 'med_vid', in: 1, out: 6, sound_preset: 'podcast' }, { media_id: 'med_vid', in: 8, out: 14 }]);
+  assert.ok(p().clips[0]!.audioFx.compress > 0);
+  await ok('update_scene', { project_id: id, scene_id: 2, audioCut: -0.8, volumeKeys: [{ t: 8, v: 1 }, { t: 12, v: 0.2 }], sound_preset: 'telepon' });
+  const c = p().clips[1]!;
+  assert.deepEqual([c.audioCut, c.volumeKeys.length, c.audioFx.highCut > 0], [-0.8, 2, true]);
+  await ok('update_scene', { project_id: id, scene_id: 2, sound_preset: 'asli' });
+  assert.equal(p().clips[1]!.audioFx.highCut, 0);
+  await ok('fix_sound', { project_id: id, action: 'detach', scene_id: 2 });
+  assert.equal(p().audio.find((a) => a.kind === 'clip')!.clipId, c.id);
+  assert.match((await ok('get_project', { project_id: id })).text, /detached sound of/);
+  await ok('fix_sound', { project_id: id, action: 'attach', scene_id: 2 });
+  assert.deepEqual([p().audio.length, p().clips[1]!.volume], [0, 1]);
+  assert.match((await call('fix_sound', { project_id: id, action: 'use_microphone', scene_id: 1 })).text, /needs media_id/);
 });

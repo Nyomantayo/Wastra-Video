@@ -29,6 +29,8 @@ interface UiState {
   minimap: boolean;
   /** saat berhenti, tampilkan hasil render asli yang lebih tajam */
   sharp: boolean;
+  /** pengukur suara di samping preview */
+  meter: boolean;
   toasts: Toast[];
   /** klip yang animasi kameranya sudah dimulai lewat tombol keyframe */
   armed: Record<string, true>;
@@ -49,7 +51,7 @@ export const useUi = create<UiState>(() => ({
   sizes: saved<Sizes>('editor360.sizes', { left: 272, right: 296, timeline: Math.round(Math.min(350, Math.max(268, innerHeight * 0.32))) }),
   zoom: 40,
   ...saved<TimelinePrefs>('editor360.timeline', { snap: true, ripple: true, rows: 'm', keys: 'wastra' }),
-  ...saved('editor360.preview', { minimap: true, sharp: true }),
+  ...saved('editor360.preview', { minimap: true, sharp: true, meter: true }),
   toasts: [],
   armed: {},
   guides: { v: null, h: null },
@@ -67,10 +69,10 @@ export function setSize(key: keyof Sizes, value: number) {
   try { localStorage.setItem('editor360.sizes', JSON.stringify(sizes)); } catch { /* penyimpanan penuh */ }
 }
 
-export function setPreview(patch: Partial<Pick<UiState, 'minimap' | 'sharp'>>) {
+export function setPreview(patch: Partial<Pick<UiState, 'minimap' | 'sharp' | 'meter'>>) {
   setUi(patch);
-  const { minimap, sharp } = useUi.getState();
-  try { localStorage.setItem('editor360.preview', JSON.stringify({ minimap, sharp })); } catch { /* penyimpanan penuh */ }
+  const { minimap, sharp, meter } = useUi.getState();
+  try { localStorage.setItem('editor360.preview', JSON.stringify({ minimap, sharp, meter })); } catch { /* penyimpanan penuh */ }
 }
 
 export function setTimeline(patch: Partial<TimelinePrefs>) {

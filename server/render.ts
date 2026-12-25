@@ -15,6 +15,7 @@ import { enqueue } from './lib/jobs.ts';
 import { mediaFile, shakeStamp } from './lib/mediadata.ts';
 import { analyzeShake, unreadShake } from './lib/shake.ts';
 import { getMedia, getProject } from './lib/store.ts';
+import { audioTracksOf } from './media.ts';
 import { markSpherical } from './lib/spherical.ts';
 import { renderAudio } from './lib/audio.ts';
 
@@ -90,9 +91,10 @@ async function pieceGraph(project: Project, x: Piece, t: Target): Promise<{ g: G
 function pieceKey(project: Project, x: Piece, t: Target, extra: unknown): string {
   const fps = exactFps(project.canvas.fps), t0 = x.from / fps, t1 = t0 + x.count / fps;
   const log = (id: string) => { const m = getMedia(id); return m.log ? [m.log, !!m.wide] : 0; };
-  const look = (p: PlacedClip | null) => p && !videoHidden(project) && (({ name: _n, note: _o, volume: _v, audioEnhance: _e, take: _t, ...c }) => ({ ...c, transition: 0, src: statSync(getMedia(c.mediaId).path).mtimeMs, prep: getMedia(c.mediaId).createdAt, log: log(c.mediaId), group: project.groups.find((g) => g.id === c.group) ?? 0, shake: c.steady.mode === 'off' ? 0 : shakeStamp(c.mediaId) }))(p.clip);
+  // Yang hanya mengubah suara tidak boleh membuat gambarnya dirender ulang.
+  const look = (p: PlacedClip | null) => p && !videoHidden(project) && (({ name: _n, note: _o, volume: _v, audioEnhance: _e, volumeKeys: _k, audioFx: _f, audioMix: _m, audioCut: _c, audioFrom: _r, take: _t, ...c }) => ({ ...c, transition: 0, src: statSync(getMedia(c.mediaId).path).mtimeMs, prep: getMedia(c.mediaId).createdAt, log: log(c.mediaId), group: project.groups.find((g) => g.id === c.group) ?? 0, shake: c.steady.mode === 'off' ? 0 : shakeStamp(c.mediaId) }))(p.clip);
   return createHash('sha1').update(JSON.stringify([RENDER_VERSION, project.canvas, project.master, t, t.mode === '360' ? x.front : 0, x.count, x.aFirst, x.bFirst, look(x.a), look(x.b), x.a ? x.b.clip.transition.type : 0,
-    project.overlays.filter((o) => o.start < t1 && o.start + o.duration > t0).map((o) => ({ ...o, start: +(o.start - t0).toFixed(4), volume: 0, lane: 0, hidden: o.type === 'video' ? [censorsFor(project.clips, o.mediaId), log(o.mediaId)] : 0, shake: o.type === 'video' && o.steady.mode !== 'off' ? shakeStamp(o.mediaId) : 0 })),
+    project.overlays.filter((o) => o.start < t1 && o.start + o.duration > t0).map((o) => ({ ...o, start: +(o.start - t0).toFixed(4), volume: 0, lane: 0, ...(o.type === 'video' ? { audioEnhance: 0, volumeKeys: 0, audioFx: 0, audioMix: 0 } : {}), hidden: o.type === 'video' ? [censorsFor(project.clips, o.mediaId), log(o.mediaId)] : 0, shake: o.type === 'video' && o.steady.mode !== 'off' ? shakeStamp(o.mediaId) : 0 })),
     { ...project.captions, items: project.captions.visible ? project.captions.items.filter((c) => c.start < t1 && c.end > t0).map((c) => [c.text, +(c.start - t0).toFixed(4), +(c.end - t0).toFixed(4), c.wordStarts?.map((w) => +(w - t0).toFixed(4))]) : [] }, extra, ...(x.part ?? [])])).digest('hex').slice(0, 24);
 }
 
@@ -105,17 +107,11 @@ function requireDisk(bytes: number): void {
   if (free - bytes < DISK_RESERVE) throw new UserError(`Ruang disk tidak cukup: butuh sekitar ${gb(bytes)} GB, tersisa ${gb(free)} GB (aplikasi selalu menyisakan ${gb(DISK_RESERVE)} GB).`, 507);
 }
 
-/** Suara di luar rentang tidak perlu dibaca dan dibersihkan. Voice over di dekat tepinya tetap dipakai karena masih mengecilkan musik. */
-function near(p: Project, r: Range): Project {
-  const on = (a: number, b: number) => a < r.to + 1 && b > r.from - 1, layout = layoutClips(p.clips);
-  return { ...p, clips: layout.map((c) => (on(c.start, c.end) ? c.clip : { ...c.clip, volume: 0 })), overlays: p.overlays.filter((x) => on(x.start, x.start + x.duration)), audio: p.audio.filter((x) => on(x.start, x.start + x.duration)) };
-}
-
 /** range = hanya bagian timeline itu yang diekspor, gambar dan suaranya. */
 export function exportProject(id: string, o: { quality: Quality; mode: OutputMode; scale: number; width?: number; range?: Range; deep?: boolean }): Job {
   const project = onAir(structuredClone(getProject(id).project));
   if (!project.clips.length) throw new UserError('Proyek belum punya klip. Tambahkan minimal satu klip ke timeline.');
-  for (const c of project.clips) readyMedia(c.mediaId);
+  for (const c of project.clips) { readyMedia(c.mediaId); if (c.audioFrom) readyMedia(c.audioFrom.mediaId); }
   for (const a of [...project.audio, ...project.overlays.filter((x) => x.type !== 'text')]) readyMedia(a.mediaId);
   const t: Target = o.mode === '360' ? { width: o.width ?? 3840, height: (o.width ?? 3840) / 2, mode: '360' } : { width: even(project.canvas.width * o.scale), height: even(project.canvas.height * o.scale), mode: 'flat' };
   if (o.deep) t.deep = true;
@@ -151,7 +147,9 @@ export function exportProject(id: string, o: { quality: Quality; mode: OutputMod
     const listFile = join(DIR.render, `${project.id}.concat.txt`);
     writeFileSync(listFile, files.map((f) => `file '${f.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
     const name = `${slug(project.name)}_${o.mode === '360' ? '360_' : ''}${whole ? '' : 'bagian_'}${stamp()}.mp4`, target = join(DIR.exports, name);
-    const sound = await renderAudio(whole ? project : near(project, { from: first / fps, to: last / fps }), last / fps, { signal, from: first / fps, onProgress: (v) => progress(0.95 + 0.04 * v) });
+    // Jalur suara kedua pada rekaman yang diimpor dengan versi lama baru disiapkan saat dibutuhkan.
+    for (const x of [...project.clips, ...project.audio, ...project.overlays.filter((v) => v.type === 'video')]) if (x.audioMix.length > 1) await audioTracksOf(getMedia(x.mediaId));
+    const sound = await renderAudio(project, last / fps, { signal, from: first / fps, onProgress: (v) => progress(0.95 + 0.04 * v) });
     await ffmpeg({
       signal, args: ['-f', 'concat', '-safe', '0', '-i', listFile, '-i', sound.file, '-map', '0:v', '-map', '1:a', '-c', 'copy',
         ...(t.width > 4096 || t.deep ? ['-tag:v', 'hvc1'] : []), '-t', (frames / fps).toFixed(6), ...(o.mode === '360' ? [] : ['-movflags', '+faststart']), `${target}.part.mp4`],

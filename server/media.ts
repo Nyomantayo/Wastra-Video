@@ -7,7 +7,7 @@ import { MOTION_FILE, MOTION_STRIDE } from '../shared/camera.ts';
 import { Clip, type Derived, type Media, type MediaKind } from '../shared/project.ts';
 import type { SeamTrack } from './lib/calibrate.ts';
 import { UserError } from './lib/errors.ts';
-import { ffmpeg, ffmpegFrames, packetTimes, probe } from './lib/ffmpeg.ts';
+import { ffmpeg, packetTimes, probe } from './lib/ffmpeg.ts';
 import { gpu, proxyArgs } from './lib/gpu.ts';
 import { exactFps, Graph } from './lib/graph.ts';
 import { readInsv } from './lib/insv.ts';
@@ -15,8 +15,10 @@ import { guessLog } from './lib/logguess.ts';
 import { mediaDir, mediaFile, motionOf, saveTech, shakeStamp, type Tech } from './lib/mediadata.ts';
 import { lensBlock, NEUTRAL_SEAM } from './lib/params.ts';
 import { DIR, DISK_RESERVE, freeBytes, ROOT } from './lib/paths.ts';
+import { previewPcm } from './lib/pcm.ts';
 import { computeMotion, upgradeMotion, writeMotion } from './lib/stabilize.ts';
 import { findMedia, insideWorkspace, listMedia, saveMedia } from './lib/store.ts';
+import { extractTracks, type AudioTrack } from './lib/tracks.ts';
 
 const VIDEO = ['.insv', '.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'], IMAGE = ['.jpg', '.jpeg', '.png', '.webp', '.bmp'], AUDIO = ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.flac', '.weba'];
 export const SUPPORTED = [...VIDEO, ...IMAGE, ...AUDIO];
@@ -121,6 +123,16 @@ function colorFix(v: any): string {
   return `scale=in_color_matrix=${space.startsWith('bt2020') ? 'bt2020' : 'bt601'}:out_color_matrix=bt709`;
 }
 
+/** Windows menolak menimpa file yang sedang dibaca (preview/ekspor), jadi dicoba beberapa kali. */
+async function replaceFile(id: string, n: string): Promise<void> {
+  for (let i = 0; ; i++) {
+    try { return renameSync(mediaFile(id, `part.${n}`), mediaFile(id, n)); } catch (e) {
+      if (i >= 15) throw new UserError(`File ${n} sedang dipakai preview atau ekspor. Tutup dulu, lalu coba siapkan ulang. (${(e as NodeJS.ErrnoException).code})`, 409);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+}
+
 async function prepare(m: Media, v: any, info: any): Promise<void> {
   mkdirSync(mediaDir(m.id), { recursive: true });
   if (freeBytes() < DISK_RESERVE) throw new UserError('Sisa disk kurang dari 5 GB. Kosongkan ruang dulu sebelum menambah media.', 507);
@@ -130,15 +142,7 @@ async function prepare(m: Media, v: any, info: any): Promise<void> {
     if (force || Date.now() - last > 250) { last = Date.now(); saveMedia(m, false); }
   };
   const file = (n: string) => mediaFile(m.id, n);
-  /** Windows menolak menimpa file yang sedang dibaca (preview/ekspor), jadi dicoba beberapa kali. */
-  const commit = async (n: string) => {
-    for (let i = 0; ; i++) {
-      try { return renameSync(file(`part.${n}`), file(n)); } catch (e) {
-        if (i >= 15) throw new UserError(`File ${n} sedang dipakai preview atau ekspor. Tutup dulu, lalu coba siapkan ulang. (${(e as NodeJS.ErrnoException).code})`, 409);
-        await new Promise((r) => setTimeout(r, 200));
-      }
-    }
-  };
+  const commit = (n: string) => replaceFile(m.id, n);
   const { cuda } = await gpu(), hw = cuda ? ['-hwaccel', 'cuda'] : [];
   const tech: Tech = { fullRange: isFull(v) && m.kind !== 'image', colorFix: m.kind === 'image' ? '' : colorFix(v), depth: depthOf(v), density: m.width / (2 * Math.PI) };
   if (m.kind === 'video') {
@@ -170,19 +174,9 @@ async function prepare(m: Media, v: any, info: any): Promise<void> {
   inheritMotion(m);
 
   if (m.hasAudio) {
-    // Salin tanpa encode ulang bila sudah AAC; selain itu ubah ke AAC supaya semua browser bisa memutar.
-    const a = (info.streams as any[]).find((s) => s.codec_type === 'audio');
-    // Suara yang mulai belakangan diberi hening di depannya; tanpa ini suaranya maju dan bibir tidak cocok.
-    const late = (Number(a.start_time) || 0) - (Number(info.format.start_time) || 0) > 0.02;
-    await ffmpeg({ args: ['-i', m.path, '-vn', '-map', '0:a:0', ...(a.codec_name === 'aac' && !late ? ['-c:a', 'copy'] : ['-af', 'aresample=48000:async=1:first_pts=0', '-c:a', 'aac', '-b:a', '224k']), '-movflags', '+faststart', file('part.audio.m4a')] });
-    await commit('audio.m4a');
-    const RATE = 50, peaks: number[] = [];
-    await ffmpegFrames({
-      args: ['-i', file('audio.m4a'), '-ac', '1', '-ar', '8000', '-f', 's16le', '-'], frameBytes: (8000 / RATE) * 2,
-      onFrame: (b) => { let p = 0; for (let i = 0; i < b.length; i += 2) p = Math.max(p, Math.abs(b.readInt16LE(i))); peaks.push(Math.round((p / 32768) * 1000) / 1000); },
-    });
-    writeFileSync(file('peaks.json'), JSON.stringify({ rate: RATE, peaks }));
-    if (m.kind === 'audio' && !m.duration) m.duration = peaks.length / RATE;
+    previewPcm.release(m.id);
+    m.audioTracks = await extractTracks(m.id, m.path, info, commit);
+    if (m.kind === 'audio' && !m.duration) m.duration = Number((await probe(file('audio.m4a'))).format.duration) || 0;
   }
 
   if (m.kind === 'image') {
@@ -255,6 +249,21 @@ export async function importFile(path: string, o: { name?: string; transcript?: 
   const done = media.kind === 'audio' ? task() : (chain = chain.then(task));
   if (o.wait) { await done; if (findMedia(media.id)?.status === 'error') throw new UserError(media.error ?? 'Media gagal diproses'); }
   return media;
+}
+
+const splitting = new Map<string, Promise<AudioTrack[]>>();
+/** Jalur suara sebuah rekaman. Media yang diimpor sebelum jalur kedua didukung disiapkan saat pertama kali ditanya. */
+export function audioTracksOf(m: Media): Promise<AudioTrack[]> {
+  if (m.audioTracks || !m.hasAudio) return Promise.resolve(m.audioTracks ?? []);
+  const run = splitting.get(m.id) ?? (async () => {
+    if (m.status !== 'ready') throw new UserError('Media ini masih diproses, tunggu sebentar', 409);
+    if (!existsSync(m.path)) throw new UserError(`File asli "${m.name}" tidak ditemukan di ${m.path}, jadi jalur suara lainnya belum bisa dibaca.`, 404);
+    const tracks = await extractTracks(m.id, m.path, await probe(m.path), (n) => replaceFile(m.id, n), 1), now = findMedia(m.id);
+    if (now) saveMedia(Object.assign(now, { audioTracks: tracks }));
+    return tracks;
+  })().finally(() => splitting.delete(m.id));
+  splitting.set(m.id, run);
+  return run;
 }
 
 /** Impor yang terputus karena server dimatikan dilanjutkan saat menyala lagi. */

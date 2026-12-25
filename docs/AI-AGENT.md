@@ -100,7 +100,7 @@ Salin lalu sesuaikan:
 | `create_project` | Membuat proyek baru atau salinan proyek |
 | `build_scenario` | Menyusun seluruh skenario sekaligus: scene, kamera, narasi, teks, transisi, musik |
 | `auto_edit` | Memilih momen bagus sendiri dan membuat draf pertama. Isi timeline lama diganti |
-| `update_scene` | Mengubah satu scene: potongan, kecepatan, gerak lambat, warna (filter, satu warna saja, kurva, LUT), efek, zoom foto dan video biasa, kejernihan suara, transisi, penghalus goyangan, koreksi lensa, dan kurva kecepatan siap pakai |
+| `update_scene` | Mengubah satu scene: potongan, kecepatan, gerak lambat, warna (filter, satu warna saja, kurva, LUT), efek, zoom foto dan video biasa, alat suara (gaya siap pakai, titik volume, suara mendahului gambar), transisi, penghalus goyangan, koreksi lensa, dan kurva kecepatan siap pakai |
 | `retime_scene` | Memutar scene mundur, memuluskan gerak lambat dengan gambar antara, atau mengembalikannya ke rekaman asli |
 | `arrange_scene` | Memotong, memindah, menggandakan, atau melepas scene; teks dan suaranya ikut bergeser |
 | **Kamera & objek** | |
@@ -117,6 +117,7 @@ Salin lalu sesuaikan:
 | `set_captions` | Teks otomatis dari ucapan, impor SRT, memperbaiki kata, dan gaya teks |
 | `add_voice_over` | Mengubah tulisan menjadi suara dan menaruhnya di scene |
 | `add_audio` | Menambah musik, rekaman suaramu, atau efek suara bawaan |
+| `fix_sound` | Merapikan suara: menyamakan kenyaringan, memasang rekaman mikrofon terpisah (disinkronkan sendiri), serta memisahkan suara dari gambarnya atau menyatukannya lagi |
 | `match_beats` | Menandai ketukan musik dan memaskan pergantian scene |
 | `update_item`, `remove_items` | Mengubah (termasuk mana yang menutupi mana) atau melepas teks, gambar, video kecil, dan audio |
 | **Proyek** | |

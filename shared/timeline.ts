@@ -3,10 +3,11 @@ import { cameraAt, valuesAt } from './camera.ts';
 import { wrapDeg } from './math.ts';
 import type { AudioItem, Clip, Overlay, Project } from './project.ts';
 
-type Timed = Pick<Clip, 'in' | 'out' | 'speed'> & { speedCurve?: Clip['speedCurve'] };
+type Pace = Pick<Clip, 'in' | 'speed'> & { speedCurve?: Clip['speedCurve'] };
+type Timed = Pace & Pick<Clip, 'out'>;
 
 /** Kecepatan putar pada waktu media sumber s. */
-export function speedAt(c: Timed, s: number): number {
+export function speedAt(c: Pace, s: number): number {
   const k = c.speedCurve;
   if (!k?.length) return c.speed;
   if (s <= k[0]!.t) return k[0]!.speed;
@@ -17,7 +18,7 @@ export function speedAt(c: Timed, s: number): number {
   return k.at(-1)!.speed;
 }
 /** Lama putar (detik timeline) dari waktu sumber a ke b, a <= b: integral 1/kecepatan. */
-function elapsed(c: Timed, a: number, b: number): number {
+function elapsed(c: Pace, a: number, b: number): number {
   const k = c.speedCurve;
   if (!k?.length) return (b - a) / c.speed;
   let sum = 0, s = a;
@@ -29,7 +30,7 @@ function elapsed(c: Timed, a: number, b: number): number {
   return sum;
 }
 /** Waktu sumber setelah klip berjalan `t` detik timeline sejak in. */
-export function sourceAt(c: Timed, t: number): number {
+export function sourceAt(c: Pace, t: number): number {
   const k = c.speedCurve;
   if (!k?.length) return c.in + t * c.speed;
   if (t <= 0) return c.in + t * speedAt(c, c.in);
@@ -137,19 +138,6 @@ export function overlayState(o: Overlay, t: number): { visible: boolean; alpha: 
   if (o.animIn === 'zoom') scale *= 1.5 - 0.5 * ease(ein);
   if (o.animOut === 'zoom') scale *= 1.5 - 0.5 * ease(eout);
   return { visible: true, alpha: alpha * pose.opacity, dx, dy, scale: scale * pose.scale, pose };
-}
-
-/** Penguatan (0..1) musik/suara klip karena voice over sedang berbunyi. */
-export function duckingGain(p: Pick<Project, 'audio' | 'ducking'>, t: number): number {
-  if (!p.ducking.enabled) return 1;
-  const RAMP = 0.35, low = 1 - 0.9 * p.ducking.amount;
-  let g = 1;
-  for (const a of p.audio) {
-    if (a.kind !== 'voice') continue;
-    const d = Math.max(a.start - t, t - (a.start + a.duration), 0);
-    g = Math.min(g, d >= RAMP ? 1 : low + (1 - low) * (d / RAMP));
-  }
-  return g;
 }
 /** Posisi keyframe sederhana (sensor, jangkar) pada waktu sumber t; linear dan memilih putaran terpendek. */
 export function pointAt(keys: readonly { t: number; yaw: number; pitch: number }[], t: number): { yaw: number; pitch: number } {

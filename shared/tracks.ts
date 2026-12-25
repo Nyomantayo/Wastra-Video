@@ -1,7 +1,7 @@
 /** Kontrol trek (bisukan, solo, sembunyikan, kunci) dan urutan lapisan. Dipakai preview, ekspor, dan operasi edit. */
 import type { Overlay, Project, Track, TrackId } from './project.ts';
 
-export const TRACK_LABEL: Record<TrackId, string> = { overlay: 'Teks & gambar', caption: 'Teks otomatis', video: 'Video', voice: 'Voice over', sfx: 'Efek suara', music: 'Musik' };
+export const TRACK_LABEL: Record<TrackId, string> = { overlay: 'Teks & gambar', caption: 'Teks otomatis', video: 'Video', clip: 'Suara video', voice: 'Voice over', sfx: 'Efek suara', music: 'Musik' };
 const OPEN: Track = { muted: false, solo: false, hidden: false, locked: false };
 export const trackOf = (p: Pick<Project, 'tracks'>, id: TrackId): Track => p.tracks[id] ?? OPEN;
 

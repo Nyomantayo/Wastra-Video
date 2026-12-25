@@ -40,7 +40,7 @@ export function saveMedia(m: Media, persist = true): Media {
 }
 export function removeMedia(id: string): void {
   getMedia(id);
-  const used = listProjects().filter((p) => p.clips.some((c) => c.mediaId === id) || p.audio.some((a) => a.mediaId === id) || p.overlays.some((o) => o.type !== 'text' && o.mediaId === id));
+  const used = listProjects().filter((p) => p.clips.some((c) => c.mediaId === id || c.audioFrom?.mediaId === id) || p.audio.some((a) => a.mediaId === id) || p.overlays.some((o) => o.type !== 'text' && o.mediaId === id));
   if (used.length) throw new UserError(`Media masih dipakai di proyek: ${used.map((p) => p.name).join(', ')}`, 409);
   media.delete(id);
   writeMedia();

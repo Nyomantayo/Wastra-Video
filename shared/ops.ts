@@ -4,11 +4,12 @@
  */
 import { z } from 'zod';
 import { cameraAt } from './camera.ts';
-import { AudioItem, CameraKeyframe, Canvas, ClipGroup, ColorPlus, CaptionItem, Captions, Clip, Grade, ImageOverlay, Marker, Master, Overlay, Project, Range, TextOverlay, Track, TRACKS, VideoOverlay, type Media, type TrackId } from './project.ts';
-import { remap, remapClip, remapKeys } from './derive.ts';
+import { AudioItem, CameraKeyframe, Canvas, ClipGroup, ColorPlus, CaptionItem, Captions, Clip, Grade, ImageOverlay, Marker, Master, Overlay, Project, Range, TextOverlay, Track, TRACKS, VideoOverlay, AudioFx, type Media, type TrackId, type VolumeKey } from './project.ts';
+import { jointsOf } from './sound.ts';
+import { remap, remapClip, remapKeys, remapSound, volumes } from './derive.ts';
 import { wrapDeg } from './math.ts';
 import { ripple } from './ripple.ts';
-import { clipDuration, layoutClips, toSourceTime, turns } from './timeline.ts';
+import { clipDuration, layoutClips, sourceAt, toSourceTime, toTimelineTime, turns, type PlacedClip } from './timeline.ts';
 import { reorderOverlays, TRACK_LABEL } from './tracks.ts';
 
 const Id = z.string().min(1);
@@ -30,11 +31,13 @@ const ColorPatch = z.strictObject({
   wheels: patchOf(ColorPlus.shape.wheels.unwrap()).optional(),
   hues: ColorPlus.shape.hues.unwrap().optional(),
 });
+const FxPatch = patchOf(AudioFx).optional().describe('hanya bagian yang disebut yang berubah');
 const LookPatch = { grade: patchOf(Grade).optional(), color: ColorPatch.optional() };
 const mergeColor = (now: ColorPlus, p?: Partial<ColorPlus>) => ({ ...now, ...p, curves: { ...now.curves, ...p?.curves }, wheels: { ...now.wheels, ...p?.wheels } });
 /** Menggabungkan patch ke warna seluruh video atau grup. */
 const mergeLook = <T extends { grade: Grade; color: ColorPlus }>(now: T, p: { grade?: object; color?: object }) => ({ ...now, ...p, grade: { ...now.grade, ...p.grade }, color: mergeColor(now.color, p.color) });
-const ClipPatch = patchOf(Clip.omit({ mediaId: true, camera: true, grade: true, transition: true, color: true, fx: true, steady: true, optics: true })).extend({
+const ClipPatch = patchOf(Clip.omit({ mediaId: true, camera: true, grade: true, transition: true, color: true, fx: true, audioFx: true, steady: true, optics: true })).extend({
+  audioFx: FxPatch,
   grade: patchOf(Clip.shape.grade.unwrap()).optional(),
   color: ColorPatch.optional().describe('hanya bagian yang disebut yang berubah; hues diganti seluruhnya'),
   fx: patchOf(Clip.shape.fx.unwrap()).optional(),
@@ -61,6 +64,8 @@ export const Op = z.discriminatedUnion('op', [
   z.object({ op: z.literal('group.add'), group: ClipGroup.partial({ id: true }), clipIds: z.array(Id).optional().describe('klip yang langsung dimasukkan') }).describe('grup warna: beberapa klip diwarnai bersama'),
   z.object({ op: z.literal('group.update'), id: Id, patch: patchOf(ClipGroup.omit({ grade: true, color: true })).extend(LookPatch) }),
   z.object({ op: z.literal('group.remove'), id: Id }),
+  z.object({ op: z.literal('clip.detachAudio'), id: Id, newId: Id.optional() }).describe('suara klip menjadi item audio sendiri (kind clip) yang bisa digeser dan dipotong; klipnya jadi bisu'),
+  z.object({ op: z.literal('clip.attachAudio'), id: Id }).describe('kebalikan clip.detachAudio'),
   z.object({ op: z.literal('clip.source'), id: Id, mediaId: Id }).describe('pindahkan klip ke media turunannya (gerak lambat halus, putar mundur) atau kembali ke asalnya; potongan, kamera, dan sensornya ikut dipetakan'),
   z.object({ op: z.literal('camera.set'), id: Id, key: CameraKeyframe }).describe('tambah/timpa satu keyframe (dianggap sama bila selisih < 0,04 dtk)'),
   z.object({ op: z.literal('camera.remove'), id: Id, t: z.number() }),
@@ -69,7 +74,7 @@ export const Op = z.discriminatedUnion('op', [
   z.object({ op: z.literal('overlay.remove'), id: Id }),
   z.object({ op: z.literal('overlay.order'), id: Id, to: z.enum(['front', 'back', 'up', 'down']).optional(), lane: z.number().int().min(-1).max(200).optional().describe('lajur tujuan, 0 = paling bawah, -1 = lajur baru di bawah semuanya') }).describe('urutan tumpukan teks, gambar, dan video kecil: yang lebih atas menutupi yang di bawahnya'),
   z.object({ op: z.literal('audio.add'), item: AudioItem.partial({ id: true }) }),
-  z.object({ op: z.literal('audio.update'), id: Id, patch: patchOf(AudioItem.omit({ mediaId: true })) }),
+  z.object({ op: z.literal('audio.update'), id: Id, patch: patchOf(AudioItem.omit({ mediaId: true, audioFx: true })).extend({ audioFx: FxPatch }) }),
   z.object({ op: z.literal('audio.remove'), id: Id }),
   z.object({ op: z.literal('captions.update'), patch: patchOf(Captions.omit({ items: true })) }).describe('gaya teks otomatis untuk seluruh proyek'),
   z.object({ op: z.literal('captions.set'), items: z.array(CaptionItem.partial({ id: true })).max(5000) }).describe('ganti seluruh teks otomatis'),
@@ -97,6 +102,33 @@ const find = <T extends { id: string }>(list: T[], id: string, what: string): T 
 };
 const cleanKeys = (keys: CameraKeyframe[]) => [...keys].sort((a, b) => a.t - b.t).filter((k, i, all) => i === all.length - 1 || all[i + 1]!.t - k.t >= KEY_EPS / 2);
 
+/** Dua titik volume di tempat yang sama akan membuat garisnya melompat. */
+const cleanVolume = (keys: readonly VolumeKey[]) => [...keys].sort((a, b) => a.t - b.t).filter((k, i, all) => i === all.length - 1 || all[i + 1]!.t - k.t >= 0.001);
+
+type MediaLookup = (id: string) => (Pick<Media, 'kind' | 'duration' | 'is360' | 'status'> & Partial<Pick<Media, 'hasAudio' | 'derived'>>) | undefined;
+
+/** Suara yang dipisahkan ikut bergeser, melambat, dan terbelah bersama klip asalnya; jaraknya terhadap gambar tetap. */
+function followClips(p: Project, before: readonly PlacedClip[]): void {
+  const linked = p.audio.filter((a) => a.clipId);
+  if (!linked.length) return;
+  const after = layoutClips(p.clips);
+  for (const a of linked) {
+    const old = before.find((x) => x.clip.id === a.clipId), now = after.find((x) => x.clip.id === a.clipId);
+    if (!now) { a.clipId = null; continue; }
+    if (!old) continue;
+    // Klipnya sudah memakai media turunan (mis. diputar mundur): waktunya tidak sepadan lagi, jadi cukup ikut bergeser.
+    if (a.mediaId !== now.clip.mediaId) { a.start = Math.max(0, a.start + now.start - old.start); continue; }
+    const lag = a.start - toTimelineTime(old, a.in), last = sourceAt(a, a.duration), start = toTimelineTime(now, a.in) + lag;
+    const same = a.speed === old.clip.speed && JSON.stringify(a.speedCurve) === JSON.stringify(old.clip.speedCurve);
+    if (same && (now.clip.speed !== a.speed || JSON.stringify(now.clip.speedCurve) !== JSON.stringify(a.speedCurve))) {
+      a.speed = now.clip.speed; a.speedCurve = structuredClone(now.clip.speedCurve);
+      a.duration = Math.max(0.05, clipDuration({ in: a.in, out: last, speed: a.speed, speedCurve: a.speedCurve }));
+    }
+    a.start = Math.max(0, start);
+    // Bagian yang jatuh sebelum awal video dipotong, bukan digeser, supaya tetap cocok dengan gambarnya.
+    if (start < 0 && a.duration + start > 0.05) { a.in = Math.max(0, sourceAt(a, -start)); a.duration += start; }
+  }
+}
 /** Trek yang isinya diubah sebuah operasi; null = bukan milik trek mana pun. */
 function trackFor(p: Project, o: Op): TrackId | null {
   const [what, how] = o.op.split('.') as [string, string];
@@ -108,7 +140,6 @@ function trackFor(p: Project, o: Op): TrackId | null {
   return null;
 }
 
-type MediaLookup = (id: string) => (Pick<Media, 'kind' | 'duration' | 'is360' | 'status'> & Partial<Pick<Media, 'derived'>>) | undefined;
 
 /** Salinan data polos (JSON). Dipanggil tiap gerakan mouse saat menggeser, dan untuk ratusan klip jauh lebih cepat daripada structuredClone. */
 function copy<T>(v: T): T {
@@ -135,6 +166,9 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
     if (curve.some((k, i) => i > 0 && k.t - curve[i - 1]!.t < 0.02)) throw new OpError('Dua titik speedCurve terlalu berdekatan (minimal 0,02 dtk)');
     for (const s of [...c.censors, ...c.masks]) s.keys.sort((a, b) => a.t - b.t);
     if (c.group && !p.groups.some((g) => g.id === c.group)) c.group = null;
+    c.volumeKeys = cleanVolume(c.volumeKeys);
+    const other = c.audioFrom && media(c.audioFrom.mediaId);
+    if (c.audioFrom && (!other || other.kind === 'image' || other.hasAudio === false)) throw new OpError('audioFrom butuh mediaId rekaman yang punya suara');
   };
   /** Potongan sebuah `take` yang pembukanya diarahkan ulang punya arah depan sendiri lagi; potongan pertamanya tetap jadi acuan selama kameranya bergerak. */
   const reaimed = (c: Clip, old: readonly CameraKeyframe[]) => {
@@ -149,6 +183,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
       if (o.in >= m.duration) throw new OpError(`in (${o.in}) melewati durasi media ${m.duration.toFixed(2)} dtk`);
       o.duration = Math.min(o.duration, (m.duration - o.in) / o.speed);
       o.camera = cleanKeys(o.camera);
+      o.volumeKeys = cleanVolume(o.volumeKeys);
     }
     o.keys = o.keys.sort((a, b) => a.t - b.t).filter((k, i, all) => i === all.length - 1 || all[i + 1]!.t - k.t >= KEY_EPS / 2);
     if (o.anchor) {
@@ -165,7 +200,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
   for (const raw of input) {
     const parsed = Op.safeParse(raw);
     if (!parsed.success) throw new OpError(`Operasi "${(raw as { op?: string }).op ?? '?'}" tidak valid: ${z.prettifyError(parsed.error)}`);
-    const o = parsed.data;
+    const o = parsed.data, before = o.op.startsWith('clip.') && o.op !== 'clip.source' && p.audio.some((a) => a.clipId) ? layoutClips(p.clips).map((x) => ({ ...x, clip: { ...x.clip } })) : null;
     open(trackFor(p, o));
     if ('ripple' in o && o.ripple) shifts = true;
     switch (o.op) {
@@ -206,9 +241,9 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
       }
       case 'clip.update': {
         const i = p.clips.indexOf(find(p.clips, o.id, 'Klip')), c = p.clips[i]!;
-        const patch = o.patch as Record<string, unknown> & { grade?: object; transition?: object; fx?: object; steady?: object; optics?: object; color?: Partial<ColorPlus> };
+        const patch = o.patch as Record<string, unknown> & { grade?: object; transition?: object; fx?: object; audioFx?: object; steady?: object; optics?: object; color?: Partial<ColorPlus> };
         if (o.patch.group) find(p.groups, o.patch.group as string, 'Grup warna');
-        const next = Clip.parse({ ...c, ...patch, color: mergeColor(c.color, patch.color), fx: { ...c.fx, ...patch.fx }, steady: { ...c.steady, ...patch.steady }, optics: { ...c.optics, ...patch.optics }, grade: { ...c.grade, ...patch.grade }, transition: { ...c.transition, ...patch.transition } });
+        const next = Clip.parse({ ...c, ...patch, color: mergeColor(c.color, patch.color), fx: { ...c.fx, ...patch.fx }, audioFx: { ...c.audioFx, ...patch.audioFx }, steady: { ...c.steady, ...patch.steady }, optics: { ...c.optics, ...patch.optics }, grade: { ...c.grade, ...patch.grade }, transition: { ...c.transition, ...patch.transition } });
         checkClip(next);
         if (patch.camera) reaimed(next, c.camera);
         p.clips[i] = next;
@@ -236,7 +271,16 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         if (!placed) throw new OpError(`Klip dengan id "${o.id}" tidak ditemukan`);
         const src = toSourceTime(placed, o.at), c = placed.clip;
         if (src - c.in < 0.05 || c.out - src < 0.05) throw new OpError(`Titik potong ${o.at} harus di dalam klip (${placed.start.toFixed(2)}-${placed.end.toFixed(2)} dtk timeline)`);
-        const right: Clip = { ...structuredClone(c), id: o.newId ?? newId('clip'), in: src, transition: { type: 'none', duration: 0.6 } };
+        const right: Clip = { ...structuredClone(c), id: o.newId ?? newId('clip'), in: src, transition: { type: 'none', duration: 0.6 }, audioCut: 0 };
+        for (const a of p.audio.filter((x) => x.clipId === c.id && x.mediaId === c.mediaId)) {
+          const last = sourceAt(a, a.duration);
+          if (a.in >= src - 0.05) a.clipId = right.id;
+          else if (last > src + 0.05) {
+            const len = clipDuration({ in: a.in, out: src, speed: a.speed, speedCurve: a.speedCurve });
+            p.audio.push({ ...structuredClone(a), id: newId('aud'), clipId: right.id, in: src, start: a.start + len, duration: a.duration - len, fadeIn: 0 });
+            a.duration = len; a.fadeOut = 0;
+          }
+        }
         // Satu pandangan tetap berlaku untuk kedua sisi; menambah titik akan membuatnya dianggap kamera yang bergerak.
         if (c.camera.length > 1) {
           if (turns(c)) right.take = c.take ??= newId('take');
@@ -252,7 +296,36 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
       }
       case 'clip.duplicate': {
         const c = find(p.clips, o.id, 'Klip');
-        p.clips.splice(p.clips.indexOf(c) + 1, 0, { ...structuredClone(c), id: o.newId ?? newId('clip') });
+        const id = o.newId ?? newId('clip'), was = layoutClips(p.clips).find((x) => x.clip === c)!, heard = p.audio.filter((a) => a.clipId === c.id);
+        p.clips.splice(p.clips.indexOf(c) + 1, 0, { ...structuredClone(c), id });
+        const now = layoutClips(p.clips).find((x) => x.clip.id === id)!;
+        for (const a of heard) p.audio.push({ ...structuredClone(a), id: newId('aud'), clipId: id, start: Math.max(0, a.start + now.start - was.start) });
+        break;
+      }
+      case 'clip.detachAudio': {
+        const c = find(p.clips, o.id, 'Klip'), m = media(c.mediaId), layout = layoutClips(p.clips), i = p.clips.indexOf(c), at = layout[i]!;
+        if (p.audio.some((a) => a.clipId === c.id)) throw new OpError('Suara klip ini sudah dipisahkan');
+        if (m?.hasAudio === false || m?.kind === 'image' || c.volume <= 0) throw new OpError('Klip ini tidak punya suara, atau volumenya 0');
+        if (c.audioFrom) throw new OpError('Klip ini memakai suara dari rekaman lain. Kembalikan dulu ke suara kamera, baru pisahkan.');
+        // Mulai dan selesai tepat seperti yang terdengar sebelumnya, termasuk bagian yang mendahului atau melewati gambarnya.
+        const joints = jointsOf(layout, layout.map((x) => x.start), (id) => { const x = media(id); return x && { duration: x.duration, hasAudio: x.hasAudio ?? true }; });
+        const start = Math.max(0, joints[i]?.from ?? at.start), end = joints[i + 1]?.to ?? at.end;
+        // Geseran yang melebihi isi rekaman selama ini tertahan di batasnya. Sesudah dipisah batas itu hilang, jadi dicatat dulu supaya klip sebelahnya tidak ikut terpotong.
+        for (const k of [i, i + 1]) { const j = joints[k], x = layout[k]; if (j && x && x.clip.audioCut) x.clip.audioCut = Math.min(Math.max(x.clip.audioCut, j.min - x.start), j.max - x.start); }
+        p.audio.push(AudioItem.parse({
+          id: o.newId ?? newId('aud'), kind: 'clip', mediaId: c.mediaId, clipId: c.id, start, in: Math.max(0, toSourceTime(at, start)), duration: end - start,
+          speed: c.speed, speedCurve: c.speedCurve, volume: c.volume, volumeKeys: c.volumeKeys, enhance: c.audioEnhance, audioFx: c.audioFx, audioMix: c.audioMix,
+          fadeIn: at.transition, fadeOut: layout[i + 1]?.transition ?? 0,
+        }));
+        c.volume = 0;
+        break;
+      }
+      case 'clip.attachAudio': {
+        const c = find(p.clips, o.id, 'Klip'), a = p.audio.find((x) => x.clipId === c.id);
+        if (!a) throw new OpError('Klip ini tidak punya suara yang dipisahkan');
+        const own = media(c.mediaId), other = media(a.mediaId), way = a.mediaId !== c.mediaId && own && other ? remap({ ...other, id: a.mediaId }, { ...own, id: c.mediaId }) : null;
+        Object.assign(c, { volume: a.volume || 1, volumeKeys: way ? volumes(a.volumeKeys, way) : a.volumeKeys, audioEnhance: a.enhance, audioFx: a.audioFx, audioMix: a.audioMix });
+        p.audio = p.audio.filter((x) => x.clipId !== c.id);
         break;
       }
       case 'clip.source': {
@@ -264,6 +337,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         if (next.in > to.duration - 0.04 || next.out < 0.04) throw new OpError('Bagian rekaman yang dipakai klip ini tidak ada di media itu. Buat ulang untuk potongan yang sekarang.');
         checkClip(next);
         p.clips[i] = next;
+        p.audio = p.audio.map((a) => (a.clipId === c.id && a.mediaId === c.mediaId && to.hasAudio !== false ? remapSound(a, { ...to, id: o.mediaId }, way) : a));
         // Lapisan yang menempel pada klip ini mencatat waktu rekaman yang lama.
         for (const x of p.overlays) if (x.anchor?.clipId === c.id) x.anchor = { ...x.anchor, keys: remapKeys(x.anchor.keys, way) };
         break;
@@ -285,8 +359,8 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         break;
       case 'overlay.update': {
         const i = p.overlays.indexOf(find(p.overlays, o.id, 'Overlay')), cur = p.overlays[i]!;
-        // Bagian yang tidak disebut di dalam steady dan optics tetap, sama seperti pada klip.
-        const nested = cur.type === 'video' ? { steady: { ...cur.steady, ...(o.patch.steady as object | undefined) }, optics: { ...cur.optics, ...(o.patch.optics as object | undefined) } } : {};
+        // Bagian yang tidak disebut di dalam steady, optics, dan audioFx tetap, sama seperti pada klip.
+        const nested = cur.type === 'video' ? { steady: { ...cur.steady, ...(o.patch.steady as object | undefined) }, optics: { ...cur.optics, ...(o.patch.optics as object | undefined) }, audioFx: { ...cur.audioFx, ...(o.patch.audioFx as object | undefined) } } : {};
         const r = Overlay.safeParse({ ...cur, ...o.patch, ...nested, id: cur.id, type: cur.type });
         if (!r.success) throw new OpError(`Perubahan overlay tidak valid: ${z.prettifyError(r.error)}`);
         const odd = Object.keys(o.patch).filter((k) => !(k in r.data) && o.patch[k] !== undefined);
@@ -320,12 +394,13 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
       case 'audio.add': {
         const m = media(o.item.mediaId);
         if (!m) throw new OpError(`Media "${o.item.mediaId}" tidak ada`);
-        p.audio.push({ ...o.item, id: o.item.id ?? newId('aud') } as AudioItem);
+        p.audio.push({ ...o.item, volumeKeys: cleanVolume(o.item.volumeKeys), id: o.item.id ?? newId('aud') } as AudioItem);
         break;
       }
       case 'audio.update': {
         const i = p.audio.indexOf(find(p.audio, o.id, 'Audio'));
-        p.audio[i] = AudioItem.parse({ ...p.audio[i]!, ...o.patch });
+        const cur = p.audio[i]!, next = AudioItem.parse({ ...cur, ...o.patch, audioFx: { ...cur.audioFx, ...(o.patch.audioFx as Partial<AudioFx> | undefined) } });
+        p.audio[i] = { ...next, volumeKeys: cleanVolume(next.volumeKeys) };
         break;
       }
       case 'audio.remove':
@@ -368,6 +443,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         p.markers = [...p.markers.filter((m) => m.kind !== o.kind), ...o.items.map((m) => ({ ...m, kind: o.kind, id: newId('mrk') }))].sort((a, b) => a.t - b.t);
         break;
     }
+    if (before) followClips(p, before);
   }
   if (shifts) ripple(project, p, media, { home, moved, keep });
   return p;
@@ -378,7 +454,7 @@ export function createProject(name: string, canvas: Partial<Canvas> = {}): Proje
   return {
     id: newId('prj'), name, rev: 0, createdAt: now, updatedAt: now,
     canvas: { width: 1920, height: 1080, fps: 30, background: { type: 'color', color: '#000000' }, ...canvas },
-    clips: [], overlays: [], audio: [], ducking: { enabled: true, amount: 0.7 },
+    clips: [], overlays: [], audio: [], ducking: { enabled: true, amount: 0.7, mode: 'speech', clips: false, attack: 0.25, release: 0.5 },
     captions: Captions.parse({}), markers: [], tracks: {}, range: null, loudness: 'youtube', output: 'flat', master: Master.parse({}), groups: [],
   };
 }

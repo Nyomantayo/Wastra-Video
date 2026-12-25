@@ -2,6 +2,7 @@
 import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import type { Project } from '../../../../shared/project.ts';
+import { hasSound } from '../../../../shared/sound.ts';
 import { PAUSE, planCuts, wordsOnTimeline, type MediaSpeech, type Plan, type PlanOptions, type Scene, type TimelineWord } from '../../../../shared/speech.ts';
 import { player } from '../../engine/player.ts';
 import { getMedia, useApp } from '../../state/app.ts';
@@ -38,9 +39,9 @@ const load = async (projectId: string, language: Language) => {
 
 /** Kata-kata di timeline. Yang sudah pernah didengarkan diambil dari simpanan server, jadi langsung tampil. */
 export function useScenes(): { scenes: Scene[]; words: TimelineWord[]; data: Speech | null; error: string | null } {
-  const id = useEditor((s) => s.project!.id), clips = useEditor((s) => s.project!.clips), language = useSpeech((s) => s.language), error = useSpeech((s) => s.error);
+  const id = useEditor((s) => s.project!.id), clips = useEditor((s) => s.project!.clips), audio = useEditor((s) => s.project!.audio), language = useSpeech((s) => s.language), error = useSpeech((s) => s.error);
   const raw = useSpeech((s) => s.data), data = raw?.projectId === id ? raw : null, ready = useApp((s) => s.media.filter((m) => m.status === 'ready').length);
-  const key = clips.map((c) => `${c.mediaId} ${c.volume > 0} ${Math.floor(c.in)} ${Math.ceil(c.out)}`).join('|');
+  const key = clips.map((c) => `${c.mediaId} ${hasSound(c, audio)} ${Math.floor(c.in)} ${Math.ceil(c.out)}`).join('|');
   useEffect(() => {
     // Server harus sudah menerima perubahan terakhir, kalau tidak jawabannya untuk susunan klip yang lama.
     let timer = 0;
@@ -48,10 +49,10 @@ export function useScenes(): { scenes: Scene[]; words: TimelineWord[]; data: Spe
     timer = window.setTimeout(ask, 80);
     return () => clearTimeout(timer);
   }, [id, key, language, ready]);
-  const scenes = useMemo(() => (data ? wordsOnTimeline({ clips }, (m): MediaSpeech | undefined => data.media[m]) : []), [clips, data]);
+  const scenes = useMemo(() => (data ? wordsOnTimeline({ clips, audio }, (m): MediaSpeech | undefined => data.media[m]) : []), [clips, audio, data]);
   return { scenes, words: useMemo(() => scenes.flatMap((s) => s.words), [scenes]), data, error };
 }
-export const audible = (p: Pick<Project, 'clips'>) => p.clips.some((c) => c.volume > 0 && getMedia(c.mediaId)?.hasAudio);
+export const audible = (p: Pick<Project, 'clips' | 'audio'>) => p.clips.some((c) => hasSound(c, p.audio) && getMedia(c.mediaId)?.hasAudio);
 
 export async function listenNow() {
   const id = useEditor.getState().project?.id, { language } = useSpeech.getState();

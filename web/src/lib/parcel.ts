@@ -19,7 +19,8 @@ const mediaOf = (o: Overlay) => (o.type === 'text' ? null : o.mediaId);
 export function pack(p: Project, picked: readonly Picked[], media: Lookup): Parcel | null {
   const ids = new Set(picked.filter((x) => x.kind !== 'transition').map((x) => x.id)), has = (x: { id: string }) => ids.has(x.id);
   const clips = layoutClips(p.clips).filter((c) => has(c.clip)).map((c) => ({ clip: c.clip, at: c.start, end: c.end }));
-  const overlays = p.overlays.filter(has), audio = p.audio.filter(has), captions = p.captions.items.filter(has), markers = p.markers.filter(has);
+  // Klip yang suaranya sudah dipisah bisu sendiri, jadi suaranya selalu ikut disalin.
+  const overlays = p.overlays.filter(has), audio = p.audio.filter((a) => has(a) || (a.clipId !== null && ids.has(a.clipId))), captions = p.captions.items.filter(has), markers = p.markers.filter(has);
   const spans = [...clips.map((c) => [c.at, c.end]), ...[...overlays, ...audio].map((x) => [x.start, x.start + x.duration]), ...captions.map((c) => [c.start, c.end]), ...markers.map((m) => [m.t, m.t])] as [number, number][];
   if (!spans.length) return null;
   const used = [...clips.map((c) => c.clip.mediaId), ...overlays.map(mediaOf), ...audio.map((a) => a.mediaId)].filter((x) => x !== null);
@@ -70,7 +71,7 @@ export function unpack(p: Project, parcel: Parcel, to: { time: number; index?: n
   for (const a of parcel.audio) {
     if (!have(a.mediaId)) continue;
     const id = newId('aud');
-    ops.push({ op: 'audio.add', item: { ...a, id, start: r4(a.start + by(a.start)) } });
+    ops.push({ op: 'audio.add', item: { ...a, id, start: r4(a.start + by(a.start)), clipId: a.clipId && (ids.get(a.clipId) ?? null) } });
     picked.push({ kind: 'audio', id });
   }
   for (const c of parcel.captions) {
@@ -102,7 +103,7 @@ export const LOOK_PARTS: { id: LookPart; label: string; hint: string }[] = [
   { id: 'place', label: 'Letak di layar', hint: 'Posisi, putaran, ketembusan' },
 ];
 const pickKeys = <T extends object>(x: T, keys: readonly string[]) => structuredClone(Object.fromEntries(Object.entries(x).filter(([k]) => keys.includes(k))));
-const CLIP_LOOK: Partial<Record<LookPart, string[]>> = { color: ['grade', 'color'], fx: ['fx', 'motionBlur', 'denoise'], sound: ['volume', 'audioEnhance'], frame: ['fit', 'scale', 'x', 'y', 'radius'] };
+const CLIP_LOOK: Partial<Record<LookPart, string[]>> = { color: ['grade', 'color'], fx: ['fx', 'motionBlur', 'denoise'], sound: ['volume', 'audioEnhance', 'audioFx'], frame: ['fit', 'scale', 'x', 'y', 'radius'] };
 /** Selain isi, waktu, letak, dan gerakannya, semua yang dimiliki sebuah teks adalah gayanya. */
 const NOT_STYLE = ['id', 'type', 'text', 'start', 'duration', 'lane', 'anchor', 'x', 'y', 'rotation', 'opacity', 'keys', 'animIn', 'animOut'];
 
@@ -147,7 +148,7 @@ export function lookOps(p: Project, parcel: Parcel, picked: readonly Picked[], p
       if (!o) continue;
       if (parts.has('text') && o.type === 'text' && from.type === 'text') Object.assign(patch, pickKeys(from, Object.keys(from).filter((k) => !NOT_STYLE.includes(k))));
       if (parts.has('frame') && o.type === from.type && o.type !== 'text') Object.assign(patch, pickKeys(from, ['width', 'radius', 'border', 'softness', 'aspect']));
-      if (o.type === 'video' && from.type === 'video') Object.assign(patch, parts.has('color') ? pickKeys(from, ['grade', 'tone', 'chroma']) : {}, parts.has('sound') ? { volume: from.volume } : {}, parts.has('steady') ? pickKeys(from, ['steady', 'optics']) : {});
+      if (o.type === 'video' && from.type === 'video') Object.assign(patch, parts.has('color') ? pickKeys(from, ['grade', 'tone', 'chroma']) : {}, parts.has('sound') ? pickKeys(from, ['volume', 'audioEnhance', 'audioFx']) : {}, parts.has('steady') ? pickKeys(from, ['steady', 'optics']) : {});
       if (parts.has('place') && !o.anchor) Object.assign(patch, from.anchor ? pickKeys(from, ['rotation', 'opacity']) : pickKeys(from, ['x', 'y', 'rotation', 'opacity']));
       if (parts.has('motion')) Object.assign(patch, pickKeys(from, ['animIn', 'animOut']), {
         // Gerakannya dipakai di tempat item itu sendiri, kecuali letaknya juga ditempel.
@@ -155,7 +156,7 @@ export function lookOps(p: Project, parcel: Parcel, picked: readonly Picked[], p
       });
       if (Object.keys(patch).length) ops.push({ op: 'overlay.update', id: o.id, patch });
     }
-    if (x.kind === 'audio' && s.audio && parts.has('sound')) ops.push({ op: 'audio.update', id: x.id, patch: pickKeys(s.audio, ['volume', 'fadeIn', 'fadeOut', 'enhance']) });
+    if (x.kind === 'audio' && s.audio && parts.has('sound')) ops.push({ op: 'audio.update', id: x.id, patch: pickKeys(s.audio, ['volume', 'fadeIn', 'fadeOut', 'enhance', 'audioFx']) });
   }
   return ops;
 }

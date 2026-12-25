@@ -1,16 +1,19 @@
-import { ArrowLeftToLine, ArrowRightToLine, Blend, Bookmark, Captions, Copy, Layers, Link2, Link2Off, Magnet, Mic, Music, Plus, Scissors, Trash2, Video, Volume2, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, AudioWaveform, Blend, Bookmark, Captions, Copy, Layers, Link2, Link2Off, Magnet, Mic, Music, Plus, Scissors, Trash2, Video, Volume2, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent, type ReactNode } from 'react';
 import { clamp } from '../../../shared/math.ts';
 import type { AudioItem, TrackId } from '../../../shared/project.ts';
+import { clipStarts, jointsOf } from '../../../shared/sound.ts';
 import { layoutClips, projectDuration, type PlacedClip } from '../../../shared/timeline.ts';
 import { overlayLanes, trackGain, trackOf } from '../../../shared/tracks.ts';
 import { player } from '../engine/player.ts';
+import { SoundJoint } from '../features/audio/SoundJoint.tsx';
 import { addAudio, addClip, addMarker, duplicateSelection, removeSelection, splitAtPlayhead } from '../lib/actions.ts';
 import { draggedMedia } from '../lib/drag-media.ts';
 import { clock } from '../lib/format.ts';
 import { useKeyText } from '../lib/keymap.ts';
 import { toggleRipple, toggleSnap, trimToPlayhead } from '../lib/timeline-edit.ts';
 import { isVoice } from '../panels/MusicPanel.tsx';
+import { useApp } from '../state/app.ts';
 import { select, selectMany, togglePick, useEditor, type Picked } from '../state/editor.ts';
 import { setUi, useUi, type LeftTab } from '../state/ui.ts';
 import { cx, IconButton } from '../ui/kit.tsx';
@@ -26,7 +29,7 @@ import { RangeBand } from './RangeBand.tsx';
 import { TrackHead } from './TrackHead.tsx';
 import { timelineView } from './view.ts';
 
-const SOUNDS = ['voice', 'sfx', 'music'] as const;
+const SOUNDS = ['clip', 'voice', 'sfx', 'music'] as const;
 /** Lajur tiap suara: yang bertumpuk waktunya turun ke lajur berikutnya. */
 const soundRows = (items: AudioItem[]) => { const lanes = packLanes(items); return { items, count: lanes.length, row: new Map(lanes.flatMap((l, i) => l.map((x) => [x.id, i] as const))) }; };
 
@@ -37,6 +40,7 @@ export function Timeline() {
   const layout = useMemo(() => (kept.current = stableLayout(kept.current, layoutClips(project.clips))), [project.clips]), duration = projectDuration(project);
   const layers = useMemo(() => { const lane = overlayLanes(project.overlays); return { lane, count: Math.max(0, ...lane.values()) + (lane.size ? 1 : 0) }; }, [project.overlays]);
   const sounds = useMemo(() => Object.fromEntries(SOUNDS.map((k) => [k, soundRows(project.audio.filter((a) => a.kind === k))])) as Record<(typeof SOUNDS)[number], ReturnType<typeof soundRows>>, [project.audio]);
+  const media = useApp((s) => s.media), joints = useMemo(() => jointsOf(layout, clipStarts(layout, project.canvas.fps), (id) => media.find((m) => m.id === id)), [layout, project.canvas.fps, media]);
   const captions = project.captions.items, markers = project.markers;
   const last = Math.max(duration, project.overlays.reduce((m, o) => Math.max(m, o.start + o.duration), 0), project.audio.reduce((m, a) => Math.max(m, a.start + a.duration), 0), captions.at(-1)?.end ?? 0, markers.at(-1)?.t ?? 0);
   const width = Math.max(room, last * zoom + PAD + Math.min(400, room * 0.4));
@@ -206,11 +210,12 @@ export function Timeline() {
             <div className={cx('lanes lane', trackOf(project, 'video').hidden && 'off')} onPointerDown={empty}>
               {layout.map((p) => seen(p.clip.id, p.start, p.end) && <ClipBlock key={p.clip.id} p={p} height={clipH} locked={locked('video')} {...props} />)}
               {layout.slice(1).map((p) => p.end > lo && p.start < hi && <Joint key={p.clip.id} a={layout[p.index - 1]!} b={p} zoom={zoom} locked={locked('video')} />)}
+              {!locked('video') && layout.slice(1).map((p) => p.end > lo && p.start < hi && joints[p.index] && <SoundJoint key={p.clip.id} a={layout[p.index - 1]!} b={p} joint={joints[p.index]!} zoom={zoom} height={clipH} />)}
               {!layout.length && <button type="button" className="lane-add" onClick={() => setUi({ tab: 'media' })}><Plus size={14} />Tarik rekaman ke sini</button>}
             </div>
           </div>
-          {SOUNDS.map((k) => (k !== 'sfx' || sounds.sfx.count > 0) && (
-            <Track key={k} id={k} icon={{ voice: Mic, sfx: Volume2, music: Music }[k]} tab={({ voice: 'voice', sfx: 'sound', music: 'music' } as const)[k]} add={{ voice: 'Tambah voice over', sfx: '', music: 'Tambah musik' }[k]} count={sounds[k].count} off={!trackGain(project, k)} {...track}>
+          {SOUNDS.map((k) => ((k !== 'sfx' && k !== 'clip') || sounds[k].count > 0) && (
+            <Track key={k} id={k} icon={{ clip: AudioWaveform, voice: Mic, sfx: Volume2, music: Music }[k]} tab={({ clip: 'media', voice: 'voice', sfx: 'sound', music: 'music' } as const)[k]} add={{ clip: '', voice: 'Tambah voice over', sfx: '', music: 'Tambah musik' }[k]} count={sounds[k].count} off={!trackGain(project, k)} {...track}>
               {sounds[k].items.map((a) => seen(a.id, a.start, a.start + a.duration) && <ItemBlock key={a.id} kind="audio" item={a} top={sounds[k].row.get(a.id)! * lane + (lane < 30 ? 2 : 3)} lane={lane} locked={locked(k)} {...props} />)}
             </Track>
           ))}

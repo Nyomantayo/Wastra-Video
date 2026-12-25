@@ -6,13 +6,14 @@ import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:f
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { Clip, type Derived, type Job, type Media } from '../../shared/project.ts';
-import { importFile } from '../media.ts';
+import { audioTracksOf, importFile } from '../media.ts';
 import { UserError } from './errors.ts';
 import { ffmpeg, ffmpegFrames } from './ffmpeg.ts';
 import { encoderArgs } from './gpu.ts';
 import { exactFps, Graph, rational } from './graph.ts';
 import { enqueue, type JobContext } from './jobs.ts';
 import { mediaFile, techOf } from './mediadata.ts';
+import { trackFile } from './pcm.ts';
 import { DIR, DISK_RESERVE, freeBytes, ROOT } from './paths.ts';
 import { rifeReady, rifeRun } from './rife.ts';
 import { listMedia } from './store.ts';
@@ -56,9 +57,11 @@ export function deriveMedia(m: Media, o: DeriveRequest): Job {
       const list = join(work, 'daftar.txt'), out = join(DIR.uploads, `${slug(m.name)}_${o.kind === 'reverse' ? 'mundur' : `halus-x${factor}`}_${derived.start.toFixed(2).replace('.', '-')}_${Date.now().toString(36)}.mp4`);
       writeFileSync(list, files.map((f) => `file '${f.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`).join('\n'));
       const sound = o.sound && m.hasAudio || o.kind === 'smooth' && m.hasAudio;
+      // Semua jalur suara ikut, supaya pilihan jalur di klipnya (mis. mikrofon dan suara game) tetap berlaku.
+      const names = sound ? (await audioTracksOf(m).catch(() => [])).map((x) => x.name) : [], tracks = sound ? Math.max(1, names.length) : 0, each = <T,>(f: (i: number) => T[]) => Array.from({ length: tracks }, (_, i) => f(i)).flat();
       // Suara dibaca seluruhnya oleh areverse, tetapi hanya sepanjang potongan ini (sekitar 11 MB per menit).
-      await ffmpeg({ signal: ctx.signal, args: ['-f', 'concat', '-safe', '0', '-i', list, ...(sound ? ['-ss', derived.start.toFixed(6), '-t', (count / fps).toFixed(6), '-i', mediaFile(m.id, 'audio.m4a')] : []), '-map', '0:v', '-c:v', 'copy', ...(width > 4096 ? ['-tag:v', 'hvc1'] : []),
-        ...(sound ? ['-map', '1:a', '-af', `aformat=sample_fmts=s16,apad=whole_dur=${(count / fps).toFixed(6)}${o.kind === 'reverse' ? ',areverse' : ''}`, '-c:a', 'aac', '-b:a', '224k'] : []), '-movflags', '+faststart', `${out}.part.mp4`] });
+      await ffmpeg({ signal: ctx.signal, args: ['-f', 'concat', '-safe', '0', '-i', list, ...each((i) => ['-ss', derived.start.toFixed(6), '-t', (count / fps).toFixed(6), '-i', mediaFile(m.id, trackFile(i))]), '-map', '0:v', '-c:v', 'copy', ...(width > 4096 ? ['-tag:v', 'hvc1'] : []),
+        ...each((i) => ['-map', `${i + 1}:a`, `-filter:a:${i}`, `aformat=sample_fmts=s16,apad=whole_dur=${(count / fps).toFixed(6)}${o.kind === 'reverse' ? ',areverse' : ''}`, ...(names[i] ? [`-metadata:s:a:${i}`, `handler_name=${names[i]}`] : [])]), ...(sound ? ['-c:a', 'aac', '-b:a', '224k'] : []), '-movflags', '+faststart', `${out}.part.mp4`] });
       renameSync(`${out}.part.mp4`, out);
       ctx.progress(0.95, 'Menyiapkan preview');
       const made = await importFile(out, { name: `${m.name.replace(/\.[^.]+$/, '')} (${o.kind === 'reverse' ? 'mundur' : 'gerak lambat halus'})`, is360: m.is360, derived, wait: true });

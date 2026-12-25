@@ -54,7 +54,7 @@ export function addAudio(media: Media, kind: AudioItem['kind'], start = player.t
   const id = newId('aud'), left = projectDuration(p) - start;
   // Musik yang lebih panjang dari video dipotong di akhir video; voice over tidak pernah dipotong otomatis.
   const duration = kind === 'music' && left > 1 ? Math.min(media.duration, left) : media.duration;
-  const look = kind === 'music' ? { volume: 0.5, fadeIn: 0.5, fadeOut: 1.5 } : {};
+  const look = kind === 'music' ? { volume: 0.5, fadeIn: 0.5, fadeOut: 1.5, crossfade: true } : {};
   const ok = commit([{ op: 'audio.add', item: { id, kind, mediaId: media.id, name: baseName(media.name), start: Math.max(0, start), duration: Math.max(0.05, duration), ...look, ...extra } }]);
   if (!ok) return null;
   select({ kind: 'audio', id });

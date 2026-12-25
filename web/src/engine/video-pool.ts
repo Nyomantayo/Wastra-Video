@@ -20,7 +20,6 @@ export class VideoSlot implements Picture {
   /** waktu media dari frame yang sedang ada di tekstur; -1 = belum ada frame */
   frameTime = -1;
   lastUsed = 0;
-  gain: GainNode | null = null;
   failed = false;
   private gl: WebGL2RenderingContext;
   private onFrame: () => void;
@@ -34,6 +33,8 @@ export class VideoSlot implements Picture {
     this.tex = createTexture(gl, true);
     const el = (this.el = document.createElement('video'));
     el.playsInline = true;
+    // Suaranya diputar engine/mixer.ts dari campuran yang sama dengan ekspor.
+    el.muted = true;
     el.preload = 'auto';
     el.disableRemotePlayback = true;
     host.append(el);
@@ -116,7 +117,6 @@ export class VideoPool {
   private gl: WebGL2RenderingContext;
   private host: HTMLElement;
   private onFrame: () => void;
-  onCreate: ((s: VideoSlot) => void) | null = null;
 
   constructor(gl: WebGL2RenderingContext, host: HTMLElement, onFrame: () => void) {
     this.gl = gl;
@@ -136,7 +136,6 @@ export class VideoPool {
       if (!slot && this.slots.length < MAX_SLOTS) {
         slot = new VideoSlot(this.gl, this.host, this.onFrame);
         this.slots.push(slot);
-        this.onCreate?.(slot);
       }
       slot ??= free.sort((a, b) => a.lastUsed - b.lastUsed)[0];
       if (!slot) return null;
@@ -152,7 +151,7 @@ export class VideoPool {
     for (const s of this.slots) if (s.mediaId && !busy.has(s.clipId) && now - s.lastUsed > IDLE_MS) s.unload();
   }
   dispose() {
-    for (const s of this.slots) { s.unload(); s.gain?.disconnect(); s.el.remove(); this.gl.deleteTexture(s.tex); }
+    for (const s of this.slots) { s.unload(); s.el.remove(); this.gl.deleteTexture(s.tex); }
     this.slots.length = 0;
   }
 }

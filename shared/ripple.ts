@@ -134,13 +134,15 @@ export function ripple(before: Project, p: Project, media: (id: string) => Pick<
     const old = oldAudio.get(cur.id);
     if (!old) return [cur];
     delta.set(cur.id, cur.start - old.start);
-    if (old.start !== cur.start || old.duration !== cur.duration || trackOf(p, cur.kind).locked) return [cur];
-    const music = cur.kind === 'music', s = music || cur.loop ? null : synced(cur, 1);
+    // Suara yang dipisahkan sudah digeser bersama klip asalnya oleh applyOps, dan ikut hilang bersamanya walaupun letaknya sudah digeser.
+    if (old.clipId && !pieces.has(old.clipId) && !o.keep.has(old.clipId) && !trackOf(p, cur.kind).locked) { delta.set(cur.id, null); return []; }
+    if (cur.clipId || old.start !== cur.start || old.duration !== cur.duration || trackOf(p, cur.kind).locked) return [cur];
+    const music = cur.kind === 'music', s = music || cur.loop || cur.speedCurve.length ? null : synced(cur, cur.speed);
     if (s === 'gone') { delta.set(cur.id, null); return []; }
     if (s) { delta.set(cur.id, s.start - cur.start); return [{ ...cur, start: set(cur.start, s.start), duration: set(cur.duration, s.duration), in: set(cur.in, s.in) }]; }
     const to = place(cur, music, music);
     if (!to) { delta.set(cur.id, null); return []; }
-    const room = cur.loop ? Infinity : (media(cur.mediaId)?.duration || Infinity) - cur.in, start = set(cur.start, to.start);
+    const room = cur.loop ? Infinity : ((media(cur.mediaId)?.duration || Infinity) - cur.in) / cur.speed, start = set(cur.start, to.start);
     const duration = to.end === null || to.end - start < 0.1 ? cur.duration : Math.min(room, to.end - start);
     delta.set(cur.id, start - cur.start);
     return [{ ...cur, start, duration: set(cur.duration, duration) }];

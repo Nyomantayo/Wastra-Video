@@ -10,6 +10,7 @@ import './styles/editor.css';
 import './styles/timeline.css';
 import './styles/color.css';
 import './features/features.css';
+import './features/audio/audio.css';
 
 loadUiFont();
 startSync();
