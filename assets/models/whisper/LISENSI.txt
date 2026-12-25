@@ -1,0 +1,7 @@
+ggml-large-v3-turbo-q5_0.bin  Whisper large-v3-turbo dari OpenAI, dikonversi oleh proyek whisper.cpp. Lisensi MIT.
+                              https://huggingface.co/ggerganov/whisper.cpp
+ggml-silero-v6.2.0.bin        Silero VAD v6.2, dikonversi oleh proyek whisper.cpp. Lisensi MIT.
+                              https://huggingface.co/ggml-org/whisper-vad
+ggml-base-q5_1.bin            Whisper base dari OpenAI, dikonversi oleh proyek whisper.cpp. Lisensi MIT. Dipakai untuk waktu tiap kata.
+                              https://huggingface.co/ggerganov/whisper.cpp
+Pasang ulang bila hilang: npm run setup-whisper

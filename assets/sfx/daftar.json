@@ -1,0 +1,134 @@
+[
+ {
+  "id": "whoosh-cepat",
+  "name": "Whoosh cepat",
+  "category": "Transisi",
+  "duration": 0.45
+ },
+ {
+  "id": "whoosh-lembut",
+  "name": "Whoosh lembut",
+  "category": "Transisi",
+  "duration": 1
+ },
+ {
+  "id": "whoosh-berat",
+  "name": "Whoosh berat",
+  "category": "Transisi",
+  "duration": 0.9
+ },
+ {
+  "id": "geser",
+  "name": "Geser layar",
+  "category": "Transisi",
+  "duration": 0.26
+ },
+ {
+  "id": "putar-balik",
+  "name": "Putar balik",
+  "category": "Transisi",
+  "duration": 0.9
+ },
+ {
+  "id": "pop",
+  "name": "Pop",
+  "category": "Tanda",
+  "duration": 0.16
+ },
+ {
+  "id": "pop-ganda",
+  "name": "Pop dua kali",
+  "category": "Tanda",
+  "duration": 0.32
+ },
+ {
+  "id": "klik",
+  "name": "Klik",
+  "category": "Tanda",
+  "duration": 0.08
+ },
+ {
+  "id": "ding",
+  "name": "Ding",
+  "category": "Tanda",
+  "duration": 1.8
+ },
+ {
+  "id": "notifikasi",
+  "name": "Notifikasi",
+  "category": "Tanda",
+  "duration": 1.4
+ },
+ {
+  "id": "berhasil",
+  "name": "Berhasil",
+  "category": "Tanda",
+  "duration": 1.6
+ },
+ {
+  "id": "salah",
+  "name": "Salah",
+  "category": "Tanda",
+  "duration": 0.6
+ },
+ {
+  "id": "hitung-mundur",
+  "name": "Hitung mundur 3 2 1",
+  "category": "Tanda",
+  "duration": 3.6
+ },
+ {
+  "id": "dentum",
+  "name": "Dentum",
+  "category": "Dramatis",
+  "duration": 2.4
+ },
+ {
+  "id": "hantaman",
+  "name": "Hantaman",
+  "category": "Dramatis",
+  "duration": 1.5
+ },
+ {
+  "id": "bass-turun",
+  "name": "Bass turun",
+  "category": "Dramatis",
+  "duration": 2
+ },
+ {
+  "id": "naik-tegang",
+  "name": "Naik tegang",
+  "category": "Dramatis",
+  "duration": 3
+ },
+ {
+  "id": "naik-pendek",
+  "name": "Naik pendek",
+  "category": "Dramatis",
+  "duration": 1.2
+ },
+ {
+  "id": "kilau",
+  "name": "Kilau",
+  "category": "Dramatis",
+  "duration": 2.2
+ },
+ {
+  "id": "kamera",
+  "name": "Jepret kamera",
+  "category": "Kamera & alat",
+  "duration": 0.35
+ },
+ {
+  "id": "mengetik",
+  "name": "Mengetik",
+  "category": "Kamera & alat",
+  "duration": 2
+ },
+ {
+  "id": "jam-berdetak",
+  "name": "Jam berdetak",
+  "category": "Kamera & alat",
+  "duration": 4
+ }
+]

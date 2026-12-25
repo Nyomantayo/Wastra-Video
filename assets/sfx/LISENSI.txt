@@ -1,0 +1,2 @@
+Semua suara di folder ini dibuat dari rumus oleh scripts/make-sfx.ts, tanpa rekaman atau contoh suara milik orang lain.
+Bebas dipakai untuk apa saja, termasuk video yang menghasilkan uang, tanpa perlu menulis kredit (CC0 1.0).
