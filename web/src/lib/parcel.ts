@@ -87,11 +87,12 @@ export function unpack(p: Project, parcel: Parcel, to: { time: number; index?: n
 }
 
 // ---- tempel tampilan ----
-export type LookPart = 'color' | 'fx' | 'camera' | 'frame' | 'speed' | 'sound' | 'transition' | 'text' | 'motion' | 'place';
+export type LookPart = 'color' | 'fx' | 'camera' | 'steady' | 'frame' | 'speed' | 'sound' | 'transition' | 'text' | 'motion' | 'place';
 export const LOOK_PARTS: { id: LookPart; label: string; hint: string }[] = [
   { id: 'color', label: 'Warna', hint: 'Filter, terang, LUT, kurva' },
   { id: 'fx', label: 'Efek', hint: 'Efek gambar, buram gerak, kurangi bintik' },
   { id: 'camera', label: 'Kamera dan zoom', hint: 'Arah kamera dan gerakannya, disesuaikan dengan panjang klip' },
+  { id: 'steady', label: 'Kehalusan dan lensa', hint: 'Haluskan goyangan, luruskan lensa dan perspektif (video biasa)' },
   { id: 'frame', label: 'Bingkai', hint: 'Ukuran, letak, sudut membulat, garis tepi' },
   { id: 'speed', label: 'Kecepatan', hint: 'Kecepatan dan kurvanya' },
   { id: 'sound', label: 'Suara', hint: 'Volume, kejernihan, muncul dan hilang perlahan' },
@@ -111,12 +112,12 @@ export const lookSource = (parcel: Parcel): Source => ({ clip: parcel.clips[0]?.
 export function lookParts(p: Project, parcel: Parcel, picked: readonly Picked[]): LookPart[] {
   const s = lookSource(parcel), out = new Set<LookPart>();
   for (const x of picked) {
-    if (x.kind === 'clip' && s.clip) for (const k of ['color', 'fx', 'camera', 'frame', 'speed', 'sound', 'transition'] as const) out.add(k);
+    if (x.kind === 'clip' && s.clip) for (const k of ['color', 'fx', 'camera', 'steady', 'frame', 'speed', 'sound', 'transition'] as const) out.add(k);
     const o = x.kind === 'overlay' && p.overlays.find((y) => y.id === x.id);
     if (o && s.overlay) {
       for (const k of ['motion', 'place'] as const) out.add(k);
       if (o.type === s.overlay.type) out.add(o.type === 'text' ? 'text' : 'frame');
-      if (o.type === 'video' && s.overlay.type === 'video') for (const k of ['color', 'sound'] as const) out.add(k);
+      if (o.type === 'video' && s.overlay.type === 'video') for (const k of ['color', 'steady', 'sound'] as const) out.add(k);
     }
     if (x.kind === 'audio' && s.audio) out.add('sound');
   }
@@ -135,6 +136,8 @@ export function lookOps(p: Project, parcel: Parcel, picked: readonly Picked[], p
       for (const part of parts) Object.assign(patch, pickKeys(from, CLIP_LOOK[part] ?? []));
       // Arah kamera 360 dan zoom video biasa memakai satuan yang berbeda, jadi tidak bisa saling ditempel.
       if (parts.has('camera') && !!media(c.mediaId)?.is360 === !!media(from.mediaId)?.is360) Object.assign(patch, { camera: keys<CameraKeyframe>(from.camera), stabilization: from.stabilization });
+      const to = media(c.mediaId);
+      if (parts.has('steady') && to && !to.is360) Object.assign(patch, { optics: { ...from.optics }, ...(to.kind === 'video' && { steady: { ...from.steady } }) });
       if (parts.has('speed') && media(c.mediaId)?.kind !== 'image') Object.assign(patch, { speed: from.speed, speedCurve: from.speedCurve.length > 1 ? keys(from.speedCurve) : [] });
       if (parts.has('transition') && c !== p.clips[0]) patch.transition = { ...from.transition };
       if (Object.keys(patch).length) ops.push({ op: 'clip.update', id: c.id, patch });
@@ -144,7 +147,7 @@ export function lookOps(p: Project, parcel: Parcel, picked: readonly Picked[], p
       if (!o) continue;
       if (parts.has('text') && o.type === 'text' && from.type === 'text') Object.assign(patch, pickKeys(from, Object.keys(from).filter((k) => !NOT_STYLE.includes(k))));
       if (parts.has('frame') && o.type === from.type && o.type !== 'text') Object.assign(patch, pickKeys(from, ['width', 'radius', 'border', 'softness', 'aspect']));
-      if (o.type === 'video' && from.type === 'video') Object.assign(patch, parts.has('color') ? pickKeys(from, ['grade', 'chroma']) : {}, parts.has('sound') ? { volume: from.volume } : {});
+      if (o.type === 'video' && from.type === 'video') Object.assign(patch, parts.has('color') ? pickKeys(from, ['grade', 'chroma']) : {}, parts.has('sound') ? { volume: from.volume } : {}, parts.has('steady') ? pickKeys(from, ['steady', 'optics']) : {});
       if (parts.has('place') && !o.anchor) Object.assign(patch, from.anchor ? pickKeys(from, ['rotation', 'opacity']) : pickKeys(from, ['x', 'y', 'rotation', 'opacity']));
       if (parts.has('motion')) Object.assign(patch, pickKeys(from, ['animIn', 'animOut']), {
         // Gerakannya dipakai di tempat item itu sendiri, kecuali letaknya juga ditempel.

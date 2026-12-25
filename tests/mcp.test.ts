@@ -36,7 +36,7 @@ const near = (a: number, b: number, eps = 0.02) => assert.ok(Math.abs(a - b) <= 
 
 test('daftar alat, instruksi, prompt, dan resource', async () => {
   const { tools } = await client.listTools();
-  assert.ok(tools.length >= 30 && tools.length <= 36, `${tools.length} alat`);
+  assert.ok(tools.length >= 30 && tools.length <= 37, `${tools.length} alat`);
   for (const t of tools) {
     assert.ok(t.description!.length > 40 && t.annotations?.title, t.name);
     assert.equal(t.inputSchema.additionalProperties, false, t.name);
@@ -262,6 +262,25 @@ test('ekspor, konversi, dan status pekerjaan', async () => {
   assert.match((await ok('check_jobs')).text, /EXPORTED FILES\n- C:\\hasil\\a\.mp4/);
   const j = await ok('export_project', { project_id: id, wait_seconds: 0 });
   assert.equal((await ok('cancel_job', { job_id: j.data.job_id })).data.status, 'cancelled');
+});
+
+test('gerakan halus: goyangan, lensa, kurva siap pakai, mundur, dan gerak lambat', async () => {
+  const { id, p } = await fresh([{ media_id: 'med_vid', in: 2, out: 8, steady: { mode: 'smooth' } }, { media_id: 'med_360', in: 0, out: 4 }]);
+  assert.deepEqual(p().clips[0]!.steady, { mode: 'smooth', amount: 0.5, crop: null });
+  const r = await ok('update_scene', { project_id: id, scene_id: 1, steady: { mode: 'still' }, optics: { barrel: 0.4 }, speedPreset: 'bullet' });
+  assert.match(r.text, /steady still, optics barrel 0\.4/);
+  assert.deepEqual([p().clips[0]!.steady.amount, p().clips[0]!.speedCurve.length, p().clips[0]!.speedCurve[0]!.t], [0.5, 6, 2]);
+  assert.match((await call('update_scene', { project_id: id, scene_id: 2, steady: { mode: 'smooth' } })).text, /360 footage/);
+  assert.match((await call('update_scene', { project_id: id, scene_id: 1, speedPreset: 'hero', speed: 2 })).text, /not several/);
+  await ok('retime_scene', { project_id: id, scene_id: 1, play: 'smooth' });
+  assert.deepEqual([p().clips[0]!.mediaId, p().clips[0]!.in, p().clips[0]!.out], ['med_smooth', 0, 6]);
+  assert.match((await call('retime_scene', { project_id: id, scene_id: 1, play: 'reverse' })).text, /play "original" first/);
+  await ok('retime_scene', { project_id: id, scene_id: 1, play: 'original' });
+  await ok('update_scene', { project_id: id, scene_id: 1, speed: 1 });
+  assert.match((await call('retime_scene', { project_id: id, scene_id: 1, play: 'smooth' })).text, /Slow it down first/);
+  assert.match((await call('retime_scene', { project_id: id, scene_id: 2, play: 'smooth' })).text, /not available for 360/);
+  await ok('retime_scene', { project_id: id, scene_id: 1, play: 'reverse' });
+  assert.deepEqual([p().clips[0]!.mediaId, p().clips[0]!.in, p().clips[0]!.out], ['med_reverse', 0, 6]);
 });
 
 test('kurva kecepatan, filter, dan gerakan siap pakai', async () => {

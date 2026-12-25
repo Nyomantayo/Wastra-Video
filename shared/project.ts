@@ -89,6 +89,21 @@ export const MAX_CENSOR = 8;
 
 export const AUDIO_ENHANCE = ['none', 'voice', 'wind'] as const;
 
+/** Penghalus goyangan rekaman biasa (tanpa gyro); dibaca dari gambarnya. Rekaman 360 memakai `stabilization`. */
+export const Steady = z.object({
+  mode: z.enum(['off', 'smooth', 'still']).default('off').describe('smooth = gerakan kamera menjadi halus seperti memakai gimbal, still = kamera diam seperti di atas tripod'),
+  amount: num(0, 1).default(0.5).describe('untuk smooth: 0 = hanya getaran kecil, 1 = jalur selurus mungkin'),
+  crop: num(0, 0.4).nullable().default(null).describe('bagian tepi yang boleh dipotong (0.1 = gambar diperbesar sekitar 11%). null = secukupnya untuk rekaman ini'),
+});
+export type Steady = z.infer<typeof Steady>;
+/** Pembetulan bentuk gambar biasa. Perbesarannya mengikuti otomatis supaya tidak ada tepi kosong. */
+export const Optics = z.object({
+  barrel: num(-1, 1).default(0).describe('lengkung lensa: + meluruskan garis yang melengkung ke luar (kamera aksi, lensa lebar), - sebaliknya'),
+  tiltX: num(-1, 1).default(0).describe('perspektif mendatar: + memperbesar sisi kanan'),
+  tiltY: num(-1, 1).default(0).describe('perspektif tegak: + memperbesar sisi atas, menegakkan gedung yang direkam dari bawah'),
+});
+export type Optics = z.infer<typeof Optics>;
+
 export const Clip = z.object({
   id: Id,
   mediaId: Id,
@@ -105,6 +120,8 @@ export const Clip = z.object({
   censors: z.array(Censor).max(MAX_CENSOR).default([]),
   stabilization: z.enum(['lock', 'follow', 'off']).default('lock').describe('lock = horizon & arah terkunci ke dunia, follow = horizon rata tapi arah mengikuti kamera secara halus, off = mentah'),
   stepDamping: num(0, 1).default(1).describe('media 360: seberapa kuat ayunan langkah kaki diredam. Kecilkan bila pemandangannya sangat jauh atau direkam dari kendaraan'),
+  steady: Steady.prefault({}).describe('video biasa: haluskan goyangan kamera'),
+  optics: Optics.prefault({}).describe('video dan foto biasa: luruskan lensa dan perspektif'),
   camera: z.array(CameraKeyframe).default([]).describe('media 360: arah pandang, kosong = lurus ke depan. Video/foto biasa: zoom dan geser, yaw/pitch = pusat gambar dalam persen dari tengah, fov = persen gambar yang terlihat (100 = penuh)'),
   turnFront: z.boolean().default(false).describe('hasil 360: arah depan penonton ikut berputar mengikuti kiri/kanan keyframe kamera, mis. menyusuri jalan yang berbelok. false = arah depan tetap'),
   take: Id.nullable().default(null).describe('diisi saat klip yang kameranya bergerak dibelah: potongan dengan take yang sama punya satu arah depan di hasil 360'),
@@ -191,6 +208,8 @@ export const VideoOverlay = z.object({
   softness: num(0, 1).default(0).describe('tepi memudar ke dalam: 0 = tegas, 1 = memudar sejak titik tengah. Tidak berlaku bersama layar hijau'),
   volume: num(0, 3).default(0),
   stabilization: z.enum(['lock', 'follow', 'off']).default('lock'),
+  steady: Steady.prefault({}).describe('video biasa: haluskan goyangan kamera'),
+  optics: Optics.prefault({}).describe('video biasa: luruskan lensa dan perspektif'),
   camera: z.array(CameraKeyframe).default([]).describe('media 360: arah pandang; video biasa: zoom dan geser'),
   grade: Grade.prefault({}),
   chroma: ChromaKey.nullable().default(null).describe('hilangkan latar satu warna (layar hijau)'),
@@ -334,6 +353,17 @@ export const VIEW_PRESETS = {
 export type ViewPreset = keyof typeof VIEW_PRESETS;
 
 export type MediaKind = 'insv' | 'equirect' | 'video' | 'image' | 'audio';
+/** Asal media yang dibuat dari potongan media lain (lihat shared/derive.ts). */
+export interface Derived {
+  from: string;
+  /** smooth = ditambah gambar antara untuk gerak lambat, reverse = diputar mundur */
+  kind: 'smooth' | 'reverse';
+  /** bagian media asal yang dipakai, detik */
+  start: number;
+  end: number;
+  /** smooth: fps dikali berapa */
+  factor: number;
+}
 export interface Media {
   id: string;
   name: string;
@@ -351,10 +381,14 @@ export interface Media {
   hasAudio: boolean;
   /** tersedia data gyro: stabilisasi lock/follow berfungsi */
   hasMotion: boolean;
+  /** video biasa: goyangan kameranya sudah dibaca dari gambar, jadi `steady` langsung berlaku di preview */
+  hasShake?: boolean;
   /** model kamera bila diketahui */
   camera: string;
   /** voice over hasil TTS menyimpan naskahnya di sini */
   transcript?: string;
+  /** terisi bila media ini dibuat dari media lain */
+  derived?: Derived;
   createdAt: string;
   status: 'processing' | 'ready' | 'error';
   progress: number;

@@ -3,6 +3,7 @@ import { DEFAULT_CAMERA, projectionRadius, type CameraState } from '../../../sha
 import { bakeColor, plainColor, type Lut } from '../../../shared/color.ts';
 import { DEG, type Mat3 } from '../../../shared/math.ts';
 import { clipBox, flatView } from '../../../shared/layers.ts';
+import type { Warp } from '../../../shared/warp.ts';
 import { Grade, TRANSITIONS, type Background, type ChromaKey, type Clip, type ColorPlus, type Fx, type Media } from '../../../shared/project.ts';
 import { createTable, createTexture, Program, Target, type Uniform } from './gl.ts';
 import { BLUR_FS, BOARD_FS, COPY_FS, FILL_FS, FLAT_FS, FX_FS, KEY_FS, MIX_FS, QUAD_VS, SHARP_FS, VIEW_FS } from './shaders.ts';
@@ -15,6 +16,8 @@ export interface Content {
   view: { rotation: Mat3; steady: readonly number[]; fov: number; lens: number } | null;
   /** zoom dan geser untuk media biasa */
   pan?: CameraState;
+  /** goyangan, lensa, dan perspektif yang dibetulkan pada frame ini */
+  warp?: Warp;
   /** warna di balik bagian gambar yang tembus pandang */
   under?: string;
   grade: Grade;
@@ -58,9 +61,9 @@ function coverCrop(pw: number, ph: number, fw: number, fh: number): [number, num
   return pr > fr ? [fr / pr, 1] : [1, pr / fr];
 }
 /** Uniform untuk FLAT_FS: gambar p memenuhi bingkai fw x fh, dilihat dari `pan`. */
-function flatUniforms(p: Picture, fw: number, fh: number, pan: CameraState = DEFAULT_CAMERA, under = '#000000'): Record<string, Uniform> {
+function flatUniforms(p: Picture, fw: number, fh: number, pan: CameraState = DEFAULT_CAMERA, under = '#000000', warp?: Warp): Record<string, Uniform> {
   const v = flatView(pan, coverCrop(p.width, p.height, fw, fh), p);
-  return { img: { tex: p.tex }, under: [...hexToRgb(under)], view: [v.w, v.h, v.x, v.y], turn: [v.cos, v.sin] };
+  return { img: { tex: p.tex }, under: [...hexToRgb(under)], view: [v.w, v.h, v.x, v.y], turn: [v.cos, v.sin], ...(warp ? { warp: [1, warp.size, warp.gx, warp.gy], bulge: warp.bulge, hold: { mat3: warp.turn }, sweep: [...warp.roll, warp.f] } : { warp: [0, 1, 0, 0] }) };
 }
 
 export class Renderer {
@@ -158,7 +161,7 @@ export class Renderer {
       const ss = Math.max(1, Math.min(4, Math.round(texelsPerPixel)));
       this.view.draw({ ...common, proj: 0, rhalf, lens: s.view.lens, rot: { mat3: s.view.rotation }, still: s.view.steady, ss: { int: ss } });
     } else {
-      this.flat.draw({ ...common, ...flatUniforms(s.picture, dim[0], dim[1], s.pan, s.under) });
+      this.flat.draw({ ...common, ...flatUniforms(s.picture, dim[0], dim[1], s.pan, s.under, s.warp) });
     }
   }
 

@@ -100,7 +100,8 @@ Salin lalu sesuaikan:
 | `create_project` | Membuat proyek baru atau salinan proyek |
 | `build_scenario` | Menyusun seluruh skenario sekaligus: scene, kamera, narasi, teks, transisi, musik |
 | `auto_edit` | Memilih momen bagus sendiri dan membuat draf pertama. Isi timeline lama diganti |
-| `update_scene` | Mengubah satu scene: potongan, kecepatan, gerak lambat, warna (filter, satu warna saja, kurva, LUT), efek, zoom foto dan video biasa, kejernihan suara, transisi |
+| `update_scene` | Mengubah satu scene: potongan, kecepatan, gerak lambat, warna (filter, satu warna saja, kurva, LUT), efek, zoom foto dan video biasa, kejernihan suara, transisi, penghalus goyangan, koreksi lensa, dan kurva kecepatan siap pakai |
+| `retime_scene` | Memutar scene mundur, memuluskan gerak lambat dengan gambar antara, atau mengembalikannya ke rekaman asli |
 | `arrange_scene` | Memotong, memindah, menggandakan, atau melepas scene; teks dan suaranya ikut bergeser |
 | **Kamera & objek** | |
 | `set_camera` | Mengarahkan kamera 360: diam, geser, putar, zoom, tiny planet, atau keyframe sendiri |

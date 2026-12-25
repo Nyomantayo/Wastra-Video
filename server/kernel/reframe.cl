@@ -38,6 +38,7 @@
 #define P_FLATC    106
 #define P_FLATS    107
 #define P_STEADY   108  /* 12: ayunan langkah xyz, arah bawah xyz, putaran per baris (linear xyz, kuadrat xyz) */
+#define P_WARP     17   /* mode datar, 9: aktif, perbesaran, perspektif x dan y, lengkung lensa, putaran per baris xyz, panjang fokus (warpRow di shared/warp.ts) */
 #define P_CENSOR   128  /* per area 8 angka: arah tengah xyz, arah kanan xyz, jari-jari (tan), bentuk 0 bulat / 1 kotak */
 
 __constant sampler_t LIN = CLK_NORMALIZED_COORDS_TRUE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_LINEAR;
@@ -228,6 +229,20 @@ __kernel void reframe_dual(__write_only image2d_t dst, unsigned int index,
 
 static float3 flat_ray(float2 q, float2 centre, float c, float s) { return (float3)(c * q.x - s * q.y + centre.x, s * q.x + c * q.y + centre.y, 1.0f); }
 
+/*
+ * Titik pada bidang rapi -> gambar asli: perspektif, lengkung lensa, goyangan kamera, lalu putaran selama sensor membaca baris demi baris.
+ * Sama dengan bend() di shared/warp.ts dan di shader preview.
+ */
+static float3 bend(float3 v, const float *m, const float *w) {
+    float2 q = v.xy * (w[1] / (1.0f + w[2] * v.x + w[3] * v.y));
+    q *= 2.0f / (1.0f + sqrt(max(1.0e-3f, 1.0f + 4.0f * w[4] * dot(q, q))));
+    float3 p = turn((float3)(q, 1.0f), m);
+    p /= p.z;
+    float3 r = p.y * (float3)(w[5], w[6], w[7]), u = (float3)(p.xy / w[8], 1.0f);
+    u += cross(r, u);
+    return (float3)(w[8] * u.xy / u.z, 1.0f);
+}
+
 /* Satu gambar sumber: equirect (video 360 yang sudah di-stitch) atau video/gambar biasa. */
 __kernel void reframe_single(__write_only image2d_t dst, unsigned int index,
                              __read_only image2d_t img, __read_only image2d_t par) {
@@ -237,7 +252,11 @@ __kernel void reframe_single(__write_only image2d_t dst, unsigned int index,
     float fc = prm(par, P_FLATC), fs = prm(par, P_FLATS);
     /* posisi pada gambar datar memakai satuan pecahan lebar supaya area sensor tidak gepeng */
     float tall = (float)get_image_height(img) / (float)get_image_width(img);
-    #define FLAT_RAY(px) flat_ray(((px) / dim - 0.5f) * window, centre, fc, fs)
+    float w[9];
+    for (int i = 0; i < 9; i++) w[i] = prm(par, P_WARP + i);
+    bool warped = flat && w[0] > 0.5f;
+    #define PLAIN_RAY(px) flat_ray(((px) / dim - 0.5f) * window, centre, fc, fs)
+    #define FLAT_RAY(px) (warped ? bend(PLAIN_RAY(px), m, w) : PLAIN_RAY(px))
     float2 mid = convert_float2(xy) + 0.5f;
     float3 probe = flat ? FLAT_RAY(mid) : screen_ray(mid, dim, proj, rh, d);
     bool masked = censor(&probe, (float2)(0.5f), flat, par);

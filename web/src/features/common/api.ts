@@ -1,5 +1,5 @@
 /** Alamat server untuk fitur v2 (lihat docs/FITUR-V2.md). */
-import type { Censor, Grade, Job, Media } from '../../../../shared/project.ts';
+import type { Censor, Clip, Derived, Grade, Job, Media } from '../../../../shared/project.ts';
 import type { MediaSpeech } from '../../../../shared/speech.ts';
 import { ApiError, CLIENT_ID, type ProjectState, type Stabilization } from '../../lib/api.ts';
 
@@ -51,6 +51,11 @@ export const v2 = {
   job: (j: string) => call<Job>('GET', `/jobs/${id(j)}`),
 
   track: (m: string, o: { t: number; yaw: number; pitch: number; size: number; from?: number; to?: number; stabilization?: Stabilization }) => call<Job>('POST', `/media/${id(m)}/track`, o),
+  steady: (m: string) => call<Job>('POST', `/media/${id(m)}/steady`, {}),
+  derive: (m: string, o: { kind: Derived['kind']; start: number; end: number; factor?: number; sound?: boolean; method?: 'auto' | 'basic' }) => call<Job>('POST', `/media/${id(m)}/derive`, o),
+  media: (m: string) => call<Media>('GET', `/media/${id(m)}`),
+  /** ai = model gambar antara sudah terpasang */
+  slowmo: () => call<{ ai: boolean }>('GET', '/slowmo'),
   detect: (m: string, o: { t: number; kinds?: Detected['kind'][]; stabilization?: Stabilization }) => call<{ items: Detected[] }>('POST', `/media/${id(m)}/detect`, o),
   autoCensor: (m: string, o: { from?: number; to?: number; stabilization?: Stabilization }) => call<Job>('POST', `/media/${id(m)}/auto-censor`, o),
   autoGrade: (m: string, o: { t?: number; yaw?: number; pitch?: number; fov?: number }) => call<{ grade: Partial<Grade> }>('POST', `/media/${id(m)}/auto-grade`, o),
@@ -69,6 +74,6 @@ export const v2 = {
   youtube: (p: string, o: { title?: string; about?: string; language?: 'id' | 'en'; is360?: boolean }) => call<YouTubePack>('POST', `/projects/${id(p)}/youtube`, o),
   export: (p: string, o: { quality: 'high' | 'medium' | 'small'; mode: 'flat' | '360'; scale?: 0.5 | 1 | 2; width?: 3840 | 5760 | 7680 }) => call<Job>('POST', `/projects/${id(p)}/export`, o),
   photo: (m: string, o: PhotoView) => call<SavedFile>('POST', `/media/${id(m)}/photo`, o),
-  freeze: (m: string, o: { t: number; stabilization?: Stabilization }) => call<Media>('POST', `/media/${id(m)}/freeze`, o),
+  freeze: (m: string, o: { t: number; stabilization?: Stabilization; steady?: Clip['steady']; optics?: Clip['optics'] }) => call<Media>('POST', `/media/${id(m)}/freeze`, o),
 };
 export type AutoCensorResult = { censors: Censor[] };

@@ -4,7 +4,7 @@
  */
 import { Clip, TRANSITIONS, type ChromaKey, type Fx, type Media, type Project } from '../../shared/project.ts';
 import { cameraAt, projectionRadius, steadyAt, viewRotation } from '../../shared/camera.ts';
-import { anchorAt, anchorPoint, censorBlock, censorsFor, clipBox, flatView } from '../../shared/layers.ts';
+import { anchorAt, anchorPoint, censorBlock, censorsFor, clipBox, flatLook } from '../../shared/layers.ts';
 import { clipDuration, frontAt, fronts, layoutClips, overlayState, sourceAt } from '../../shared/timeline.ts';
 import { DEG, IDENTITY } from '../../shared/math.ts';
 import { seamAt } from './calibrate.ts';
@@ -171,8 +171,8 @@ export class Graph {
       this.rows.push((out, frame, row, rows, jj) => {
         const j = Math.max(0, jj - lead), idx = still ? 0 : sourceFrame(jj), tSrc = idx / srcFps, tCam = sourceAt(clip, (begin + j) / this.fps + shift);
         let f: FrameParams;
-        const flat = media.is360 ? undefined : flatView(cameraAt(clip.camera, tCam), crop, media);
-        if (flat) f = { mode: 'flat', supersample: Math.max(1, Math.min(4, Math.ceil(((media.width * flat.w) / bw) * 0.8))), flat, rHalf: 1, lens: 0, rot: IDENTITY, censors: censorBlock(clip.censors, tCam, null, media.height / media.width) };
+        const flat = media.is360 ? undefined : flatLook(clip, crop, media, tCam, tSrc), near = flat ? flat.w * (flat.warp?.zoom ?? 1) : 1;
+        if (flat) f = { mode: 'flat', supersample: Math.max(1, Math.min(4, Math.ceil(((media.width * near) / bw) * 0.8))), flat, rHalf: 1, lens: 0, rot: IDENTITY, censors: censorBlock(clip.censors, tCam, null, media.height / media.width) };
         else {
           const cam = pano ? { ...cameraAt([], 0), yaw: frontAt(clip, front, tCam) } : cameraAt(clip.camera, tCam), rHalf = projectionRadius(cam.fov, cam.lens);
           const ratio = pano ? density / (bw / (2 * Math.PI)) : (density * rHalf) / (long / 2);

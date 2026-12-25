@@ -1,8 +1,10 @@
 /** Data turunan per media (gerakan, sambungan, info teknis) yang dibuat saat impor. */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { MOTION_FILE } from '../../shared/camera.ts';
 import type { Media } from '../../shared/project.ts';
+import { STEADY_FILE, steadyValid } from '../../shared/steady.ts';
+import { provideShake } from '../../shared/warp.ts';
 import type { SeamTrack } from './calibrate.ts';
 import { DIR } from './paths.ts';
 import { upgradeMotion } from './stabilize.ts';
@@ -42,3 +44,11 @@ const loadMotion = memo((id) => {
 });
 export const techOf = (m: Media) => loadTech(m.id, m.createdAt);
 export const motionOf = (m: Media) => (m.hasMotion ? loadMotion(m.id, m.createdAt) : null);
+
+const loadShake = memo((id) => {
+  const b = readFileSync(mediaFile(id, STEADY_FILE)), d = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength - (b.byteLength % 4)));
+  return steadyValid(d) ? d : null;
+});
+/** Tanda waktu data goyangan rekaman biasa; 0 = belum dibaca (lihat shake.ts). Ikut kunci potongan ekspor. */
+export const shakeStamp = (id: string): number => { const f = mediaFile(id, STEADY_FILE); return existsSync(f) ? statSync(f).mtimeMs : 0; };
+provideShake((id) => { const at = shakeStamp(id); return at ? loadShake(id, String(at)) : null; });

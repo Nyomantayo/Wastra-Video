@@ -79,12 +79,15 @@ export const projectSummaries = () => listProjects().sort((a, b) => b.updatedAt.
 }));
 export const getProject = (id: string) => view(entry(id));
 
+/** Dipanggil setiap proyek berubah, mis. untuk menyiapkan data yang dibutuhkan pengaturan barunya. */
+export const onProjectChange: ((p: Project) => void)[] = [];
 function commit(e: Entry, next: Project, origin?: string): ProjectView {
   e.project = { ...next, rev: e.project.rev + 1, updatedAt: new Date().toISOString() };
   writeJson(join(DIR.projects, `${e.project.id}.json`), e.project);
   const v = view(e);
   publish('project', { ...v, origin: origin ?? null });
   publish('projects', projectSummaries());
+  for (const fn of onProjectChange) fn(e.project);
   return v;
 }
 export function addProject(name: string, preset?: string): ProjectView {

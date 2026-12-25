@@ -1,6 +1,7 @@
 /** Menyusun "gambar parameter" per frame untuk kernel reframe.cl (lihat konstanta P_* di sana). */
 import { DEG, mul, rotX, rotY, rotZ, type Mat3 } from '../../shared/math.ts';
 import type { FlatView } from '../../shared/layers.ts';
+import { warpRow } from '../../shared/warp.ts';
 import type { Grade } from '../../shared/project.ts';
 import type { InsvInfo, LensCalibration } from './insv.ts';
 
@@ -99,6 +100,8 @@ export function writeParams(out: Float32Array, frame: number, row: number, rows:
   p[58] = s.grade.temperature;
   p[59] = s.grade.tint;
   if (f.flat) { p[60] = f.flat.w; p[61] = f.flat.h; p[104] = f.flat.x; p[105] = f.flat.y; p[106] = f.flat.cos; p[107] = f.flat.sin; }
+  // Gambar datar tidak memakai putaran pandangan dan kalibrasi lensa, jadi tempatnya dipakai untuk pembengkokan.
+  if (f.flat?.warp) { p.set(f.flat.warp.turn, 8); p.set(warpRow(f.flat.warp), 17); }
   p[62] = (f.censors?.length ?? 0) / 8;
   p.set(f.seamTable ?? s.seam.table, 64);
   p[100] = s.grade.highlights;

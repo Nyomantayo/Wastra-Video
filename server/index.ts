@@ -9,6 +9,7 @@ import type { OpInput } from '../shared/ops.ts';
 import { Range } from '../shared/project.ts';
 import { fontFile } from './lib/fonts.ts';
 import { library, importFile, refreshMotion, resumeImports, SUPPORTED } from './media.ts';
+import { Optics, Steady } from '../shared/project.ts';
 import { convertMedia, exportInfo, exportProject, FORMATS, freezeFrame, mediaFrame, projectFrame, savePhoto, type Format, type FrameView } from './render.ts';
 import { body, jpeg, json, num, on, oneOf, routes, sendFile, type Handler } from './http.ts';
 import { UserError } from './lib/errors.ts';
@@ -96,8 +97,8 @@ on('GET', '/api/media/:id/frame', async ({ res, p, q }) => jpeg(res, await media
 const asQuery = (b: object) => new URLSearchParams(Object.entries(b).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)]));
 on('POST', '/api/media/:id/photo', async ({ req, p }) => savePhoto(p[0]!, frameView(asQuery(await body(req)), 3840, 7680)));
 on('POST', '/api/media/:id/freeze', async ({ req, p }) => {
-  const q = asQuery(await body(req)), t = num(q, 't', 0, 0, 1e6), m = store.getMedia(p[0]!);
-  const file = await freezeFrame(m.id, t, oneOf(q.get('stabilization'), ['lock', 'follow', 'off'], 'stabilization', 'lock'));
+  const { steady, optics, ...b } = await body(req), q = asQuery(b), t = num(q, 't', 0, 0, 1e6), m = store.getMedia(p[0]!), look = { steady: Steady.safeParse(steady).data, optics: Optics.safeParse(optics).data };
+  const file = await freezeFrame(m.id, t, oneOf(q.get('stabilization'), ['lock', 'follow', 'off'], 'stabilization', 'lock'), look);
   return importFile(file, { name: `Beku: ${m.name} (${t.toFixed(1)} dtk)`, is360: m.is360, wait: true });
 });
 

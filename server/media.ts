@@ -3,15 +3,15 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { MOTION_FILE } from '../shared/camera.ts';
-import { Clip, type Media, type MediaKind } from '../shared/project.ts';
+import { MOTION_FILE, MOTION_STRIDE } from '../shared/camera.ts';
+import { Clip, type Derived, type Media, type MediaKind } from '../shared/project.ts';
 import type { SeamTrack } from './lib/calibrate.ts';
 import { UserError } from './lib/errors.ts';
 import { ffmpeg, ffmpegFrames, packetTimes, probe } from './lib/ffmpeg.ts';
 import { gpu, proxyArgs } from './lib/gpu.ts';
 import { exactFps, Graph } from './lib/graph.ts';
 import { readInsv } from './lib/insv.ts';
-import { mediaDir, mediaFile, type Tech } from './lib/mediadata.ts';
+import { mediaDir, mediaFile, motionOf, shakeStamp, type Tech } from './lib/mediadata.ts';
 import { lensBlock, NEUTRAL_SEAM } from './lib/params.ts';
 import { DIR, DISK_RESERVE, freeBytes, ROOT } from './lib/paths.ts';
 import { computeMotion, upgradeMotion, writeMotion } from './lib/stabilize.ts';
@@ -95,7 +95,7 @@ async function identify(path: string, name: string, extra: Partial<Media>, force
   const media: Media = {
     id, name, kind, is360: kind === 'insv' || kind === 'equirect' || (kind === 'image' && width >= 3000 && width === height * 2), path, size: st.size,
     duration: fps ? frames / fps : kind === 'image' ? 0 : seconds, width, height, fps, frames,
-    hasAudio: !!audio && kind !== 'image', hasMotion: false, camera: '', createdAt: new Date().toISOString(), status: 'processing', progress: 0, ...extra,
+    hasAudio: !!audio && kind !== 'image', hasMotion: false, camera: '', createdAt: new Date().toISOString(), status: 'processing', progress: 0, ...(old?.derived && { derived: old.derived, is360: old.is360 }), ...extra,
   };
   return { media, prepare: () => prepare(media, v, info) };
 }
@@ -154,6 +154,9 @@ async function prepare(m: Media, v: any, info: any): Promise<void> {
     report(0.1, true);
   }
   writeFileSync(file('tech.json'), JSON.stringify(tech));
+  // Goyangannya dibaca dari gambar, yang tidak berubah saat media disiapkan ulang.
+  if (m.kind === 'video' && shakeStamp(m.id)) m.hasShake = true;
+  inheritMotion(m);
 
   if (m.hasAudio) {
     // Salin tanpa encode ulang bila sudah AAC; selain itu ubah ke AAC supaya semua browser bisa memutar.
@@ -207,15 +210,25 @@ async function prepare(m: Media, v: any, info: any): Promise<void> {
   }
 }
 
+/** Rekaman 360 yang diputar mundur memakai catatan gerakan asalnya dengan urutan terbalik, jadi stabilisasinya tetap sama. */
+function inheritMotion(m: Media): void {
+  const d = m.derived, from = d && m.is360 ? findMedia(d.from) : undefined, motion = from && motionOf(from);
+  if (!d || !from || !motion) return;
+  const fps = exactFps(from.fps), last = Math.round(d.end * fps) - 1, rows = Math.floor(motion.length / MOTION_STRIDE), out = new Float32Array(m.frames * MOTION_STRIDE);
+  for (let i = 0; i < m.frames; i++) { const k = Math.max(0, Math.min(rows - 1, d.kind === 'reverse' ? last - i : Math.round(d.start * fps + i / d.factor))); out.set(motion.subarray(k * MOTION_STRIDE, (k + 1) * MOTION_STRIDE), i * MOTION_STRIDE); }
+  writeMotion(mediaDir(m.id), out);
+  m.hasMotion = true;
+}
+
 let chain: Promise<void> = Promise.resolve();
 /** Daftarkan file; penyiapan berjalan berurutan di latar belakang. `wait` menunggu sampai siap. */
-export async function importFile(path: string, o: { name?: string; transcript?: string; is360?: boolean; wait?: boolean; force?: boolean; id?: string } = {}): Promise<Media> {
+export async function importFile(path: string, o: { name?: string; transcript?: string; is360?: boolean; derived?: Derived; wait?: boolean; force?: boolean; id?: string } = {}): Promise<Media> {
   if (!existsSync(path) || !statSync(path).isFile()) throw new UserError(`File tidak ditemukan: ${path}`, 404);
   const name = o.name ?? basename(path), ext = extname(path).toLowerCase();
   if (ext === '.lrv') throw new UserError('File .lrv hanya pratinjau kecil dari kamera. Impor file .insv dengan nama yang sama untuk kualitas penuh.');
   if (ext === '.insp') throw new UserError('Foto .insp belum bisa dibuka langsung. Ekspor dulu ke JPG 360 lewat aplikasi Insta360, lalu masukkan JPG-nya.');
   if (!SUPPORTED.includes(ext)) throw new UserError(`Format ${ext || '(tanpa ekstensi)'} belum didukung. Yang bisa: ${SUPPORTED.join(' ')}`);
-  const { media, prepare: run } = await identify(path, name, { ...(o.transcript && { transcript: o.transcript }), ...(o.is360 !== undefined && { is360: o.is360 }) }, !!o.force, o.id);
+  const { media, prepare: run } = await identify(path, name, { ...(o.transcript && { transcript: o.transcript }), ...(o.is360 !== undefined && { is360: o.is360 }), ...(o.derived && { derived: o.derived }) }, !!o.force, o.id);
   if (media.status !== 'processing' || findMedia(media.id) === media) return media;
   const before = findMedia(media.id);
   saveMedia(media);

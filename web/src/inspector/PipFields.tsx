@@ -3,6 +3,7 @@ import { cameraAt, maxFov, type CameraState } from '../../../shared/camera.ts';
 import { LOOKS, VIEW_PRESETS, Grade, type VideoOverlay, type ViewPreset } from '../../../shared/project.ts';
 import { player, usePlayback } from '../engine/player.ts';
 import { More } from '../features/common/bits.tsx';
+import { SteadyFields } from '../features/motion/SteadySection.tsx';
 import { pipCamera, pipSource } from '../lib/camera-edit.ts';
 import { poseNow, putPose } from '../lib/overlay-keys.ts';
 import { useMedia } from '../state/app.ts';
@@ -65,6 +66,9 @@ export function PipFields({ o, set }: { o: VideoOverlay; set: Set }) {
         <Slider label="Zoom" value={view.fov} min={10} max={maxFov(view.lens)} step={1} unit="°" onChange={(fov, f) => look({ fov }, f)} />
         <Slider label="Arah kiri/kanan" value={view.yaw} min={-180} max={180} step={0.5} unit="°" origin={0} onChange={(yaw, f) => look({ yaw }, f)} />
         <Slider label="Tengadah/tunduk" value={view.pitch} min={-90} max={90} step={0.5} unit="°" origin={0} onChange={(pitch, f) => look({ pitch }, f)} />
+      </Section>}
+      {media && !media.is360 && <Section title="Haluskan goyangan" aside={o.steady.mode === 'off' ? undefined : o.steady.mode === 'smooth' ? 'halus' : 'diam'} open={o.steady.mode !== 'off'}>
+        <SteadyFields steady={o.steady} media={media} set={(p, f) => set({ steady: { ...o.steady, ...p } }, f)} />
       </Section>}
       <KeySection o={o} set={set} />
       <Section title="Isi video">

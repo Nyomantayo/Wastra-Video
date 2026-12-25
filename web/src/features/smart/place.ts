@@ -1,6 +1,6 @@
 /** Hubungan titik di layar preview dengan arah pada rekaman (derajat pada 360, persen dari tengah pada video biasa). */
 import { anglesToScreen, screenToAngles, type CameraState } from '../../../../shared/camera.ts';
-import { clipBox, flatToFrame, flatView, frameToFlat, type FlatView } from '../../../../shared/layers.ts';
+import { clipBox, flatLook, flatToFrame, frameToFlat, type FlatView } from '../../../../shared/layers.ts';
 import { clamp, DEG } from '../../../../shared/math.ts';
 import type { Current } from '../../lib/actions.ts';
 import { viewAt } from '../../preview/look.ts';
@@ -11,7 +11,7 @@ interface Frame { cx: number; cy: number; half: number; w: number; h: number; ca
 /** Bingkai klip pada area W x H piksel. */
 function frameOf(c: Current, W: number, H: number): Frame {
   const m = c.media!, box = clipBox(c.clip, m, W, H);
-  return { cx: W * (0.5 + c.clip.x), cy: H * (0.5 + c.clip.y), half: Math.max(box.width, box.height) / 2, w: box.width, h: box.height, cam: m.is360 ? viewAt(c) : null, flat: flatView(viewAt(c), box.crop, m) };
+  return { cx: W * (0.5 + c.clip.x), cy: H * (0.5 + c.clip.y), half: Math.max(box.width, box.height) / 2, w: box.width, h: box.height, cam: m.is360 ? viewAt(c) : null, flat: flatLook(c.clip, box.crop, m, c.source) };
 }
 export function toSpot(c: Current, x: number, y: number, W: number, H: number): { yaw: number; pitch: number } {
   const f = frameOf(c, W, H);

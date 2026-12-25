@@ -19,6 +19,7 @@ These components are **not** stored in this repository. Each one is downloaded t
 |---|---|---|
 | [FFmpeg](https://ffmpeg.org/legal.html), *full* build from gyan.dev | Reading, processing, and exporting video | GPL 3.0. Installed by the user and run as a separate program |
 | [Piper](https://github.com/OHF-Voice/piper1-gpl) | AI voices | GPL 3.0 or later. Run as a separate process |
+| [rife-ncnn-vulkan](https://github.com/nihui/rife-ncnn-vulkan) | Running RIFE on the graphics card. Optional, run as a separate process. Uses [ncnn](https://github.com/Tencent/ncnn) (BSD 3-Clause), and its Windows package contains the OpenMP runtime of Microsoft Visual C++, which is redistributable | MIT, © nihui |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | Running the voice and vision models | MIT |
 | [OpenCV](https://github.com/opencv/opencv-python) | Object tracking and face detection | Apache 2.0 |
 | [NumPy](https://github.com/numpy/numpy) | Numeric processing in Python | BSD 3-Clause |
@@ -38,6 +39,7 @@ Other npm packages use the MIT, ISC, BSD, Apache 2.0, or MPL 2.0 license. The ex
 | [VitTrack](https://huggingface.co/opencv/object_tracking_vittrack) | Object tracking | Apache 2.0 |
 | [YouTu ReID](https://huggingface.co/opencv/person_reid_youtureid) | Telling people apart | Apache 2.0 |
 | [YOLOX](https://huggingface.co/opencv/object_detection_yolox) | Detecting people, vehicles, and animals | Apache 2.0 |
+| [RIFE](https://github.com/hzwer/Practical-RIFE) v4.6, in the ncnn format of [rife-ncnn-vulkan](https://github.com/nihui/rife-ncnn-vulkan) | In-between pictures for smooth slow motion. Optional, `npm run setup-slowmo` | MIT, © Zhewei Huang (hzwer) |
 | [YuNet](https://huggingface.co/opencv/face_detection_yunet) | Face detection | MIT, © Shiqi Yu |
 
 ## If you share a ready-to-run package

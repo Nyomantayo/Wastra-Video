@@ -10,7 +10,7 @@ import { toast, toastError } from '../../state/ui.ts';
 import { Button, Progress } from '../../ui/kit.tsx';
 import { v2 } from './api.ts';
 
-export type TaskKey = 'captions' | 'track' | 'censor' | 'grade' | 'autoedit' | 'beats' | 'thumbnail' | 'youtube' | 'photo' | 'freeze' | 'shorts' | 'speech';
+export type TaskKey = 'captions' | 'track' | 'censor' | 'grade' | 'autoedit' | 'beats' | 'thumbnail' | 'youtube' | 'photo' | 'freeze' | 'shorts' | 'speech' | 'motion';
 interface Task { projectId: string; jobId: string | null; message: string; progress: number | null; error: string | null }
 type Tasks = Partial<Record<TaskKey, Task | null>>;
 const useTasks = create<Tasks>(() => ({}));

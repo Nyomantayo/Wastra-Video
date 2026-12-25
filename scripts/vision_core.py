@@ -207,7 +207,8 @@ class Shot:
 
 
 # ---------- model ----------
-MODELS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "models")
+# Model bisa dipakai bersama oleh beberapa salinan kode, sama seperti TOOLS di server/lib/paths.ts.
+MODELS = os.path.join(os.environ.get("WASTRA_TOOLS") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "models")
 _sessions: dict = {}
 
 

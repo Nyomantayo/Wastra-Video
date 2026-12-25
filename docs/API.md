@@ -17,7 +17,11 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | `POST /api/media/import` `{path}` | Pakai file di tempatnya (tanpa menyalin). Balas `Media` status `processing`; kemajuan lewat SSE `media`. |
 | `POST /api/media/pick` | Membuka jendela "Buka file" Windows dan mengimpor pilihannya di tempat. Baru membalas setelah jendela ditutup: `{ media: Media[], failed: [{path, error}] }`. |
 | `POST /api/media/:id/photo` `{t, yaw, pitch, roll, fov, lens, stab, w, h, projection?}` | Simpan foto kualitas penuh ke folder hasil. Balas `{file, path, url, size}`. |
-| `POST /api/media/:id/freeze` `{t, stabilization?}` | Satu frame menjadi media gambar; rekaman 360 menjadi panorama 7680x3840 yang tetap bisa dilihat ke segala arah. Balas `Media`. |
+| `POST /api/media/:id/freeze` `{t, stabilization?, steady?, optics?}` | Satu frame menjadi media gambar (dengan penghalus goyangan dan koreksi lensa klipnya, supaya menyambung); rekaman 360 menjadi panorama 7680x3840 yang tetap bisa dilihat ke segala arah. Balas `Media`. |
+| `POST /api/media/:id/steady` | Baca goyangan video biasa (job `analyze`, sekali per rekaman; 10 menit Full HD kira-kira setengah menit). Berjalan sendiri begitu `steady` sebuah klip dinyalakan. |
+| `GET /api/media/:id/steady` | Data goyangannya: Float32 LE, dipakai preview. 404 bila `hasShake` false. |
+| `POST /api/media/:id/derive` `{kind: 'reverse' \| 'smooth', start, end, factor?, sound?, method?: 'auto' \| 'basic'}` | Buat media turunan dari sebagian rekaman (job `convert`, `result: {mediaId}`): diputar mundur, atau `factor` (2..8) gambar untuk tiap gambar asli. `sound` = suara ikut dibalik. `basic` = tanpa model RIFE. Permintaan yang sudah tercakup turunan lama dijawab dengan yang lama. Pindahkan klipnya dengan operasi `clip.source`. |
+| `GET /api/slowmo` | `{ ai }`: apakah RIFE sudah dipasang (`npm run setup-slowmo`). |
 | `POST /api/media/:id/rebuild` | Siapkan ulang proxy & kalibrasi. |
 | `POST /api/cache/clear` | Hapus potongan render sementara buatan aplikasi (hanya atas permintaan pengguna). Balas `{freed}`. |
 | `PUT /api/media/upload?name=liburan.insv` body = byte mentah | Simpan ke folder `uploads`, lalu impor. Query opsional `transcript`. Balas `Media`. |
@@ -48,6 +52,8 @@ Isi `ops` selengkapnya ada di `shared/ops.ts` (dan `editor360://guide` untuk AI 
 |---|---|
 | `clip.add` `clip.update` `clip.remove` `clip.move` `clip.split` `clip.duplicate` + `ripple: true` | Teks, gambar, video kecil, suara, teks otomatis, bab, dan titik masuk/keluar ikut bergeser supaya tetap di atas gambar yang sama (`shared/ripple.ts`). Dihitung sekali dari hasil akhir seluruh panggilan. Yang menempel pada klip yang dihapus ikut terhapus, kecuali `clip.remove` diberi `keepAttached: true`. Musik yang membentang sampai akhir video tetap sampai akhir. Tanpa `ripple` waktunya tidak disentuh. |
 | `clip.move {id, index, also?: id[]}` | `also` = klip lain yang ikut pindah sebagai satu rombongan; `index` dihitung di antara klip yang tidak ikut. |
+| `clip.source {id, mediaId}` | Pindahkan klip ke media turunannya, atau kembali ke asalnya. Potongan, kamera, sensor, kurva kecepatan, dan tempelan ikut dipetakan, jadi lamanya di timeline tetap. |
+| `clip.update {patch: {steady, optics}}` | Hanya video dan foto biasa, juga di `overlay.update` untuk video kecil. `steady`: `mode` `off`, `smooth` (seperti gimbal), `still` (seperti tripod), `amount` 0..1, `crop` 0..0.4 atau `null` = secukupnya. `optics`: `barrel`, `tiltX`, `tiltY`, -1..1. Rumusnya di `shared/steady.ts` dan `shared/warp.ts`. |
 | `items.move {ids, by}` | Geser teks, gambar, video kecil, suara, teks otomatis, atau penanda sekaligus, `by` detik. |
 | `overlay.order {id, to?: 'front'\|'back'\|'up'\|'down', lane?}` | Urutan tumpukan: yang lebih atas menutupi yang di bawahnya. `lane` = lajur tujuan, 0 paling bawah, -1 lajur baru di bawah semuanya. |
 | `track.update {track, patch}` | `track`: `overlay`, `caption`, `video`, `voice`, `sfx`, `music`. `patch`: `muted`, `solo`, `hidden`, `locked`. Berlaku sama di preview dan ekspor; isi trek terkunci menolak diubah. |

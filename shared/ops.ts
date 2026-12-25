@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import { cameraAt } from './camera.ts';
 import { AudioItem, CameraKeyframe, Canvas, ColorPlus, CaptionItem, Captions, Clip, ImageOverlay, Marker, Overlay, Project, Range, TextOverlay, Track, TRACKS, VideoOverlay, type Media, type TrackId } from './project.ts';
+import { remap, remapClip, remapKeys } from './derive.ts';
 import { wrapDeg } from './math.ts';
 import { ripple } from './ripple.ts';
 import { clipDuration, layoutClips, toSourceTime, turns } from './timeline.ts';
@@ -28,11 +29,13 @@ const ColorPatch = z.strictObject({
   wheels: patchOf(ColorPlus.shape.wheels.unwrap()).optional(),
   hues: ColorPlus.shape.hues.unwrap().optional(),
 });
-const ClipPatch = patchOf(Clip.omit({ mediaId: true, camera: true, grade: true, transition: true, color: true, fx: true })).extend({
+const ClipPatch = patchOf(Clip.omit({ mediaId: true, camera: true, grade: true, transition: true, color: true, fx: true, steady: true, optics: true })).extend({
   grade: patchOf(Clip.shape.grade.unwrap()).optional(),
   color: ColorPatch.optional().describe('hanya bagian yang disebut yang berubah; hues diganti seluruhnya'),
   fx: patchOf(Clip.shape.fx.unwrap()).optional(),
   transition: patchOf(Clip.shape.transition.unwrap()).optional(),
+  steady: patchOf(Clip.shape.steady.unwrap()).optional(),
+  optics: patchOf(Clip.shape.optics.unwrap()).optional(),
   camera: z.array(CameraKeyframe).optional(),
 });
 
@@ -50,6 +53,7 @@ export const Op = z.discriminatedUnion('op', [
   z.object({ op: z.literal('clip.move'), id: Id, index: z.number().int().min(0), also: z.array(Id).max(5000).optional().describe('klip lain yang ikut pindah sebagai satu rombongan, urutannya tetap; index dihitung di antara klip yang tidak ikut pindah'), ripple: Ripple }),
   z.object({ op: z.literal('clip.split'), id: Id, at: z.number().describe('waktu timeline'), newId: Id.optional(), ripple: Ripple }),
   z.object({ op: z.literal('clip.duplicate'), id: Id, newId: Id.optional(), ripple: Ripple }),
+  z.object({ op: z.literal('clip.source'), id: Id, mediaId: Id }).describe('pindahkan klip ke media turunannya (gerak lambat halus, putar mundur) atau kembali ke asalnya; potongan, kamera, dan sensornya ikut dipetakan'),
   z.object({ op: z.literal('camera.set'), id: Id, key: CameraKeyframe }).describe('tambah/timpa satu keyframe (dianggap sama bila selisih < 0,04 dtk)'),
   z.object({ op: z.literal('camera.remove'), id: Id, t: z.number() }),
   z.object({ op: z.literal('overlay.add'), overlay: z.discriminatedUnion('type', [TextOverlay.partial({ id: true }), ImageOverlay.partial({ id: true }), VideoOverlay.partial({ id: true })]) }),
@@ -96,7 +100,7 @@ function trackFor(p: Project, o: Op): TrackId | null {
   return null;
 }
 
-type MediaLookup = (id: string) => Pick<Media, 'kind' | 'duration' | 'is360' | 'status'> | undefined;
+type MediaLookup = (id: string) => (Pick<Media, 'kind' | 'duration' | 'is360' | 'status'> & Partial<Pick<Media, 'derived'>>) | undefined;
 
 /** Salinan data polos (JSON). Dipanggil tiap gerakan mouse saat menggeser, dan untuk ratusan klip jauh lebih cepat daripada structuredClone. */
 function copy<T>(v: T): T {
@@ -175,9 +179,9 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
       }
       case 'clip.update': {
         const i = p.clips.indexOf(find(p.clips, o.id, 'Klip')), c = p.clips[i]!;
-        const patch = o.patch as Record<string, unknown> & { grade?: object; transition?: object; fx?: object; color?: Partial<ColorPlus> };
+        const patch = o.patch as Record<string, unknown> & { grade?: object; transition?: object; fx?: object; steady?: object; optics?: object; color?: Partial<ColorPlus> };
         const color = { ...c.color, ...patch.color, curves: { ...c.color.curves, ...patch.color?.curves }, wheels: { ...c.color.wheels, ...patch.color?.wheels } };
-        const next = Clip.parse({ ...c, ...patch, color, fx: { ...c.fx, ...patch.fx }, grade: { ...c.grade, ...patch.grade }, transition: { ...c.transition, ...patch.transition } });
+        const next = Clip.parse({ ...c, ...patch, color, fx: { ...c.fx, ...patch.fx }, steady: { ...c.steady, ...patch.steady }, optics: { ...c.optics, ...patch.optics }, grade: { ...c.grade, ...patch.grade }, transition: { ...c.transition, ...patch.transition } });
         checkClip(next);
         if (patch.camera) reaimed(next, c.camera);
         p.clips[i] = next;
@@ -224,6 +228,19 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         p.clips.splice(p.clips.indexOf(c) + 1, 0, { ...structuredClone(c), id: o.newId ?? newId('clip') });
         break;
       }
+      case 'clip.source': {
+        const i = p.clips.indexOf(find(p.clips, o.id, 'Klip')), c = p.clips[i]!, from = media(c.mediaId), to = media(o.mediaId);
+        if (!from || !to) throw new OpError(`Media "${from ? o.mediaId : c.mediaId}" tidak ada`);
+        const way = remap({ ...from, id: c.mediaId }, { ...to, id: o.mediaId });
+        if (!way) throw new OpError('clip.source hanya untuk media yang dibuat dari rekaman klip ini, atau rekaman asalnya');
+        const next = remapClip(c, { ...to, id: o.mediaId }, way);
+        if (next.in > to.duration - 0.04 || next.out < 0.04) throw new OpError('Bagian rekaman yang dipakai klip ini tidak ada di media itu. Buat ulang untuk potongan yang sekarang.');
+        checkClip(next);
+        p.clips[i] = next;
+        // Lapisan yang menempel pada klip ini mencatat waktu rekaman yang lama.
+        for (const x of p.overlays) if (x.anchor?.clipId === c.id) x.anchor = { ...x.anchor, keys: remapKeys(x.anchor.keys, way) };
+        break;
+      }
       case 'camera.set': {
         const c = find(p.clips, o.id, 'Klip');
         const old = c.camera;
@@ -241,7 +258,9 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         break;
       case 'overlay.update': {
         const i = p.overlays.indexOf(find(p.overlays, o.id, 'Overlay')), cur = p.overlays[i]!;
-        const r = Overlay.safeParse({ ...cur, ...o.patch, id: cur.id, type: cur.type });
+        // Bagian yang tidak disebut di dalam steady dan optics tetap, sama seperti pada klip.
+        const nested = cur.type === 'video' ? { steady: { ...cur.steady, ...(o.patch.steady as object | undefined) }, optics: { ...cur.optics, ...(o.patch.optics as object | undefined) } } : {};
+        const r = Overlay.safeParse({ ...cur, ...o.patch, ...nested, id: cur.id, type: cur.type });
         if (!r.success) throw new OpError(`Perubahan overlay tidak valid: ${z.prettifyError(r.error)}`);
         const odd = Object.keys(o.patch).filter((k) => !(k in r.data) && o.patch[k] !== undefined);
         if (odd.length) throw new OpError(`Overlay jenis ${cur.type} tidak punya pengaturan ${odd.join(', ')}`);

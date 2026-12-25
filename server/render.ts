@@ -12,7 +12,8 @@ import { ffmpeg } from './lib/ffmpeg.ts';
 import { encoderArgs, type Quality } from './lib/gpu.ts';
 import { exactFps, Graph, rational, type OutputMode } from './lib/graph.ts';
 import { enqueue } from './lib/jobs.ts';
-import { mediaFile } from './lib/mediadata.ts';
+import { mediaFile, shakeStamp } from './lib/mediadata.ts';
+import { analyzeShake, unreadShake } from './lib/shake.ts';
 import { getMedia, getProject } from './lib/store.ts';
 import { markSpherical } from './lib/spherical.ts';
 import { renderAudio } from './lib/audio.ts';
@@ -88,9 +89,9 @@ async function pieceGraph(project: Project, x: Piece, t: Target): Promise<{ g: G
 /** Bagian proyek yang memengaruhi gambar potongan ini. */
 function pieceKey(project: Project, x: Piece, t: Target, extra: unknown): string {
   const fps = exactFps(project.canvas.fps), t0 = x.from / fps, t1 = t0 + x.count / fps;
-  const look = (p: PlacedClip | null) => p && !videoHidden(project) && (({ name: _n, note: _o, volume: _v, audioEnhance: _e, take: _t, ...c }) => ({ ...c, transition: 0, src: statSync(getMedia(c.mediaId).path).mtimeMs, prep: getMedia(c.mediaId).createdAt }))(p.clip);
+  const look = (p: PlacedClip | null) => p && !videoHidden(project) && (({ name: _n, note: _o, volume: _v, audioEnhance: _e, take: _t, ...c }) => ({ ...c, transition: 0, src: statSync(getMedia(c.mediaId).path).mtimeMs, prep: getMedia(c.mediaId).createdAt, shake: c.steady.mode === 'off' ? 0 : shakeStamp(c.mediaId) }))(p.clip);
   return createHash('sha1').update(JSON.stringify([RENDER_VERSION, project.canvas, t, t.mode === '360' ? x.front : 0, x.count, x.aFirst, x.bFirst, look(x.a), look(x.b), x.a ? x.b.clip.transition.type : 0,
-    project.overlays.filter((o) => o.start < t1 && o.start + o.duration > t0).map((o) => ({ ...o, start: +(o.start - t0).toFixed(4), volume: 0, lane: 0, hidden: o.type === 'video' ? censorsFor(project.clips, o.mediaId) : 0 })),
+    project.overlays.filter((o) => o.start < t1 && o.start + o.duration > t0).map((o) => ({ ...o, start: +(o.start - t0).toFixed(4), volume: 0, lane: 0, hidden: o.type === 'video' ? censorsFor(project.clips, o.mediaId) : 0, shake: o.type === 'video' && o.steady.mode !== 'off' ? shakeStamp(o.mediaId) : 0 })),
     { ...project.captions, items: project.captions.visible ? project.captions.items.filter((c) => c.start < t1 && c.end > t0).map((c) => [c.text, +(c.start - t0).toFixed(4), +(c.end - t0).toFixed(4), c.wordStarts?.map((w) => +(w - t0).toFixed(4))]) : [] }, extra, ...(x.part ?? [])])).digest('hex').slice(0, 24);
 }
 
@@ -126,6 +127,8 @@ export function exportProject(id: string, o: { quality: Quality; mode: OutputMod
 
   return enqueue('export', project.name, { projectId: id }, async ({ signal, progress }) => {
     const encode = [...await encoderArgs(t.width, t.height, o.quality, fps), '-an', '-video_track_timescale', '90000'];
+    // Penghalus yang dinyalakan lewat API bisa jadi belum punya data; tanpa ini hasilnya diam-diam tetap bergoyang.
+    for (const m of unreadShake(project)) await analyzeShake(m, (p) => progress(0, `Membaca goyangan ${m.name} (${Math.round(p * 100)}%)`), signal);
     const files: string[] = [];
     let done = 0;
     for (const x of list) {
@@ -203,12 +206,12 @@ async function grab(g: Graph, out: string, q = 3): Promise<Buffer> {
   if (!chunks.length) throw new UserError('Frame tidak bisa dirender pada waktu itu');
   return Buffer.concat(chunks);
 }
-export interface FrameView { t: number; yaw: number; pitch: number; roll: number; fov: number; lens: number; stab: Clip['stabilization']; w: number; h: number; equirect: boolean }
+export interface FrameView { t: number; yaw: number; pitch: number; roll: number; fov: number; lens: number; stab: Clip['stabilization']; w: number; h: number; equirect: boolean; steady?: Clip['steady']; optics?: Clip['optics'] }
 export const mediaFrame = (id: string, v: FrameView, best = false) => limited(async () => {
   const m = readyMedia(id);
   if (m.kind === 'audio') throw new UserError('Media audio tidak punya gambar');
   const t = Math.min(v.t, Math.max(0, m.duration - 1.5 / (m.fps || 30)));
-  const clip = Clip.parse({ id: 'f', mediaId: id, in: t, out: t + 1, stabilization: v.stab, fit: 'contain', camera: [{ t: 0, yaw: v.yaw, pitch: v.pitch, roll: v.roll, fov: v.fov, lens: v.lens }] });
+  const clip = Clip.parse({ id: 'f', mediaId: id, in: t, out: t + 1, stabilization: v.stab, fit: 'contain', ...(v.steady && { steady: v.steady }), ...(v.optics && { optics: v.optics }), camera: [{ t: 0, yaw: v.yaw, pitch: v.pitch, roll: v.roll, fov: v.fov, lens: v.lens }] });
   const g = await Graph.create(v.w, v.h, 30, 1);
   const out = await g.clip({ canvas: { width: v.w, height: v.h, fps: 30, background: { type: 'color', color: '#000000' } } }, clip, m, 0, { mode: v.equirect ? '360' : 'flat', draft: !best && (v.equirect ? v.w <= 2048 : v.w <= 640) });
   return grab(g, out, best ? 2 : 3);
@@ -216,6 +219,7 @@ export const mediaFrame = (id: string, v: FrameView, best = false) => limited(as
 /** Satu frame hasil akhir. mode '360' = panorama penuh persis seperti yang diunggah ke YouTube 360. */
 export const projectFrame = (id: string, t: number, w: number, mode: 'flat' | '360' = 'flat') => limited(async () => {
   const project = onAir(getProject(id).project), fps = exactFps(project.canvas.fps), { list, frames } = pieces(project);
+  for (const m of unreadShake(project)) await analyzeShake(m);
   const k = Math.min(1, w / project.canvas.width);
   const target: Target = mode === '360' ? { width: even(w), height: even(w / 2), mode, draft: w <= 1000 } : { width: even(project.canvas.width * k), height: even(project.canvas.height * k), mode: 'flat', draft: Math.max(project.canvas.width, project.canvas.height) * k <= 1000 };
   if (!list.length) {
@@ -239,10 +243,11 @@ export async function savePhoto(id: string, v: FrameView): Promise<ReturnType<ty
   return exportInfo(name);
 }
 /** Satu frame menjadi gambar diam di media. Rekaman 360 menjadi panorama utuh, jadi masih bisa dilihat ke segala arah. */
-export async function freezeFrame(id: string, t: number, stab: Clip['stabilization']): Promise<string> {
+export async function freezeFrame(id: string, t: number, stab: Clip['stabilization'], look: Partial<Pick<Clip, 'steady' | 'optics'>> = {}): Promise<string> {
   const m = readyMedia(id), w = m.is360 ? Math.min(7680, m.kind === 'insv' ? 7680 : m.width) : m.width, h = m.is360 ? w / 2 : m.height;
+  if (look.steady && look.steady.mode !== 'off' && m.kind === 'video' && !m.is360 && !shakeStamp(id)) await analyzeShake(m);
   const file = join(DIR.uploads, `${slug(m.name.replace(/\.[^.]+$/, ''))}_beku_${t.toFixed(2).replace('.', '-')}_${stamp()}.jpg`);
-  writeFileSync(file, await mediaFrame(id, { t, yaw: 0, pitch: 0, roll: 0, fov: 100, lens: 0, stab, w: even(w), h: even(h), equirect: m.is360 }, true));
+  writeFileSync(file, await mediaFrame(id, { t, yaw: 0, pitch: 0, roll: 0, fov: 100, lens: 0, stab, w: even(w), h: even(h), equirect: m.is360, ...look }, true));
   return file;
 }
 export { rational };

@@ -25,14 +25,15 @@ export async function freezeFrame(seconds = FREEZE_SECONDS) {
   const at = player.time, { source } = c, view = cleanCamera(cameraAt(c.clip.camera, source));
   toast('Membekukan gambar di sini', { key: 'done', ms: 60000 });
   try {
-    const media = await mediaReady(await v2.freeze(c.media.id, { t: source, stabilization: c.clip.stabilization }));
+    const media = await mediaReady(await v2.freeze(c.media.id, { t: source, stabilization: c.clip.stabilization, ...(!c.is360 && { steady: c.clip.steady, optics: c.clip.optics }) }));
     const p = useEditor.getState().project, now = p?.id === projectId ? player.layout.find((x) => x.clip.id === c.clip.id) : undefined;
     if (!p || !now) return;
     const id = newId('clip'), cutAt = Math.min(now.end, now.start + (at - c.placed.start)), before = cutAt - now.start > 0.06, after = now.end - cutAt > 0.06;
-    const { grade, fit, scale, x, y, radius } = now.clip;
+    const { grade, color, fx, fit, scale, x, y, radius } = now.clip;
     const still: Partial<Clip> & Pick<Clip, 'mediaId' | 'in' | 'out'> = {
-      id, mediaId: media.id, in: 0, out: seconds, name: 'Gambar beku', grade, fit, scale, x, y, radius, stabilization: 'off',
-      camera: c.is360 ? [{ ...view, t: 0, ease: 'smooth' }] : [],
+      id, mediaId: media.id, in: 0, out: seconds, name: 'Gambar beku', grade, color, fx, fit, scale, x, y, radius, stabilization: 'off',
+      // Goyangan dan lensa video biasa sudah dibetulkan di gambarnya; zoom dan gesernya diteruskan supaya gambar tidak melompat.
+      camera: c.is360 || c.clip.camera.length ? [{ ...view, t: 0, ease: 'smooth' }] : [],
     };
     const ops: OpInput[] = [];
     if (before && after) ops.push({ op: 'clip.split', id: c.clip.id, at: cutAt });

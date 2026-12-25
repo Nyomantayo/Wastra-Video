@@ -7,7 +7,8 @@ import { create } from 'zustand';
 import { cameraAt, steadyAt, viewRotation, type CameraState } from '../../../shared/camera.ts';
 import { anchorAt, captionAt, censorBlock, censorsFor } from '../../../shared/layers.ts';
 import { clamp, DEG, mul, transpose, type Mat3 } from '../../../shared/math.ts';
-import type { CameraKeyframe, Censor, Clip, ColorPlus, Grade, Media, Overlay, Project, VideoOverlay } from '../../../shared/project.ts';
+import type { CameraKeyframe, Censor, Clip, ColorPlus, Grade, Media, Optics, Overlay, Project, Steady, VideoOverlay } from '../../../shared/project.ts';
+import { warpOf } from '../../../shared/warp.ts';
 import { clipsAt, duckingGain, frontAt, fronts, layoutClips, overlayState, projectDuration, speedAt, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
 import { onAir, trackGain, videoHidden } from '../../../shared/tracks.ts';
 import { getMedia } from '../state/app.ts';
@@ -289,12 +290,12 @@ class Player {
 
   // ---- gambar ----
   /** Gambar milik klip atau video kecil. src = waktu sumber yang seharusnya tampil. */
-  private content(id: string, c: Pick<Clip, 'mediaId' | 'stabilization' | 'grade'> & { stepDamping?: number; camera: readonly CameraKeyframe[]; censors?: readonly Censor[]; color?: ColorPlus }, src: number): Content {
+  private content(id: string, c: Pick<Clip, 'mediaId' | 'stabilization' | 'grade'> & { stepDamping?: number; camera: readonly CameraKeyframe[]; censors?: readonly Censor[]; color?: ColorPlus; steady?: Steady; optics?: Optics }, src: number): Content {
     const media = getMedia(c.mediaId), assets = this.assets!, slot = this.sources.get(id);
     const live = slot && slot.mediaId === c.mediaId && slot.frameTime >= 0 ? slot : null;
     const picture = media?.kind === 'image' ? assets.image(media.id, media.is360) : live;
     const marks = c.censors ?? [], table = c.color ? this.tableOf(c.color) : null;
-    if (!media?.is360) { const at = live && this.playing ? live.frameTime : src; return { picture, view: null, pan: cameraAt(c.camera, at), grade: c.grade, table, censors: marks.length && media ? censorBlock(marks, at, null, media.height / media.width) : [] }; }
+    if (!media?.is360) { const at = live && this.playing ? live.frameTime : src; return { picture, view: null, pan: cameraAt(c.camera, at), warp: media && warpOf(c, media, live ? live.frameTime : src), grade: c.grade, table, censors: marks.length && media ? censorBlock(marks, at, null, media.height / media.width) : [] }; }
     // Gyro selalu memakai waktu frame yang benar-benar tampil; kamera ikut frame saat diputar dan ikut playhead saat berhenti.
     const frame = live ? live.frameTime : src, at = this.playing ? frame : src, cam = cameraAt(c.camera, at), motion = media.hasMotion ? assets.motion(media.id) : null;
     return { picture, grade: c.grade, table, censors: marks.length ? censorBlock(marks, at, viewRotation(cam, 'off', null, 0, 1)) : [], view: { rotation: viewRotation(cam, c.stabilization, motion, frame, media.fps), steady: steadyAt(c.stabilization, c.stepDamping ?? 1, motion, frame, media.fps), fov: cam.fov, lens: cam.lens } };

@@ -12,10 +12,12 @@ import { cameraAt, type CameraState } from '../shared/camera.ts';
 import { clamp } from '../shared/math.ts';
 import { applyOps, OpError, type OpInput } from '../shared/ops.ts';
 import { AUDIO_ENHANCE, Background, CANVAS_PRESETS, CAPTION_STYLES, Clip, Grade, LOOKS, MAX_CENSOR, OVERLAY_ANIMS, TextOverlay, TRACKS, TRANSITIONS, type AudioItem, type CanvasPreset, type Censor, type Job, type Media, type Project, type Track, type TrackId } from '../shared/project.ts';
+import { slowFactor } from '../shared/derive.ts';
+import { speedKeys, SPEED_PRESETS, type SpeedPresetId } from '../shared/speed.ts';
 import { clipsAt, layoutClips, projectDuration, sourceAt, toSourceTime, toTimelineTime, type PlacedClip } from '../shared/timeline.ts';
 import { BUILTIN_FONTS } from '../shared/fonts.ts';
 import { PAUSE, planCuts, wordsOnTimeline, type MediaSpeech, type Scene } from '../shared/speech.ts';
-import { followCamera, roomToFollow, thin, typicalSize } from '../web/src/features/smart/path.ts';
+import { roomToFollow, thin, typicalSize } from '../web/src/features/smart/path.ts';
 import { beatsOnTimeline, snapCuts } from '../web/src/features/sound/beats.ts';
 import { GUIDE, INSTRUCTIONS, scenarioPrompt } from './mcp/guide.ts';
 import {
@@ -89,6 +91,8 @@ const sceneLook = {
   audioEnhance: z.enum(AUDIO_ENHANCE).optional().describe('original sound: voice = clearer speech, wind = less wind and rumble'),
   volume: z.number().min(0).max(3).optional().describe('original sound of the footage: 1 normal, 0 mute'),
   stabilization: stab.optional().describe('lock (default) = directions fixed to the world; follow = level horizon, yaw relative to where the camera heads; off = raw'),
+  steady: z.strictObject({ mode: z.enum(['off', 'smooth', 'still']).optional(), amount: z.number().min(0).max(1).optional(), crop: z.number().min(0).max(0.4).nullable().optional() }).optional().describe('normal (not 360) footage only: remove hand shake. mode smooth = like a gimbal, still = like a tripod (only for shots that stay in one place), off. amount 0-1, default 0.5. crop = largest share of the picture that may be lost at the edges; leave it out for automatic. The first use reads the clip once, which takes a few seconds'),
+  optics: z.strictObject({ barrel: z.number().min(-1).max(1).optional(), tiltX: z.number().min(-1).max(1).optional(), tiltY: z.number().min(-1).max(1).optional() }).optional().describe('normal footage and photos only: barrel above 0 straightens the bulge of a wide action camera (0.3-0.6 is typical); tiltY above 0 enlarges the top, for buildings that lean back; tiltX above 0 enlarges the right side. Edges are always filled'),
   turnFront: z.boolean().optional().describe('360 output only: true = the front of the viewer turns with the yaw of the camera keyframes, for one long walk along a winding path. Keep turns slow (under about 15 degrees per second). false (default) = the front stays where the scene opens'),
   stepDamping: z.number().min(0).max(1).optional().describe('360 footage: how much of the up-and-down sway of walking is removed, 1 (default) = most. Lower it only for footage from a vehicle or with only far scenery'),
   fit: Clip.shape.fit.unwrap().optional().describe('normal video/photos only: cover fills the canvas, contain shows everything on the background'),
@@ -490,15 +494,39 @@ export function createMcpServer(baseUrl: string): McpServer {
 
   tool('update_scene', {
     title: 'Ubah scene', kind: 'change',
-    input: { project_id: projectId, scene_id: sceneId, name: z.string().max(200).optional(), note: z.string().max(2000).optional(), in: sec.optional().describe('new source start'), out: sec.optional().describe('new source end'), transition: TransitionIn.optional(), zoom: ZoomSpec.optional(), ...sceneLook, ripple },
+    input: { project_id: projectId, scene_id: sceneId, name: z.string().max(200).optional(), note: z.string().max(2000).optional(), in: sec.optional().describe('new source start'), out: sec.optional().describe('new source end'), transition: TransitionIn.optional(), zoom: ZoomSpec.optional(), speedPreset: z.enum(Object.keys(SPEED_PRESETS) as [SpeedPresetId, ...SpeedPresetId[]]).optional().describe('ready-made speed ramp over the whole scene: hero = rush, slow at the key moment, rush; bullet = sudden very slow middle; montage = fast and slow in turns; jump, flashIn, flashOut, slowMid, slowEnd. Instead of speed or speedCurve'), ...sceneLook, ripple },
     description: 'Change one scene: trim (in/out in source seconds), name, speed or speed ramp, sound volume and cleanup, colour, effects, transition, framing, and the zoom of normal video and photos. Only the fields you give change. For the camera direction of 360 footage use set_camera; for order, splitting or removing use arrange_scene.',
   }, async (a) => {
-    const { project: p, media } = await load(a.project_id), s = findScene(p, a.scene_id), { project_id: _p, scene_id: _s, ripple: rip, filter, grade, color, zoom, ...patch } = a, m = await getMedia(s.clip.mediaId, media), mid = clamp((s.clip.in + s.clip.out) / 2, a.in ?? 0, a.out ?? Infinity);
+    const { project: p, media } = await load(a.project_id), s = findScene(p, a.scene_id), { project_id: _p, scene_id: _s, ripple: rip, filter, grade, color, zoom, speedPreset, ...patch } = a, m = await getMedia(s.clip.mediaId, media), mid = clamp((s.clip.in + s.clip.out) / 2, a.in ?? 0, a.out ?? Infinity);
+    if (m.is360 && (a.steady || a.optics)) throw new ToolError(`Scene ${s.index + 1} is 360 footage: use stabilization (lock, follow) instead of steady, and set_camera (lens) instead of optics.`);
+    if (speedPreset) { if (m.kind === 'image') throw new ToolError('A photo has no speed.'); if (a.speed !== undefined || a.speedCurve) throw new ToolError('Give speedPreset, speed or speedCurve, not several of them.'); a.speedCurve = patch.speedCurve = speedKeys({ in: a.in ?? s.clip.in, out: Math.min(a.out ?? s.clip.out, m.duration || Infinity) }, SPEED_PRESETS[speedPreset].points); }
     const change = { ...defined(patch), ...(a.speed !== undefined && !a.speedCurve ? { speedCurve: [] } : {}), ...(await gradeFor({ filter, grade, color }, m, mid, cameraAt(s.clip.camera, mid))) };
     if (zoom && m.is360) throw new ToolError(`Scene ${s.index + 1} is 360 footage; use set_camera (fov) instead of zoom.`);
     if (!Object.keys(change).length && !zoom) throw new ToolError('Nothing to change: give at least one field, e.g. out, volume or filter.');
     const from = a.in ?? s.clip.in, to = m.kind === 'image' ? a.out ?? s.clip.out : Math.min(a.out ?? s.clip.out, m.duration || Infinity), camera = zoom ? zoomKeys(zoom, from, to, { speed: a.speed ?? s.clip.speed, speedCurve: a.speedCurve ?? (a.speed === undefined ? s.clip.speedCurve : []) }) : stretchCamera(s.clip, from, to);
     return (await commit(p, media, [{ op: 'clip.update', id: s.clip.id, patch: { ...change, ...(camera ? { camera } : {}) } }], { note: `Scene ${s.index + 1} updated.${camera && !zoom ? ' Its camera move was stretched to the new length.' : ''}`, ripple: rip })).result;
+  });
+
+  tool('retime_scene', {
+    title: 'Putar mundur atau haluskan gerak lambat', kind: 'change',
+    input: { project_id: projectId, scene_id: sceneId, play: z.enum(['reverse', 'smooth', 'original']).describe('reverse = play the scene backwards; smooth = calculate in-between pictures so slow motion does not stutter (set speed or speedCurve below 1 with update_scene first); original = back to the untouched footage'), sound: z.boolean().default(false).describe('reverse: keep the original sound, also backwards'), wait_seconds: wait.default(45), job_id: z.string().optional().describe('only when an earlier call ran out of time: the job it returned') },
+    description: 'Play a scene backwards, or make its slow motion smooth. The editor renders a new file of just this part and the scene moves to it with its trim, camera, speed and censors intact; the original file stays and play "original" returns to it. Extending the scene afterwards may need the same call again. Smooth is for normal video, not 360.',
+  }, async (a, extra) => {
+    const { project: p, media } = await load(a.project_id), s = findScene(p, a.scene_id), c = s.clip, m = await getMedia(c.mediaId, media), kind = m.derived?.kind;
+    if (m.kind === 'image') throw new ToolError('A photo does not move, so its time cannot be changed.');
+    if (a.play === 'original') {
+      if (!m.derived) throw new ToolError(`Scene ${s.index + 1} already uses the original footage.`);
+      return (await commit(p, media, [{ op: 'clip.source', id: c.id, mediaId: (await getMedia(m.derived.from, media)).id }], { note: `Scene ${s.index + 1} uses the original footage again.` })).result;
+    }
+    if (kind) throw new ToolError(`Scene ${s.index + 1} already plays ${kind === 'reverse' ? 'backwards' : 'with smooth slow motion'}. Call with play "original" first.`);
+    const factor = slowFactor(c, m.fps, p.canvas.fps);
+    if (a.play === 'smooth' && m.is360) throw new ToolError('Smooth slow motion is not available for 360 footage.');
+    if (a.play === 'smooth' && factor < 2) throw new ToolError(`Scene ${s.index + 1} already has enough pictures for its speed. Slow it down first with update_scene, e.g. {"speed":0.5}.`);
+    const job = a.job_id ? await findJob(a.job_id) : await api.json<Job>('POST', `/api/media/${m.id}/derive`, { kind: a.play, start: c.in, end: c.out, ...(a.play === 'smooth' ? { factor } : { sound: a.sound }) });
+    const r = await analysis<{ mediaId: string }>(job, a.wait_seconds, extra);
+    if (!r) return later(job, 'retime_scene');
+    const fresh = await allMedia(), made = await getMedia(r.mediaId, fresh);
+    return (await commit(p, fresh, [{ op: 'clip.source', id: c.id, mediaId: made.id }], { note: a.play === 'reverse' ? `Scene ${s.index + 1} now plays backwards. Its in/out are SOURCE times of the new file ${made.id}.` : `The slow motion of scene ${s.index + 1} now has ${factor} pictures for every original one. Its in/out are SOURCE times of the new file ${made.id}.` })).result;
   });
 
   tool('arrange_scene', {
@@ -740,7 +768,7 @@ export function createMcpServer(baseUrl: string): McpServer {
     if (a.use === 'none') return say(path, { from: r2(a0.t), to: r2(z0.t), path: thin(keys, 0.5).slice(0, 200), lost: gaps });
     let ops: OpInput[], note: string;
     if (a.use === 'camera') {
-      const now = cameraAt(c.camera, a.t), room = roomToFollow(c, m, p.canvas.width, p.canvas.height), camera = followCamera(keys, m.is360 ? { ...now, roll: 0, ...(a.fov ? { fov: a.fov, lens: 0 } : {}) } : a.fov ? { ...now, fov: Math.min(100, a.fov) } : room.view(now), ({ calm: 'santai', normal: 'normal', tight: 'rapat' } as const)[a.feel]);
+      const now = cameraAt(c.camera, a.t), room = roomToFollow(c, m, p.canvas.width, p.canvas.height), camera = room.camera(keys, m.is360 ? { ...now, roll: 0, ...(a.fov ? { fov: a.fov, lens: 0 } : {}) } : a.fov ? { ...now, fov: Math.min(100, a.fov) } : room.view(now), ({ calm: 'santai', normal: 'normal', tight: 'rapat' } as const)[a.feel]);
       ops = [{ op: 'clip.update', id: c.id, patch: { ...room.patch, camera } }]; note = camera.length > 1 ? `The camera of scene ${s.index + 1} follows it with ${camera.length} smooth keyframes.` : `It hardly moves, so the camera of scene ${s.index + 1} simply points at it.`;
     } else if (a.use === 'censor') {
       const whole = a0.t <= c.in + 0.2 && z0.t >= c.out - 0.2, size = r2(clamp(typicalSize(keys.map((k) => k.size)) * 1.2, 0.5, 120)), censor = { id: newId('sen'), name: a.name ?? 'Objek yang diikuti', shape: a.shape, size, from: whole ? null : a0.t, to: whole ? null : z0.t, keys: thin(keys, 0.25).slice(0, 5000) };

@@ -4,6 +4,7 @@ import { clipBox, flatView } from '../../../shared/layers.ts';
 import { Fx, TRANSITIONS, VIEW_PRESETS, type Clip, type Media, type ViewPreset } from '../../../shared/project.ts';
 import { layoutClips } from '../../../shared/timeline.ts';
 import { player } from '../engine/player.ts';
+import { OpticsSection, SteadySection } from '../features/motion/SteadySection.tsx';
 import { addVideoOverlay, duplicateSelection, removeSelection, splitAtPlayhead, useCurrentClip } from '../lib/actions.ts';
 import { keyText } from '../lib/keymap.ts';
 import { cameraMode, keyNear, setCameraOps } from '../lib/camera-edit.ts';
@@ -38,6 +39,8 @@ export function ClipInspector({ clip, focus }: { clip: Clip; focus: NonNullable<
       {image
         ? <Section title="Durasi" aside={clock(placed.duration)}><Slider label="Tampil selama" value={clip.out - clip.in} min={0.5} max={30} step={0.1} digits={1} unit=" dtk" onChange={(v, final) => set({ out: clip.in + v, speed: 1, speedCurve: [] }, final)} /></Section>
         : <SpeedSection p={placed} media={media} />}
+      {media && !media.is360 && !image && <SteadySection clip={clip} media={media} />}
+      {media && !media.is360 && <OpticsSection clip={clip} />}
       <ColorSection clip={clip} />
       <ColorPlusSection clip={clip} />
       <FxSection clip={clip} />

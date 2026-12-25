@@ -99,6 +99,7 @@ export class FakeEditor {
       case 'GET sfx': return [{ id: 'whoosh', name: 'Whoosh', category: 'transisi', duration: 0.6 }];
       case 'POST sfx/use': { const m = media({ id: `med_${p[1]}`, kind: 'audio', name: 'Whoosh', duration: 0.6 }); this.media.set(m.id, m); return m; }
       case 'POST projects/undo': case 'POST projects/redo': { const { e, out } = this.view(p[1]!), dir = p[2] as 'undo' | 'redo', to = e[dir].pop(); if (!to) throw Object.assign(new Error(`Tidak ada yang bisa di-${dir}`), { status: 409 }); e[dir === 'undo' ? 'redo' : 'undo'].push(e.project); e.project = to; return out(); }
+      case 'POST media/derive': { const from = this.media.get(p[1]!)!, m = media({ id: `med_${body.kind}`, kind: 'video', is360: from.is360, duration: (body.end - body.start) * (body.factor ?? 1), derived: { from: from.id, kind: body.kind, start: body.start, end: body.end, factor: body.factor ?? 1 } }); this.media.set(m.id, m); return analyzed({ mediaId: m.id }); }
       case 'POST projects/export': return job('export', 'Ekspor');
       case 'POST convert': return job('convert', body.format);
       case 'GET jobs': for (const j of this.jobs) if (j.status === 'running') { j.progress += j.type === 'analyze' ? (this.slow ? 0 : 1) : 0.35; if (j.progress >= 1) Object.assign(j, { status: 'done', progress: 1, output: j.type === 'analyze' ? undefined : { file: 'a.mp4', path: 'C:\\hasil\\a.mp4', url: '/api/exports/a.mp4', size: 5e6 } }); } return this.jobs;

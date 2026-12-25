@@ -171,15 +171,31 @@ uniform sampler2D img;
 uniform vec4 view;
 uniform vec2 turn;
 uniform vec3 under;
+/* pembengkokan: warp = aktif, perbesaran, perspektif x dan y; bulge = lengkung lensa; hold = goyangan; sweep = putaran per baris dan panjang fokus */
+uniform vec4 warp;
+uniform float bulge;
+uniform mat3 hold;
+uniform vec4 sweep;
 ${GRADE}
 ${TABLE}
 ${FRAME}
 ${CENSOR}
+/* sama dengan bend() di shared/warp.ts dan reframe.cl */
+vec2 bend(vec2 v) {
+  vec2 q = v * (warp.y / (1.0 + warp.z * v.x + warp.w * v.y));
+  q *= 2.0 / (1.0 + sqrt(max(1.0e-3, 1.0 + 4.0 * bulge * dot(q, q))));
+  vec3 p = hold * vec3(q, 1.0);
+  p /= p.z;
+  vec3 u = vec3(p.xy / sweep.w, 1.0);
+  u += cross(p.y * sweep.xyz, u);
+  return sweep.w * u.xy / u.z;
+}
 /* bagian tembus pandang (logo PNG) diisi warna latar, sama dengan ekspor */
 vec3 solid(vec4 c) { return mix(under, c.rgb, c.a); }
 void main() {
   vec2 size = vec2(textureSize(img, 0)), unit = vec2(1.0, size.y / size.x), q = (uv - 0.5) * view.xy;
   q = vec2(turn.x * q.x - turn.y * q.y, turn.y * q.x + turn.x * q.y) + view.zw;
+  if (warp.x > 0.5) q = bend(q);
   vec3 sum = vec3(0.0), mid = vec3(q, 1.0), probe = mid;
   if (censor(probe, vec2(0.5), true)) {
     for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {

@@ -111,8 +111,8 @@ const inside = (r: Tracked, c: Clip) => {
 };
 
 /** Kamera mengikuti objek dengan beberapa keyframe halus; zoom dan kemiringan tetap seperti yang sedang terlihat. */
-export function cameraOps(c: Clip, keys: readonly TrackKey[], at: number, feel: Feel, keepBefore: number | null, room: ReturnType<typeof roomToFollow> = { patch: {}, view: (v) => v }): { ops: OpInput[]; camera: CameraKeyframe[] } {
-  const view = room.view(cleanCamera(cameraAt(c.camera, at))), camera = followCamera(keys, view, feel);
+export function cameraOps(c: Clip, keys: readonly TrackKey[], at: number, feel: Feel, keepBefore: number | null, room: ReturnType<typeof roomToFollow> = { patch: {}, view: (v) => v, camera: followCamera }): { ops: OpInput[]; camera: CameraKeyframe[] } {
+  const view = room.view(cleanCamera(cameraAt(c.camera, at))), camera = room.camera(keys, view, feel);
   if (keepBefore === null) return { camera, ops: [{ op: 'clip.update', id: c.id, patch: { ...room.patch, camera } }] };
   // Melacak dari tengah klip: bagian sebelumnya tidak berubah, lalu kamera berpindah halus ke objek.
   const hold: CameraKeyframe = { ...cleanCamera(cameraAt(c.camera, keepBefore)), t: Math.max(c.in, keepBefore - 0.6), ease: 'ease' };

@@ -1,6 +1,9 @@
 /** Cache gambar dan data gyro untuk preview. */
 import { MOTION_STRIDE } from '../../../shared/camera.ts';
 import { parseCube, type Lut } from '../../../shared/color.ts';
+import { steadyValid } from '../../../shared/steady.ts';
+import { provideShake } from '../../../shared/warp.ts';
+import { getMedia } from '../state/app.ts';
 import { mediaUrl } from '../lib/api.ts';
 import { createTexture } from './gl.ts';
 import type { Picture } from './renderer.ts';
@@ -11,12 +14,28 @@ export class Assets {
   private gl: WebGL2RenderingContext;
   private images = new Map<string, ImageAsset>();
   private motions = new Map<string, Float32Array | null>();
+  private shakes = new Map<string, Float32Array | null>();
   private luts = new Map<string, Lut | null>();
   private onLoad: () => void;
 
   constructor(gl: WebGL2RenderingContext, onLoad: () => void) {
     this.gl = gl;
     this.onLoad = onLoad;
+    provideShake((id) => this.shake(id));
+  }
+
+  /** Goyangan rekaman biasa; null selama belum dimuat atau belum dibaca server. */
+  private shake(mediaId: string): Float32Array | null {
+    const d = this.shakes.get(mediaId);
+    if (d !== undefined) return d;
+    // Belum dibaca: jangan dicatat, supaya langsung dimuat begitu medianya memberi tahu datanya sudah ada.
+    if (!getMedia(mediaId)?.hasShake) return null;
+    this.shakes.set(mediaId, null);
+    void fetch(mediaUrl.steady(mediaId))
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .then((b) => { const x = b && new Float32Array(b); if (steadyValid(x)) { this.shakes.set(mediaId, x); this.onLoad(); } })
+      .catch(() => { this.shakes.delete(mediaId); });
+    return null;
   }
 
   /** wrap = foto 360: tepi kiri dan kanannya menyambung */
