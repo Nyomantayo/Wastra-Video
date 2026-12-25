@@ -619,7 +619,7 @@ export function createMcpServer(baseUrl: string): McpServer {
   const itemChanges = z.strictObject({
     text: textBody, mediaId, name: z.string().max(200), start: sec.describe('TIMELINE time'), duration: z.number().min(0.05).max(36000), x: z.number().min(-0.5).max(1.5), y: z.number().min(-0.5).max(1.5), opacity: z.number().min(0).max(1),
     animIn: z.enum(OVERLAY_ANIMS), animOut: z.enum(OVERLAY_ANIMS), font: z.string().max(100).describe('see add_text'), size: z.number().min(0.01).max(0.5), bold: z.boolean(), italic: z.boolean(), color: z.string(), align: z.enum(['left', 'center', 'right']), maxWidth: z.number().min(0.1).max(1),
-    boxColor: z.string().nullable(), boxOpacity: z.number().min(0).max(1), outline: z.string().nullable(), shadow: z.boolean(), width: z.number().min(0.02).max(2), radius: z.number().min(0).max(0.5),
+    boxColor: z.string().nullable(), boxOpacity: z.number().min(0).max(1), outline: z.string().nullable(), shadow: z.boolean(), width: z.number().min(0.02).max(2), radius: z.number().min(0).max(0.5), softness: z.number().min(0).max(1).describe('small video: edges fade inward, 0 = crisp, 1 = from the centre'),
     in: sec, volume: z.number().min(0).max(3), fadeIn: z.number().min(0).max(30), fadeOut: z.number().min(0).max(30), loop: z.boolean(), enhance: z.enum(AUDIO_ENHANCE),
     rotation: z.number().min(-360).max(360), pin: pin.nullable().describe('new direction in the 360 world, null = back to a fixed place on the screen'), speed: z.number().min(0.1).max(16), aspect: z.number().min(0.2).max(5),
     border: z.strictObject({ color: z.string(), width: z.number().min(0).max(0.1) }).nullable(), camera: PlainCamera.describe('small video from 360 footage; fields as in set_camera'), green_screen: greenScreen, ...bare(motionInput),
@@ -627,7 +627,7 @@ export function createMcpServer(baseUrl: string): McpServer {
   const ALL = ['start', 'duration', 'x', 'y', 'opacity', 'rotation', 'animIn', 'animOut', 'pin', 'motion', 'keys'];
   const FIELDS = {
     text: ['text', ...ALL, 'font', 'size', 'bold', 'italic', 'color', 'align', 'maxWidth', 'boxColor', 'boxOpacity', 'outline', 'shadow'],
-    image: ['mediaId', ...ALL, 'width', 'radius'], video: ['mediaId', ...ALL, 'width', 'radius', 'aspect', 'border', 'in', 'speed', 'volume', 'camera', 'green_screen'], audio: ['name', 'start', 'duration', 'in', 'volume', 'fadeIn', 'fadeOut', 'loop', 'enhance'],
+    image: ['mediaId', ...ALL, 'width', 'radius'], video: ['mediaId', ...ALL, 'width', 'radius', 'softness', 'aspect', 'border', 'in', 'speed', 'volume', 'camera', 'green_screen'], audio: ['name', 'start', 'duration', 'in', 'volume', 'fadeIn', 'fadeOut', 'loop', 'enhance'],
   };
   tool('update_item', {
     title: 'Ubah teks/gambar/audio', kind: 'change', input: { project_id: projectId, item_id: z.string().min(1).describe('ovl_... or aud_... id from get_project'), changes: itemChanges.describe('only the fields to change') },

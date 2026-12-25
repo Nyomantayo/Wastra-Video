@@ -22,6 +22,7 @@
 #define L_TAN   19   /* tan(setengah lebar layar) */
 #define L_COS   20   /* putaran lapisan terhadap titik tengahnya */
 #define L_SIN   21
+#define L_SOFT  22   /* lebar tepi yang memudar ke dalam, piksel layar (video kecil) */
 
 __constant sampler_t LIN = CLK_NORMALIZED_COORDS_TRUE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_LINEAR;
 __constant sampler_t NEAR = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
@@ -75,7 +76,7 @@ __kernel void compose_video(__write_only image2d_t dst, unsigned int index, __re
     float radius = prm(par, L_RADIUS), border = prm(par, L_BORDER);
     float2 e = fabs(q - 0.5f * size) - 0.5f * size + radius;
     float d = length(max(e, 0.0f)) + min(max(e.x, e.y), 0.0f) - radius;
-    float a = clamp(0.5f - d, 0.0f, 1.0f) * alpha;
+    float soft = prm(par, L_SOFT), a = (soft > 1.0f ? smoothstep(0.0f, soft, -d) : clamp(0.5f - d, 0.0f, 1.0f)) * alpha;
     float4 c = read_imagef(img, LIN, q / size);
     if (border > 0.0f) {
         float4 line = luma ? (float4)(prm(par, L_COLOR)) : (float4)(prm(par, L_COLOR + 1), prm(par, L_COLOR + 2), 0.0f, 1.0f);

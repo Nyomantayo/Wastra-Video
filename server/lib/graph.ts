@@ -73,7 +73,7 @@ export function retime(clip: Clip, srcFps: number, f0: number, seconds: number):
   };
 }
 
-interface LayerState { alpha: number; x: number; y: number; width: number; height: number; radius: number; border: number; color: [number, number, number]; turn?: number; yaw?: number; pitch?: number }
+interface LayerState { alpha: number; x: number; y: number; width: number; height: number; radius: number; border: number; color: [number, number, number]; soft?: number; turn?: number; yaw?: number; pitch?: number }
 type Row = (out: Float32Array, frame: number, row: number, rows: number, j: number) => void;
 
 export class Graph {
@@ -323,12 +323,12 @@ export class Graph {
     for (const o of shown) {
       // Yang diperbesar lewat titik gerak digambar sebesar ukuran terbesarnya supaya tetap tajam.
       const top = Math.min(4, Math.max(1, ...o.keys.map((k) => k.scale)));
-      let x: number, y: number, width: number, height: number, kernel: string, inputs: string[], border = 0, color: [number, number, number] = [0, 0, 0], radius = 0;
+      let x: number, y: number, width: number, height: number, kernel: string, inputs: string[], border = 0, color: [number, number, number] = [0, 0, 0], radius = 0, soft = 0;
       if (o.type === 'video') {
         const m = findMedia(o.mediaId);
         if (!m || m.status !== 'ready') throw new UserError(`Video kecil "${m?.name ?? o.mediaId}" belum siap`);
         width = o.width * vw; height = width / o.aspect; x = o.x * vw - width / 2; y = o.y * vh - height / 2;
-        radius = o.radius * Math.min(width, height); border = (o.border?.width ?? 0) * Math.min(width, height); color = yuv(o.border?.color ?? '#ffffff');
+        radius = o.radius * Math.min(width, height); soft = (o.softness * Math.min(width, height)) / 2; border = (o.border?.width ?? 0) * Math.min(width, height); color = yuv(o.border?.color ?? '#ffffff');
         const clip: Clip = {
           ...Clip.parse({ id: o.id, mediaId: o.mediaId, in: o.in, out: Math.min(m.duration, o.in + o.duration * o.speed), speed: o.speed, camera: o.camera, stabilization: o.stabilization, grade: o.grade }),
           censors: censorsFor(project.clips, o.mediaId),
@@ -347,7 +347,7 @@ export class Graph {
       }
       cur = this.layer(cur, kernel, inputs, (t) => {
         const s = overlayState(o, t), k = s.scale;
-        const box = { x: x + (width * (1 - k)) / 2 + s.dx * vh + (s.pose.x - o.x) * vw, y: y + (height * (1 - k)) / 2 + s.dy * vh + (s.pose.y - o.y) * vh, width: width * k, height: height * k, radius: radius * k, border: border * k, color, turn: s.pose.rotation };
+        const box = { x: x + (width * (1 - k)) / 2 + s.dx * vh + (s.pose.x - o.x) * vw, y: y + (height * (1 - k)) / 2 + s.dy * vh + (s.pose.y - o.y) * vh, width: width * k, height: height * k, radius: radius * k, border: border * k, color, soft: soft * k, turn: s.pose.rotation };
         if (!o.anchor || !s.visible) return { alpha: s.alpha, ...box };
         if (pano) {
           const at = anchorAt(o, layout, t);
@@ -393,7 +393,7 @@ export class Graph {
       writeRow(out, frame, row, rows, [
         v.pano ? 1 : 0, s.alpha, s.x, s.y, s.width, s.height, v.vw, v.vh, s.radius, s.border, ...s.color,
         Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch), Math.cos(yaw), 0, -Math.sin(yaw), Math.tan((PANO_SCREEN / 2) * DEG),
-        Math.cos((s.turn ?? 0) * DEG), Math.sin((s.turn ?? 0) * DEG),
+        Math.cos((s.turn ?? 0) * DEG), Math.sin((s.turn ?? 0) * DEG), s.soft ?? 0,
       ]);
     });
     const o = this.label('lay');

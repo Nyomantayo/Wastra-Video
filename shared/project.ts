@@ -187,6 +187,7 @@ export const VideoOverlay = z.object({
   aspect: num(0.2, 5).default(16 / 9).describe('perbandingan lebar : tinggi bingkai'),
   radius: num(0, 0.5).default(0.08).describe('0.5 = lingkaran bila aspect 1'),
   border: z.object({ color: Color, width: num(0, 0.1) }).nullable().default(null),
+  softness: num(0, 1).default(0).describe('tepi memudar ke dalam: 0 = tegas, 1 = memudar sejak titik tengah. Tidak berlaku bersama layar hijau'),
   volume: num(0, 3).default(0),
   stabilization: z.enum(['lock', 'follow', 'off']).default('lock'),
   camera: z.array(CameraKeyframe).default([]).describe('media 360: arah pandang; video biasa: zoom dan geser'),
