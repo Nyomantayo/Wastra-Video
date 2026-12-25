@@ -5,16 +5,17 @@
  */
 import { create } from 'zustand';
 import { cameraAt, viewRotation, type CameraState } from '../../../shared/camera.ts';
-import { censorBlock, censorsFor } from '../../../shared/layers.ts';
-import { clamp, DEG } from '../../../shared/math.ts';
-import type { CameraKeyframe, Censor, Clip, ColorPlus, Grade, Media, Project, VideoOverlay } from '../../../shared/project.ts';
-import { clipsAt, duckingGain, layoutClips, projectDuration, speedAt, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
+import { anchorAt, captionAt, censorBlock, censorsFor } from '../../../shared/layers.ts';
+import { clamp, DEG, mul, transpose, type Mat3 } from '../../../shared/math.ts';
+import type { CameraKeyframe, Censor, Clip, ColorPlus, Grade, Media, Overlay, Project, VideoOverlay } from '../../../shared/project.ts';
+import { clipsAt, duckingGain, fronts, layoutClips, overlayState, projectDuration, speedAt, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
 import { getMedia } from '../state/app.ts';
+import type { Look } from '../viewer/sphere.ts';
 import { Assets } from './assets.ts';
 import { follow } from './follow.ts';
 import { clipGain, Mixer } from './mixer.ts';
 import { drawOverlays, type Box } from './overlays.ts';
-import { Renderer, type Content, type Scene } from './renderer.ts';
+import { boardSize, Renderer, type Board, type Content, type Scene } from './renderer.ts';
 import { MAX_SLOTS, VideoPool, type VideoSlot } from './video-pool.ts';
 
 export const usePlayback = create<{ playing: boolean; time: number; buffering: boolean; failed: boolean }>(() => ({ playing: false, time: 0, buffering: false, failed: false }));
@@ -23,6 +24,9 @@ const PRELOAD_SECONDS = 4;
 /** Satu video yang harus siap saat ini; id = id klip atau id overlay. */
 interface Need { id: string; media: Media; src: number; speed: number; gain: number; waiting: boolean }
 const playable = (mediaId: string) => { const m = getMedia(mediaId); return m && m.kind !== 'image' && m.status === 'ready' ? m : null; };
+
+/** Dari arah pandang penonton ke arah layar datar yang menghadap yaw, pitch. */
+const boardRotation = (l: Look, yaw: number, pitch: number): Mat3 => mul(transpose(viewRotation({ yaw, pitch, roll: 0 }, 'off', null, 0, 1)), viewRotation({ yaw: l.yaw, pitch: l.pitch, roll: 0 }, 'off', null, 0, 1));
 
 class Player {
   readonly mixer = new Mixer();
@@ -37,6 +41,8 @@ class Player {
   editing: string | null = null;
   /** dipakai perekam suara supaya jam tetap jalan walau tab tersembunyi */
   keepAlive = false;
+  /** mode penonton: pandangan bebas terhadap arah depan video 360; null = kamera klip seperti biasa */
+  look: Look | null = null;
 
   private renderer: Renderer | null = null;
   private pool: VideoPool | null = null;
@@ -44,6 +50,8 @@ class Player {
   private overlayCtx: CanvasRenderingContext2D | null = null;
   private minimap: CanvasRenderingContext2D | null = null;
   private minimapAt = 0;
+  private boardCtx: CanvasRenderingContext2D | null = null;
+  private fronts = new Map<string, number>();
   private raf = 0;
   private last = 0;
   private dirty = true;
@@ -87,6 +95,7 @@ class Player {
     this.project = null;
     this.layout = [];
     this.time = 0;
+    this.look = null;
     usePlayback.setState({ playing: false, time: 0, buffering: false, failed: false });
   }
   private onVisibility = () => { if (document.hidden && this.playing && !this.keepAlive) this.pause(); };
@@ -99,6 +108,7 @@ class Player {
   setProject(p: Project | null) {
     this.project = p;
     this.layout = p ? layoutClips(p.clips) : [];
+    this.fronts = fronts(p?.clips ?? []);
     this.duration = p ? projectDuration(p) : 0;
     if (this.time > this.duration) this.seek(this.duration);
     this.dirty = true;
@@ -159,6 +169,8 @@ class Player {
     this.peekTime = t === null ? null : clamp(t, 0, this.duration);
     this.dirty = true;
   }
+  setLook(l: Look | null) { this.look = l; this.dirty = true; }
+  frontOf(clipId: string) { return this.fronts.get(clipId) ?? 0; }
   get peeking() { return this.peekTime !== null; }
   /** Sisi terpanjang kanvas preview dalam piksel. */
   get longSide() { const c = this.overlayCtx?.canvas; return c ? Math.max(c.width, c.height) : 0; }
@@ -269,11 +281,38 @@ class Player {
   }
   private tableOf(c: ColorPlus) { return this.renderer!.table(c, c.lut ? this.assets!.lut(c.lut.name) : null); }
   private sceneFor(p: PlacedClip, t: number): Scene {
-    const { clip } = p, { canvas } = this.project!, bg = canvas.background;
+    const { canvas } = this.project!, bg = canvas.background, { look } = this, is360 = !!getMedia(p.clip.mediaId)?.is360, clip = look ? this.seen(p.clip, look, is360) : p.clip;
     return {
+      wall: look && !is360 ? { rot: boardRotation(look, 0, 0), fov: look.fov } : null,
       ...this.content(clip.id, clip, toSourceTime(p, t)), clip, since: Math.max(0, t - p.start), frame: Math.max(0, Math.floor((t - p.start) * canvas.fps + 0.001)), size: getMedia(clip.mediaId) ?? { is360: false, width: 16, height: 9 },
       under: bg.type === 'color' ? bg.color : '#000000', background: bg, backgroundPicture: bg.type === 'image' ? this.assets!.image(bg.mediaId) : null, canvasWidth: canvas.width, blurBase: 8 / Math.min(canvas.width, canvas.height),
     };
+  }
+  /** Klip seperti pada hasil 360: tanpa bingkai dan gerakan kamera, dilihat ke arah penonton. Video biasa tampil utuh di layar depan. */
+  private seen(c: Clip, l: Look, is360: boolean): Clip {
+    if (!is360) return { ...c, fit: 'contain' };
+    return { ...c, scale: 1, x: 0, y: 0, radius: 0, fx: { ...c.fx, shake: 0 }, camera: [{ t: 0, yaw: this.frontOf(c.id) + l.yaw, pitch: l.pitch, roll: 0, fov: l.fov, lens: 0, ease: 'linear' }] };
+  }
+  /** Teks dan gambar untuk mode penonton: berdiri di layar depan, atau di arah jangkarnya. Urutannya sama dengan ekspor. */
+  private boards(l: Look, t: number, shown: number): Board[] {
+    const project = this.project!, renderer = this.renderer!, ctx = (this.boardCtx ??= document.createElement('canvas').getContext('2d')!), [w, h] = boardSize(renderer.canvas.width);
+    if (ctx.canvas.width !== w) { ctx.canvas.width = w; ctx.canvas.height = h; }
+    const groups: { yaw: number; pitch: number; pinned: boolean; items: Overlay[] }[] = [];
+    for (const o of project.overlays) {
+      if (!overlayState(o, t).visible) continue;
+      const at = o.anchor && anchorAt(o, this.layout, shown), last = groups.at(-1);
+      if (o.anchor && !at) continue;
+      if (at) groups.push({ yaw: at.yaw - this.frontOf(at.clip.id), pitch: at.pitch, pinned: true, items: [{ ...o, anchor: null }] });
+      else if (last && !last.pinned) last.items.push(o);
+      else groups.push({ yaw: 0, pitch: 0, pinned: false, items: [o] });
+    }
+    const said = !!captionAt(project.captions, t);
+    if (said && groups.at(-1)?.pinned !== false) groups.push({ yaw: 0, pitch: 0, pinned: false, items: [] });
+    return groups.map((g, i) => {
+      const captions = said && i === groups.length - 1 ? project.captions : { ...project.captions, visible: false };
+      drawOverlays(ctx, { ...project, overlays: g.items, captions }, t, { assets: this.assets!, inset: this.inset, layout: this.layout, shown, editing: null });
+      return { tex: renderer.upload(i, ctx.canvas), rot: boardRotation(l, g.yaw, g.pitch) };
+    });
   }
   /** Video kecil digambar di kanvas WebGL lalu disalin, supaya urutan tumpukannya dengan teks dan gambar tetap benar. */
   private inset = (o: VideoOverlay, w: number, h: number, t: number): HTMLCanvasElement | null => {
@@ -291,8 +330,12 @@ class Player {
     if (this.minimap && to && (!this.playing || now - this.minimapAt > 160 || force)) this.drawMinimap(to, now);
     // Jangkar mengikuti frame yang tampil supaya tidak tertinggal dari gambarnya.
     const slot = to && this.sources.get(to.clip.id), shown = this.playing && to && slot && slot.frameTime >= 0 ? toTimelineTime(to, slot.frameTime) : t;
-    this.boxes = drawOverlays(overlayCtx, project, t, { assets: this.assets, inset: this.inset, layout: this.layout, shown, editing: this.playing ? null : this.editing });
-    renderer.draw(from ? this.sceneFor(from, t) : null, to ? this.sceneFor(to, t) : null, mix);
+    const { look } = this;
+    if (look) { overlayCtx.clearRect(0, 0, overlayCtx.canvas.width, overlayCtx.canvas.height); this.boxes = new Map(); }
+    else this.boxes = drawOverlays(overlayCtx, project, t, { assets: this.assets, inset: this.inset, layout: this.layout, shown, editing: this.playing ? null : this.editing });
+    // Video kecil memakai kanvas utama sebagai tempat menggambar, jadi semua layar disiapkan sebelum frame utama.
+    const boards = look ? this.boards(look, t, shown) : [];
+    renderer.draw(from ? this.sceneFor(from, t) : null, to ? this.sceneFor(to, t) : null, mix, boards, look?.fov);
     for (const fn of this.frameListeners) fn();
   }
 

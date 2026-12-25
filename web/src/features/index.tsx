@@ -1,6 +1,8 @@
 /** Pintu masuk fitur v2: panel kiri, dialog, dan tombol di bilah atas. */
 import { Captions, RectangleVertical, Rotate3d, Sparkles, SquarePlay, Volume2, type LucideIcon } from 'lucide-react';
 import type { ComponentType } from 'react';
+import { player } from '../engine/player.ts';
+import { startLook, stopLook } from '../preview/audience.ts';
 import { useApp } from '../state/app.ts';
 import { useEditor } from '../state/editor.ts';
 import { setUi, useUi } from '../state/ui.ts';
@@ -34,11 +36,11 @@ export function FeatureDialogs() {
 
 /** Tombol di bilah atas; pekerjaan analisis yang sedang berjalan juga terlihat di sini. */
 export function FeatureBar() {
-  const empty = useEditor((s) => !s.project!.clips.length), is360 = useEditor((s) => s.project!.output === '360'), job = useApp((s) => s.jobs.find((j) => j.type === 'analyze' && j.status === 'running'));
+  const empty = useEditor((s) => !s.project!.clips.length), is360 = useEditor((s) => s.project!.output === '360'), looking = useUi((s) => s.looking), job = useApp((s) => s.jobs.find((j) => j.type === 'analyze' && j.status === 'running'));
   return (
     <>
       {job && <span className="analyze-chip" title={job.title}><Spinner /><span className="ellipsis">{job.title}</span><span className="num">{Math.round(job.progress * 100)}%</span></span>}
-      {is360 && <Button tone="ghost" icon={Rotate3d} disabled={empty} data-tip="Lihat seperti penonton YouTube: pandangan bisa diputar" onClick={() => setUi({ dialog: 'viewer' })}>Coba 360</Button>}
+      {is360 && <Button tone="ghost" icon={Rotate3d} disabled={empty} aria-pressed={looking} data-tip={looking ? 'Kembali mengedit' : 'Putar videonya sambil menoleh ke segala arah, seperti di YouTube'} onClick={() => { if (looking) { stopLook(); return; } startLook(); player.play(); }}>Coba 360</Button>}
       <Button tone="ghost" icon={RectangleVertical} disabled={empty} data-tip="Salin menjadi video tegak 9:16" onClick={() => setUi({ dialog: 'shorts' })}>Versi Shorts</Button>
       <Button icon={SquarePlay} disabled={empty} data-tip="Sampul, judul, deskripsi, lalu ekspor" onClick={() => setUi({ dialog: 'youtube' })}>YouTube</Button>
     </>
