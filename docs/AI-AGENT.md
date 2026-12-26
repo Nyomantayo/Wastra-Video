@@ -36,7 +36,19 @@ Ada juga perintah siap pakai: ketik `/` lalu cari `edit_skenario`, dan isi skena
 
 ### Claude Desktop
 
-Buka **Settings > Developer > Edit Config**, lalu tambahkan bagian `wastra-video` ini ke `claude_desktop_config.json`:
+Cukup sekali, tanpa mengedit file pengaturan:
+
+1. Di Claude Desktop, buka **Settings > Desktop app**, lalu klik **Manage** di sebelah **Extensions**. Di versi lama: **Settings > Extensions**.
+2. Klik **Advanced settings**, lalu **Install extension**.
+3. Pilih file **`Wastra-Video.mcpb`** di folder aplikasi ini, lalu klik **Install**. Kalau filenya tidak ada, [unduh dari GitHub](https://github.com/Nyomantayo/Wastra-Video/raw/main/Wastra-Video.mcpb).
+
+Setelah itu, nyalakan editor dengan `start.bat`, buka obrolan baru di Claude Desktop, dan tulis permintaanmu. Claude meminta izin setiap kali memakai alat baru; setujui kalau sesuai dengan permintaanmu.
+
+Untuk menyalakan atau mematikan Wastra Video, klik **+ > Plugins > Connectors**. Di menu yang sama, pilih **Tool access > Load tools when needed** supaya daftar alatnya tidak memakai kuota di obrolan lain.
+
+Untuk pengembang: file itu dibuat dengan `npm run claude`.
+
+**Cara manual**, kalau ekstensi tidak bisa dipasang: tutup Claude Desktop sepenuhnya, buka `%APPDATA%\Claude\claude_desktop_config.json` dengan Notepad, lalu tambahkan bagian `wastra-video` ini:
 
 ```json
 {
@@ -49,7 +61,7 @@ Buka **Settings > Developer > Edit Config**, lalu tambahkan bagian `wastra-video
 }
 ```
 
-Kalau file itu sudah berisi server lain, tambahkan hanya bagian `"wastra-video": { ... }` di dalam `mcpServers`. Tutup Claude Desktop sepenuhnya, lalu buka lagi. Ganti `C:/folder-kamu/wastra-video` dengan alamat folder aplikasi di komputermu. Kalau Node.js terpasang di tempat lain, ganti juga alamatnya (cek dengan `where node`; perlu versi 22.18 atau lebih baru). Editor tetap harus menyala (`start.bat`).
+Kalau file itu sudah berisi server lain, tambahkan hanya bagian `"wastra-video": { ... }` di dalam `mcpServers`. Simpan, lalu buka lagi Claude Desktop. Ganti `C:/folder-kamu/wastra-video` dengan alamat folder aplikasi di komputermu. Kalau Node.js terpasang di tempat lain, ganti juga alamatnya (cek dengan `where node`; perlu versi 22.18 atau lebih baru). Editor tetap harus menyala (`start.bat`).
 
 ### Agent atau program lain
 

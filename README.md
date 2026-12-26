@@ -195,7 +195,7 @@ RAM figures do not include Windows or the editor window.
 | **YouTube** | Thumbnail, title, description, chapters, and a checklist before exporting; turn a video into Shorts |
 | **Safety net** | Automatic versions, undo, finding moved files, and packing a project with its footage into one file |
 | **Storage** | Keep projects, media, and exports on any drive, and move them later from inside the app |
-| **AI agents** | Claude and other agents can edit the same project through [MCP](docs/AI-AGENT.md) |
+| **AI agents** | Claude and other agents can edit the same project through [MCP](docs/AI-AGENT.md). Claude Desktop connects by installing one file, [Wastra-Video.mcpb](Wastra-Video.mcpb) |
 
 ## The name and the logo
 
