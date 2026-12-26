@@ -1,8 +1,9 @@
 import { Combine, Plus, Scissors, Trash2 } from 'lucide-react';
 import { memo, useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { CaptionItem } from '../../../../shared/project.ts';
+import type { CaptionItem, Captions } from '../../../../shared/project.ts';
 import { captionWords } from '../../../../shared/layers.ts';
 import { newId } from '../../../../shared/ops.ts';
+import { LANG_NAME } from '../../../../shared/language.ts';
 import { player, usePlayback } from '../../engine/player.ts';
 import { clock } from '../../lib/format.ts';
 import { commit, useEditor } from '../../state/editor.ts';
@@ -20,7 +21,7 @@ const focusRow = (id: string, caret: number | 'end' | 'all' = 'end') => {
 const items = () => useEditor.getState().project?.captions.items ?? [];
 
 export function CaptionList() {
-  const list = useEditor((s) => s.project!.captions.items), playing = usePlayback((s) => s.playing), time = usePlayback((s) => s.time);
+  const list = useEditor((s) => s.project!.captions.items), second = useEditor((s) => s.project!.captions.second), playing = usePlayback((s) => s.playing), time = usePlayback((s) => s.time);
   const now = list.findLast((c) => time >= c.start && time < c.end)?.id ?? null, box = useRef<HTMLOListElement>(null);
   const [open, setOpen] = useState<string | null>(null);
   // Daftar ikut bergulir selama video diputar.
@@ -41,14 +42,14 @@ export function CaptionList() {
     <>
       <Button block icon={Plus} onClick={add}>Tambah teks di playhead</Button>
       <ol className="caption-list" ref={box}>
-        {list.map((c, i) => <Row key={c.id} c={c} now={c.id === now} open={c.id === open} last={i === list.length - 1} onOpen={setOpen} />)}
+        {list.map((c, i) => <Row key={c.id} c={c} now={c.id === now} open={c.id === open} last={i === list.length - 1} second={second} onOpen={setOpen} />)}
       </ol>
       {list.length > 1 && <p className="hint">Enter memisah teks di kursor. Backspace di awal teks menggabungkannya dengan teks sebelumnya.</p>}
     </>
   );
 }
 
-const Row = memo(function Row({ c, now, open, last, onOpen }: { c: CaptionItem; now: boolean; open: boolean; last: boolean; onOpen: (id: string) => void }) {
+const Row = memo(function Row({ c, now, open, last, second, onOpen }: { c: CaptionItem; now: boolean; open: boolean; last: boolean; second: Captions['second']; onOpen: (id: string) => void }) {
   const ref = useRef<HTMLTextAreaElement>(null), [text, setText] = useState<string | null>(null), timer = useRef(0), pending = useRef<string | null>(null);
   const save = () => {
     clearTimeout(timer.current);
@@ -113,6 +114,7 @@ const Row = memo(function Row({ c, now, open, last, onOpen }: { c: CaptionItem; 
         onChange={(e) => { const v = e.target.value.replace(/\n+/g, ' '); setText(v); pending.current = v; clearTimeout(timer.current); timer.current = window.setTimeout(save, 700); }}
         onBlur={() => { save(); setText(null); }} onKeyDown={keys}
       />
+      {second && (open || c.translation) && <Translated key={c.translation ?? ''} c={c} lang={second} onOpen={onOpen} />}
       {open && (
         <div className="caption-tools">
           <TimeField label="Mulai" value={c.start} onChange={(v) => time('start', v)} />
@@ -127,6 +129,15 @@ const Row = memo(function Row({ c, now, open, last, onOpen }: { c: CaptionItem; 
     </li>
   );
 });
+
+function Translated({ c, lang, onOpen }: { c: CaptionItem; lang: NonNullable<Captions['second']>; onOpen: (id: string) => void }) {
+  const [text, setText] = useState(c.translation ?? '');
+  return (
+    <textarea className="translated" rows={1} maxLength={500} spellCheck={false} lang={lang} placeholder="Belum diterjemahkan" aria-label={`Terjemahan ${LANG_NAME[lang]} pada ${clock(c.start)}`} value={text}
+      onFocus={() => onOpen(c.id)} onChange={(e) => setText(e.target.value.replace(/\n+/g, ' '))} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur(); } }}
+      onBlur={() => { if (text.trim() !== (c.translation ?? '')) commit([{ op: 'caption.update', id: c.id, patch: { translation: text.trim() } }]); }} />
+  );
+}
 
 function TimeField({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
   const [text, setText] = useState<string | null>(null);

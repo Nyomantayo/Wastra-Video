@@ -36,7 +36,7 @@ const near = (a: number, b: number, eps = 0.02) => assert.ok(Math.abs(a - b) <= 
 
 test('daftar alat, instruksi, prompt, dan resource', async () => {
   const { tools } = await client.listTools();
-  assert.ok(tools.length >= 30 && tools.length <= 42, `${tools.length} alat`);
+  assert.ok(tools.length >= 30 && tools.length <= 45, `${tools.length} alat`);
   for (const t of tools) {
     assert.ok(t.description!.length > 40 && t.annotations?.title, t.name);
     assert.equal(t.inputSchema.additionalProperties, false, t.name);
@@ -344,6 +344,11 @@ test('mengikuti objek: kamera, sensor, dan tempelan', async () => {
   assert.equal(p().clips[0]!.censors.length, 4);
   await ok('censor', { project_id: id, scene_id: 1, action: 'remove', censor_ids: [p().clips[0]!.censors[0]!.id] }); assert.equal(p().clips[0]!.censors.length, 3);
   await ok('censor', { project_id: id, scene_id: 1, action: 'remove' }); assert.equal(p().clips[0]!.censors.length, 0);
+  // latar dihapus hanya pada video biasa, dan bisa dikembalikan
+  assert.match((await call('remove_background', { project_id: id, scene_id: 1 })).text, /360 footage; only normal video/);
+  await ok('remove_background', { project_id: id, scene_id: 2, method: 'precise', background: { type: 'color', color: '#112233' } });
+  assert.deepEqual([p().clips[1]!.matte?.model, p().clips[1]!.matte?.background, p().clips[1]!.matte?.edge], ['teliti', { type: 'color', color: '#112233' }, 0.15]);
+  await ok('remove_background', { project_id: id, scene_id: 2, action: 'restore' }); assert.equal(p().clips[1]!.matte, null);
 });
 
 test('warna sebagian, menyamakan klip, dan warna seluruh video', async () => {
@@ -439,6 +444,8 @@ test('teks otomatis, bab, dan ketukan ikut saat scene bergeser', async () => {
   assert.deepEqual(p().captions.items.map((c) => c.text), ['Halo semuanya']);
   assert.ok((await call('set_captions', { project_id: id })).error);
   await ok('set_captions', { project_id: id, action: 'srt', srt: '1\n00:00:01,000 --> 00:00:02,000\nSatu\n\n2\n00:00:06,000 --> 00:00:07,500\nDua\n' });
+  assert.match((await ok('set_captions', { project_id: id, action: 'translate', show: 'both' })).text, /2 captions translated \(en\).*"Satu" = "EN Satu"/s); assert.equal(p().captions.show, 'both');
+  await ok('set_captions', { project_id: id, action: 'edit', edits: [{ id: p().captions.items[0]!.id, translation: 'One' }] }); assert.deepEqual(p().captions.items.map((c) => [c.start, c.text, c.translation]), [[1, 'Satu', 'One'], [6, 'Dua', 'EN Dua']]);
   assert.match((await ok('set_markers', { project_id: id, items: [{ name: 'Awal', scene_id: 1 }, { name: 'Dapur', scene_id: 2 }] })).text, /at least 3/);
   await ok('update_scene', { project_id: id, scene_id: 1, out: 4 });
   assert.deepEqual(p().captions.items.map((c) => [c.start, c.end]), [[1, 2], [5, 6.5]]);
@@ -458,7 +465,7 @@ test('video 360, sampul, paket YouTube, foto, efek, dan edit otomatis', async ()
   await ok('export_project', { project_id: id, width: 5760, wait_seconds: 0 });
   assert.deepEqual(fake.log.findLast((l) => l.url.endsWith('/export'))!.body, { quality: 'high', scale: 1, width: 5760 });
   assert.equal((await ok('make_thumbnail', { project_id: id, t: 2, title: 'PARKIRAN' })).images.length, 1);
-  assert.match((await ok('youtube_package', { project_id: id, title: 'Tur' })).text, /TITLE\nTur.*!! Cek musik.*a\.srt/s);
+  assert.match((await ok('youtube_package', { project_id: id, title: 'Tur' })).text, /TITLE\nTur.*!! Cek musik.*a\.id\.srt.*a\.en\.srt/s);
   assert.match((await ok('save_photo', { media_id: 'med_360', t: 3, view: { yaw: 20 }, aspect: '9:16' })).text, /foto\.jpg/);
   const shot = fake.log.findLast((l) => l.url.endsWith('/photo'))!.body; assert.deepEqual([shot.w, shot.h, shot.yaw], [2160, 3840, 20]);
   assert.equal((await ok('save_photo', { media_id: 'med_360', t: 3, as: 'scene_photo' })).data.is_360, true);

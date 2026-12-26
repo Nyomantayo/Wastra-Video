@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { body, on, oneOf, sendFile } from '../http.ts';
 import { BEAT_RATE, findBeats, type Beats } from '../lib/beats.ts';
-import { alignScript, alignWords, buildCaptions, captionLimit, guessLanguage, parseSrt, toSrt, voicedRuns, type Lang, type Word } from '../lib/captions.ts';
+import { alignScript, alignWords, buildCaptions, captionLimit, guessLanguage, parseSrt, voicedRuns, type Lang, type Word } from '../lib/captions.ts';
 import { UserError } from '../lib/errors.ts';
 import { enqueue, type JobContext } from '../lib/jobs.ts';
 import { mediaDir, mediaFile } from '../lib/mediadata.ts';
@@ -88,13 +88,6 @@ on('POST', '/api/projects/:id/captions/import', async ({ req, p }) => {
   const b = await body(req);
   if (typeof b.srt !== 'string' || !b.srt.trim()) throw new UserError('Isi file SRT kosong');
   return editProject(p[0]!, [{ op: 'captions.set', items: parseSrt(b.srt) }, { op: 'captions.update', patch: { visible: true } }], b.origin);
-});
-on('GET', '/api/projects/:id/captions.srt', ({ res, p }) => {
-  const { project } = getProject(p[0]!);
-  if (!project.captions.items.length) throw new UserError('Proyek ini belum punya teks. Buat dulu lewat Teks otomatis.', 409);
-  const data = Buffer.from(toSrt(project.captions.items), 'utf8'), name = `${project.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')}.srt`;
-  res.writeHead(200, { 'content-type': 'application/x-subrip; charset=utf-8', 'content-length': data.length, 'cache-control': 'no-store', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}` });
-  res.end(data);
 });
 
 // ---------- ketukan ----------

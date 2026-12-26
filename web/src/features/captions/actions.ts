@@ -1,3 +1,4 @@
+import { guessLanguage, LANG_NAME, type Lang } from '../../../../shared/language.ts';
 import { player } from '../../engine/player.ts';
 import { commit, useEditor } from '../../state/editor.ts';
 import { done } from '../common/done.ts';
@@ -33,16 +34,25 @@ export async function importSrt() {
   } catch (e) { toastError(e); }
 }
 
-export async function exportSrt() {
+export type CaptionFile = 'srt' | 'vtt';
+export async function exportCaptions(kind: CaptionFile, text: 'main' | 'second' | 'both' = 'main') {
   const project = useEditor.getState().project;
   if (!project) return;
   try {
-    const url = URL.createObjectURL(new Blob([await v2.exportSrt(project.id)], { type: 'application/x-subrip' })), a = document.createElement('a');
+    const own = guessLanguage(project.captions.items.map((c) => c.text).join(' ')), { second } = project.captions, tail = text === 'both' ? '.dua-bahasa' : second ? `.${text === 'main' ? own : second}` : '';
+    const url = URL.createObjectURL(new Blob([await v2.exportCaptions(project.id, kind, text)], { type: kind === 'srt' ? 'application/x-subrip' : 'text/vtt' })), a = document.createElement('a');
     a.href = url;
-    a.download = `${project.name.replace(/[<>:"/\\|?*]/g, '_')}.srt`;
+    a.download = `${project.name.replace(/[<>:"/\\|?*]/g, '_')}${tail}.${kind}`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   } catch (e) { toastError(e); }
+}
+
+export async function translateCaptions(to: Lang, all: boolean) {
+  const project = useEditor.getState().project;
+  if (!project) return;
+  const count = await runTask('translate', 'Menerjemahkan teks', async (c) => ((await c.job(() => v2.translateCaptions(project.id, { to, all }))).result as { count?: number } | undefined)?.count ?? 0);
+  if (count) done(`${count} teks diterjemahkan ke bahasa ${LANG_NAME[to]}. Pilih yang tampil di video, atau simpan sebagai file subtitle.`, 9000);
 }
 
 export function clearCaptions() {

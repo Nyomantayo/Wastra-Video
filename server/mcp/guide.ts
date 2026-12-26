@@ -46,9 +46,10 @@ A good shape: hook (tiny planet dive or the most striking view) -> where are we 
  "music":{"media_id":"med_song","volume":0.3}}
 
 ## Narration
-- The Indonesian voice reads about 13-15 characters per second: 60 characters is about 4-5 s.
+- The voices read about 13-15 characters per second: 60 characters is about 4-5 s.
 - Write spoken language: short sentences that end with punctuation. Numbers, Rp, %, km, dll are read correctly.
-- The Indonesian voice is licensed for NON-COMMERCIAL use only (CC BY-NC-SA 4.0). Tell the user if the video is an advert or monetised; they can record their own voice in the editor instead.
+- The supertonic voices speak Indonesian and English (they follow the language of the text) and may be used in monetised videos. Their licence asks to tell viewers that the voice is AI-made; youtube_package puts that in the description.
+- The Piper voice id_ID-news_tts-medium is licensed for NON-COMMERCIAL use only (CC BY-NC-SA 4.0). Never use it in an advert or a monetised video: pick a supertonic voice, or let the user record their own voice in the editor.
 - fit_scene_to_narration: extend (default) lengthens a scene that is too short, match also trims a long one, off leaves it.
 
 ## Sound
@@ -60,6 +61,7 @@ match_beats marks the beat of the music; with snap_cuts the cuts land on it (the
 ## Captions
 cut_speech {"action":"read"} shows what is said in the footage, word by word; {"action":"cut","fillers":true,"pauses":0.7} tidies it up, "remove" takes out words or sentences by number. Do this before voice overs and captions are placed when you can, though both follow the cuts.
 set_captions {"action":"auto"} listens to voice overs and speech in the footage. With voice overs over background chatter use source "voice". Read the lines in get_project and fix wrong words with action "edit". Styles: klasik, kotak (readable on busy footage), tebal and sorot (short vertical video), minimal; membesar, warna, karaoke, muncul, garis (these follow the spoken word) and neon. For portrait video y about 0.72 keeps clear of the app buttons.
+set_captions {"action":"translate"} adds an English or Indonesian version of every line with the same timing (locally, small model: read it and fix slang, names and jokes with "edit"). show "both" draws two languages; youtube_package then writes one subtitle file per language, which is usually better than burning both in.
 
 ## Colour and speed
 filter "auto" measures the footage and is a safe start for dark or flat clips; one filter for the whole video looks calmer than many. color (hues, wheels, curves, lut) goes further: {"hues":{"blue":{"saturation":0.35}}} for a better sky. Work in this order: 1 correct one scene, 2 match_colors makes the other scenes look filmed in the same light, 3 update_project look puts one mood over the whole video (strength 0.4-0.7) without touching the scene corrections. color_area changes one part only: a bluer sky (line at the horizon), a brighter face (ellipse with follow), one colour (all + only_color). Footage that looks grey and washed out is log: set update_scene footage for S-Log3, Canon Log 3, V-Log, Apple Log or D-Log; Insta360 I-Log has no published formula, so ask the user for its LUT instead of forcing it with contrast. fx and the fast transitions (whipleft, spin, zoomblur, glitch) suit energetic videos; use one kind, not all.
@@ -73,6 +75,7 @@ ${designs}
 - add_text with pin puts a label at a place in the 360 world; follow_object use "item" makes it move along with a person or vehicle.
 - add_small_video shows another direction of the same recording in a corner: same media_id, in = the scene's source time. With green_screen it lays an animation or person filmed on a plain colour over the video.
 - motion on a text, image or small video makes it move (pulse for a subscribe button, credits for a closing list); keys gives exact points.
+- remove_background cuts a person out without a green screen (normal video only). Behind a scene you choose colour, gradient, image or blur; on a small video the main video shows through.
 - censor action "faces" covers faces it finds; follow_object use "censor" covers one chosen thing. Neither is a guarantee: look at the frames and ask the user to watch the scene before publishing.
 
 ## Finishing

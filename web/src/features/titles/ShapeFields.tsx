@@ -59,10 +59,10 @@ export function ShapeFields({ o, set }: { o: ShapeOverlay; set: SetOverlay }) {
 
 /** Potongan bentuk dan cermin untuk gambar dan video kecil. */
 export function CutFields({ o, set }: { o: ImageOverlay | VideoOverlay; set: SetOverlay }) {
-  const keyed = o.type === 'video' && o.chroma !== null;
+  const keyed = o.type === 'video' && (o.chroma !== null || o.matte !== null);
   return (
     <>
-      {keyed ? <p className="hint">Potongan bentuk tidak dipakai bersama layar hijau.</p> : <Choices label="Potong menjadi" value={o.mask} list={CUTOUTS.map((m) => [m, MASK_LABELS[m]] as const)} first={4} onPick={(mask) => set({ mask, ...(o.type === 'video' && mask !== 'none' && mask !== 'arch' && Math.abs(o.aspect - 1) > 0.01 && { aspect: 1 }) })} />}
+      {keyed ? <p className="hint">Potongan bentuk tidak dipakai bila latar videonya dihapus.</p> : <Choices label="Potong menjadi" value={o.mask} list={CUTOUTS.map((m) => [m, MASK_LABELS[m]] as const)} first={4} onPick={(mask) => set({ mask, ...(o.type === 'video' && mask !== 'none' && mask !== 'arch' && Math.abs(o.aspect - 1) > 0.01 && { aspect: 1 }) })} />}
       <div className="row">
         <span className="label grow">Cermin</span>
         <IconButton icon={FlipHorizontal2} tip="Cermin kiri kanan" on={o.flipX} onClick={() => set({ flipX: !o.flipX })} />

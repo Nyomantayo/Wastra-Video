@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { Clip, mediaOf, type Job, type Media, type Project, type Range } from '../shared/project.ts';
-import { censorsFor } from '../shared/layers.ts';
+import { captionShown, censorsFor } from '../shared/layers.ts';
 import { fronts, layoutClips, projectDuration, type PlacedClip } from '../shared/timeline.ts';
 import { onFrames } from '../shared/sound.ts';
 import { onAir, videoHidden } from '../shared/tracks.ts';
@@ -98,7 +98,7 @@ function pieceKey(project: Project, x: Piece, t: Target, extra: unknown): string
     project.overlays.filter((o) => o.start < t1 && o.start + o.duration > t0).map((o) => ({ ...o, start: +(o.start - t0).toFixed(4), volume: 0, lane: 0, group: 0, groupName: 0,
       // Bilah kemajuan mengikuti seluruh video, jadi letak potongannya di timeline ikut menentukan gambarnya.
       ...(o.type === 'shape' && o.of === 'project' && (o.shape === 'progress' || o.shape === 'ring') && { whole: [+t0.toFixed(4), +projectDuration(project).toFixed(4)] }), ...(o.type === 'video' ? { audioEnhance: 0, volumeKeys: 0, audioFx: 0, audioMix: 0 } : {}), hidden: o.type === 'video' ? [censorsFor(project.clips, o.mediaId), log(o.mediaId)] : 0, shake: o.type === 'video' && o.steady.mode !== 'off' ? shakeStamp(o.mediaId) : 0 })),
-    { ...project.captions, items: project.captions.visible ? project.captions.items.filter((c) => c.start < t1 && c.end > t0).map((c) => [c.text, +(c.start - t0).toFixed(4), +(c.end - t0).toFixed(4), c.wordStarts?.map((w) => +(w - t0).toFixed(4))]) : [] }, extra, ...(x.part ?? [])])).digest('hex').slice(0, 24);
+    { ...project.captions, second: 0, show: 0, items: project.captions.visible ? project.captions.items.filter((c) => c.start < t1 && c.end > t0).map((x) => captionShown(project.captions, x)).map(({ item: c, below }) => [c.text, below, +(c.start - t0).toFixed(4), +(c.end - t0).toFixed(4), c.wordStarts?.map((w) => +(w - t0).toFixed(4))]) : [] }, extra, ...(x.part ?? [])])).digest('hex').slice(0, 24);
 }
 
 const slug = (s: string) => s.normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'video';

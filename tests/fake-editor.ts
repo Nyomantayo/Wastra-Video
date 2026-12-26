@@ -90,12 +90,14 @@ export class FakeEditor {
       case 'GET projects/speech': return { language: 'id', media: { med_vid: this.speech }, missing: this.heard ? 0 : 30, exact: true };
       case 'POST projects/speech': this.heard = true; return analyzed({ language: 'id', words: this.speech.words.length, missing: 0 });
       case 'POST projects/captions/import': return edit([{ op: 'captions.set', items: parseSrt(body.srt) }]);
+      case 'POST projects/captions/translate': { const { items } = this.view(p[1]!).e.project.captions; edit([{ op: 'captions.set', items: items.map((c) => ({ ...c, translation: `EN ${c.text}` })) }, { op: 'captions.update', patch: { second: 'en' } }]); return analyzed({ count: items.length, language: 'en' }); }
       case 'POST projects/thumbnail': return { file: 'a_sampul.jpg', path: 'C:\\hasil\\a_sampul.jpg', url: '/api/media/med_vid/frame', size: 1e5, createdAt: '' };
-      case 'POST projects/youtube': return { title: body.title ?? 'Judul', description: 'Isi', tags: ['a', 'b'], chapters: [], checks: [{ ok: false, text: 'Cek musik' }], srt: { file: 'a.srt', url: '/x' } };
+      case 'POST projects/youtube': return { title: body.title ?? 'Judul', description: 'Isi', tags: ['a', 'b'], chapters: [], checks: [{ ok: false, text: 'Cek musik' }], srt: { file: 'a.id.srt', url: '/x', language: 'id' }, srt2: { file: 'a.en.srt', url: '/y', language: 'en' } };
       case 'POST projects/auto-edit': edit([{ op: 'clip.add', clip: { id: 'clip_auto', mediaId: body.mediaIds[0], in: 0, out: body.duration } as never }]); return analyzed({ summary: 'Satu scene', scenes: [{ clipId: 'clip_auto', reason: 'paling jelas' }] });
       case 'POST media/track': return analyzed({ keys: Array.from({ length: 51 }, (_, i) => ({ t: body.from + ((body.to - body.from) * i) / 50, yaw: ((160 + i * 0.6 + 180) % 360) - 180, pitch: -5, size: 8, score: 0.9 })), lost: this.lost });
       case 'POST media/detect': return { items: [{ kind: 'face', yaw: 30, pitch: -4, size: 6, score: 0.93 }, { kind: 'person', yaw: 31, pitch: -20, size: 18, score: 0.8 }] };
       case 'POST media/auto-censor': return analyzed({ censors: Array.from({ length: 2 }, (_, i) => ({ id: newId('sen'), name: `Wajah ${i + 1}`, shape: 'circle', size: 9, from: null, to: null, keys: [{ t: 0, yaw: i * 40, pitch: 0 }] })), found: 3 });
+      case 'POST media/matte': return analyzed({ matte: { file: 'orang1x0x300', model: body.model, from: Math.max(0, body.start - 1), to: body.end + 1 } });
       case 'POST media/auto-grade': return { grade: { exposure: 1.4, contrast: 1, saturation: 1, temperature: 0, tint: 0, highlights: 0, shadows: 0.3, fade: 0, vignette: 0, sharpness: 0 } };
       case 'POST projects/match-color': return { clips: body.clipIds.map((id: string) => ({ id, ...blendLook(Grade.parse({ saturation: 0.8 }), ColorPlus.parse({ wheels: { mids: { hue: 200, amount: 0.2 } } }), body.strength) })) };
       case 'PATCH media/': return Object.assign(this.media.get(p[1]!)!, 'log' in body ? { log: body.log ?? undefined } : { name: body.name });

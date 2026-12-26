@@ -11,7 +11,7 @@ import { Button, Progress } from '../../ui/kit.tsx';
 import { NeedsExtra } from '../setup/ExtraCard.tsx';
 import { v2 } from './api.ts';
 
-export type TaskKey = 'captions' | 'track' | 'censor' | 'grade' | 'autoedit' | 'beats' | 'thumbnail' | 'youtube' | 'photo' | 'freeze' | 'shorts' | 'speech' | 'mask' | 'match' | 'loudness' | 'sync' | 'motion';
+export type TaskKey = 'captions' | 'track' | 'censor' | 'grade' | 'autoedit' | 'beats' | 'thumbnail' | 'youtube' | 'photo' | 'freeze' | 'shorts' | 'speech' | 'mask' | 'match' | 'loudness' | 'sync' | 'motion' | 'matte' | 'translate';
 interface Task { projectId: string; jobId: string | null; message: string; progress: number | null; error: string | null; /** fitur pilihan yang harus dipasang dulu */ extra?: string }
 type Tasks = Partial<Record<TaskKey, Task | null>>;
 const useTasks = create<Tasks>(() => ({}));

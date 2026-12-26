@@ -61,11 +61,22 @@ export async function fetchVerified(url: string, file: string, size: number, has
  */
 export async function replaceFolder(dir: string, fill: (tmp: string) => Promise<void>): Promise<void> {
   const tmp = `${dir}.baru`, old = `${dir}.lama`;
-  for (const d of [tmp, old]) rmSync(d, { recursive: true, force: true });
+  // Terhenti tepat di antara dua pergantian nama: yang lama dikembalikan dulu, supaya tidak ikut terbuang.
+  if (!existsSync(dir) && existsSync(old)) await move(old, dir);
+  for (const d of [tmp, old]) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   await fill(tmp);
-  if (existsSync(dir)) try { renameSync(dir, old); } catch { throw new Error(`${path.basename(dir)} sedang dipakai. Tunggu ekspor selesai, lalu coba lagi.`); }
-  renameSync(tmp, dir);
-  rmSync(old, { recursive: true, force: true });
+  if (existsSync(dir)) await move(dir, old).catch(() => { throw new Error(`${path.basename(dir)} sedang dipakai. Tunggu ekspor selesai, lalu coba lagi.`); });
+  try { await move(tmp, dir); } catch (e) {
+    if (existsSync(old)) await move(old, dir);
+    throw new Error(`${path.basename(dir)} belum bisa dipasang karena filenya masih ditahan program lain, biasanya antivirus. Tunggu sebentar, lalu coba lagi. (${(e as Error).message.slice(0, 80)})`);
+  }
+  rmSync(old, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}
+/** Antivirus memindai program yang baru diekstrak dan menahan foldernya beberapa detik, jadi pergantian namanya dicoba berulang. */
+async function move(from: string, to: string): Promise<void> {
+  for (const until = Date.now() + 20_000; ; await new Promise((r) => setTimeout(r, 400))) {
+    try { return renameSync(from, to); } catch (e) { if (Date.now() > until || !['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e; }
+  }
 }
 /** Unduh arsip ZIP lalu ambil isinya yang dipilih. Arsipnya dibuang setelah berhasil supaya tidak memakan disk dua kali. */
 export async function fetchArchive(r: Remote, to: string, pick: (name: string) => string | null): Promise<string[]> {
@@ -120,11 +131,15 @@ export async function ensureVenv(): Promise<void> {
 export async function ensurePackages(packages: string[], note: string): Promise<void> {
   const check = packages.map((p) => p.split('==')).map(([n, v]) => `assert m.version("${n}")=="${v}"`).join(';');
   if ((await run(VENV_PYTHON, ['-I', '-c', `import importlib.metadata as m;${check}`])).code === 0) return console.log('  ok   sudah terpasang');
+  await pip(packages, note);
+}
+/** `options` = pilihan tambahan untuk "pip install", mis. --target. */
+export async function pip(packages: readonly string[], note: string, options: readonly string[] = []): Promise<void> {
   console.log(`  ...  mengunduh ${note}, mohon tunggu`);
   report('Mengunduh paket Python', true);
-  const pip = Number(/pip (\d+)/.exec((await run(VENV_PYTHON, ['-I', '-X', 'utf8', '-m', 'pip', '--version'])).out)?.[1] ?? 0);
+  const version = Number(/pip (\d+)/.exec((await run(VENV_PYTHON, ['-I', '-X', 'utf8', '-m', 'pip', '--version'])).out)?.[1] ?? 0);
   let before = 0;
-  const r = await run(VENV_PYTHON, ['-I', '-X', 'utf8', '-m', 'pip', '--isolated', '--disable-pip-version-check', '--cache-dir', path.join(TOOLS, '.cache', 'pip'), 'install', '--only-binary=:all:', ...(pip >= 25 ? ['--progress-bar', 'raw'] : []), ...packages], (l) => {
+  const r = await run(VENV_PYTHON, ['-I', '-X', 'utf8', '-m', 'pip', '--isolated', '--disable-pip-version-check', '--cache-dir', path.join(TOOLS, '.cache', 'pip'), 'install', '--only-binary=:all:', ...(version >= 25 ? ['--progress-bar', 'raw'] : []), ...options, ...packages], (l) => {
     const m = /^Progress (\d+) of (\d+)/.exec(l);
     if (m) { const n = Number(m[1]); if (n < before) finished += before; before = current = n; report('Mengunduh paket Python'); } else if (/^Installing collected/.test(l)) report('Memasang paket Python', true);
   });

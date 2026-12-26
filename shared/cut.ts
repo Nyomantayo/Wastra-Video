@@ -233,6 +233,7 @@ function captionCuts(p: Project, cuts: readonly SourceCut[], before: readonly Pl
       text = list.join(' ');
     }
     const next: CaptionItem = { ...c, text, start: ms(start), end: ms(Math.max(stop, start + 0.3)) };
+    if (cut) delete next.translation;
     if (exact) next.wordStarts = keep.map((i) => ms(Math.max(start, at(times[i]!).t)));
     else delete next.wordStarts;
     if (cut || Math.abs(next.start - c.start) > 0.0015 || Math.abs(next.end - c.end) > 0.0015) touched = true;

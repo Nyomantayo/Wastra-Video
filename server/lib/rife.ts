@@ -1,4 +1,4 @@
-/** Gambar antara dengan model RIFE (MIT) lewat rife-ncnn-vulkan. Pemasangannya pilihan: `npm run setup-slowmo`. */
+/** Gambar antara dengan model RIFE (MIT) lewat rife-ncnn-vulkan. Pemasangannya pilihan (fitur `slowmo`). */
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';

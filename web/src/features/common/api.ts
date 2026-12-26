@@ -1,5 +1,5 @@
 /** Alamat server untuk fitur v2 (lihat docs/FITUR-V2.md). */
-import type { Censor, Clip, Derived, Grade, Job, Media } from '../../../../shared/project.ts';
+import type { Censor, Clip, Derived, Grade, Job, Matte, Media } from '../../../../shared/project.ts';
 import type { OpInput } from '../../../../shared/ops.ts';
 import type { MediaSpeech } from '../../../../shared/speech.ts';
 import { ApiError, CLIENT_ID, type ProjectState, type Stabilization } from '../../lib/api.ts';
@@ -42,7 +42,9 @@ export interface YouTubePack {
   tags: string[] | string;
   chapters: { t: number; name: string }[];
   checks: { ok: boolean; text: string }[];
-  srt: { file: string; url: string } | null;
+  srt: { file: string; url: string; language: 'id' | 'en' } | null;
+  /** terjemahannya, bila teksnya sudah diterjemahkan */
+  srt2: { file: string; url: string; language: 'id' | 'en' } | null;
 }
 export type EditStyle = 'santai' | 'energik' | 'sinematik';
 export type ThumbStyle = 'tebal' | 'bersih' | 'kotak' | 'tanpa';
@@ -57,6 +59,8 @@ export const v2 = {
   media: (m: string) => call<Media>('GET', `/media/${id(m)}`),
   /** ai = model gambar antara sudah terpasang */
   slowmo: () => call<{ ai: boolean }>('GET', '/slowmo'),
+  matte: (m: string, o: { model: Matte['model']; start: number; end: number }) => call<Job>('POST', `/media/${id(m)}/matte`, o),
+  matteStatus: () => call<{ ready: boolean; gpu: boolean; hint: string | null }>('GET', '/matte'),
   detect: (m: string, o: { t: number; kinds?: Detected['kind'][]; stabilization?: Stabilization }) => call<{ items: Detected[] }>('POST', `/media/${id(m)}/detect`, o),
   autoCensor: (m: string, o: { from?: number; to?: number; stabilization?: Stabilization }) => call<Job>('POST', `/media/${id(m)}/auto-censor`, o),
   autoGrade: (m: string, o: { t?: number; yaw?: number; pitch?: number; fov?: number }) => call<{ grade: Partial<Grade>; color: { white: [number, number, number] | null } }>('POST', `/media/${id(m)}/auto-grade`, o),
@@ -66,7 +70,9 @@ export const v2 = {
   speech: (p: string, language: 'id' | 'en' | 'auto') => call<Speech>('GET', `/projects/${id(p)}/speech?language=${language}`),
   listen: (p: string, language: 'id' | 'en' | 'auto') => call<Job>('POST', `/projects/${id(p)}/speech`, { language }),
   importSrt: (p: string, srt: string) => call<ProjectState>('POST', `/projects/${id(p)}/captions/import`, { srt, origin }),
-  exportSrt: (p: string) => call<string>('GET', `/projects/${id(p)}/captions.srt`),
+  exportCaptions: (p: string, kind: 'srt' | 'vtt', text: 'main' | 'second' | 'both') => call<string>('GET', `/projects/${id(p)}/captions.${kind}?text=${text}`),
+  translateStatus: () => call<{ ready: boolean; hint: string | null }>('GET', '/translate'),
+  translateCaptions: (p: string, o: { to: 'id' | 'en'; all: boolean }) => call<Job>('POST', `/projects/${id(p)}/captions/translate`, { ...o, origin }),
   beats: (m: string) => call<Beats>('POST', `/media/${id(m)}/beats`, {}),
   sfx: () => call<Sfx[]>('GET', '/sfx'),
   tracks: (m: string) => call<{ tracks: { name: string; channels: number }[] }>('POST', `/media/${id(m)}/tracks`, {}),

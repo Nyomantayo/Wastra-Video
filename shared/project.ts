@@ -188,6 +188,27 @@ export const Optics = z.object({
 });
 export type Optics = z.infer<typeof Optics>;
 
+export const Background = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('color'), color: Color }),
+  z.object({ type: z.literal('gradient'), from: Color, to: Color, angle: num(0, 360).default(180) }),
+  z.object({ type: z.literal('blur'), amount: num(0, 1).default(0.6) }).describe('klip itu sendiri, diperbesar dan diburamkan'),
+  z.object({ type: z.literal('image'), mediaId: Id }),
+]);
+export type Background = z.infer<typeof Background>;
+
+/** Orang atau benda di depan latarnya. Topengnya dihitung sekali (server/lib/matte.ts) dan disimpan sebagai video hitam-putih di folder media. */
+export const MATTE_MODELS = ['orang', 'teliti'] as const;
+export const Matte = z.object({
+  file: z.string().regex(/^[a-z0-9]{8,40}$/).describe('nama topeng, dari hasil POST /api/media/:id/matte'),
+  model: z.enum(MATTE_MODELS).default('orang'),
+  from: z.number().min(0).describe('bagian rekaman yang sudah dipisahkan, detik pada media sumber; di luar ini gambarnya tampil utuh'),
+  to: z.number().positive(),
+  edge: num(-1, 1).default(0.15).describe('geser tepinya: + ke dalam (membuang sisa warna latar), - ke luar'),
+});
+export type Matte = z.infer<typeof Matte>;
+export const ClipMatte = Matte.extend({ background: Background.nullable().default(null).describe('latar baru di belakang orangnya; null = latar aslinya tetap tampil (dipakai untuk teks di belakang orang)') });
+export type ClipMatte = z.infer<typeof ClipMatte>;
+
 export const Clip = z.object({
   id: Id,
   mediaId: Id,
@@ -217,6 +238,7 @@ export const Clip = z.object({
   masks: z.array(Mask).max(MAX_MASK).default([]).describe('koreksi untuk sebagian gambar saja; bekerja sesudah color'),
   group: Id.nullable().default(null).describe('grup warna (project.groups); bekerja sesudah warna klip ini'),
   fx: Fx.prefault({}),
+  matte: ClipMatte.nullable().default(null).describe('pisahkan orang dari latarnya (video biasa)'),
   transition: Transition.prefault({}).describe('transisi MASUK dari klip sebelumnya; kedua klip tumpang tindih selama durasi ini'),
   fit: z.enum(['cover', 'contain']).default('cover').describe('untuk media biasa: cover = penuhi layar, contain = tampil utuh dengan background'),
   scale: num(0.1, 1).default(1).describe('ukuran bingkai klip di layar; < 1 memperlihatkan background'),
@@ -389,6 +411,7 @@ export const VideoOverlay = z.object({
   camera: z.array(CameraKeyframe).default([]).describe('media 360: arah pandang; video biasa: zoom dan geser'),
   grade: Grade.prefault({}),
   tone: ColorPlus.prefault({}).describe('warna lanjutan, isinya sama dengan color pada klip'),
+  matte: Matte.nullable().default(null).describe('hilangkan latar tanpa layar hijau (video biasa); mengalahkan chroma'),
   chroma: ChromaKey.nullable().default(null).describe('hilangkan latar satu warna (layar hijau)'),
   sync: Sync,
   mask: z.enum(CUTOUTS).default('none').describe('bentuk potongan; tidak berlaku bersama layar hijau'),
@@ -426,9 +449,11 @@ export const AudioItem = z.object({
 export type AudioItem = z.infer<typeof AudioItem>;
 
 export const CAPTION_STYLES = ['klasik', 'kotak', 'tebal', 'sorot', 'minimal', 'membesar', 'warna', 'karaoke', 'muncul', 'neon', 'garis'] as const;
+export const CAPTION_SHOW = ['main', 'second', 'both'] as const;
 export const CaptionItem = z.object({
   id: Id, start: z.number().min(0), end: z.number().positive(), text: z.string().min(1).max(500),
   wordStarts: z.array(z.number().min(0)).max(200).optional().describe('waktu timeline mulai tiap kata (gaya "sorot"); diabaikan bila jumlahnya tidak sama dengan jumlah kata'),
+  translation: z.string().max(500).optional().describe('kalimat yang sama dalam bahasa kedua (captions.second); waktunya ikut teks ini'),
 });
 export type CaptionItem = z.infer<typeof CaptionItem>;
 export const Captions = z.object({
@@ -439,6 +464,8 @@ export const Captions = z.object({
   y: num(0.05, 0.95).default(0.86).describe('titik tengah vertikal'),
   color: Color.default('#ffffff'),
   accent: Color.default('#ffd60a').describe('warna kotak/sorotan'),
+  second: z.enum(['id', 'en']).nullable().default(null).describe('bahasa terjemahannya; null = belum diterjemahkan'),
+  show: z.enum(CAPTION_SHOW).default('main').describe('yang tampil di video: main = tulisan aslinya, second = terjemahannya, both = keduanya, terjemahan lebih kecil di bawahnya'),
   items: z.array(CaptionItem).default([]).describe('waktu timeline, berurutan'),
 });
 export type Captions = z.infer<typeof Captions>;
@@ -459,14 +486,6 @@ export type Track = z.infer<typeof Track>;
 /** Rentang kerja di timeline (titik masuk dan keluar). */
 export const Range = z.object({ from: z.number().min(0), to: z.number().positive() });
 export type Range = z.infer<typeof Range>;
-
-export const Background = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('color'), color: Color }),
-  z.object({ type: z.literal('gradient'), from: Color, to: Color, angle: num(0, 360).default(180) }),
-  z.object({ type: z.literal('blur'), amount: num(0, 1).default(0.6) }).describe('klip itu sendiri, diperbesar dan diburamkan'),
-  z.object({ type: z.literal('image'), mediaId: Id }),
-]);
-export type Background = z.infer<typeof Background>;
 
 export const Canvas = z.object({
   width: z.number().int().min(128).max(8192).multipleOf(2),

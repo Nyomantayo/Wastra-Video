@@ -22,6 +22,11 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | `POST /api/media/:id/steady` | Baca goyangan video biasa (job `analyze`, sekali per rekaman; 10 menit Full HD kira-kira setengah menit). Berjalan sendiri begitu `steady` sebuah klip dinyalakan. |
 | `GET /api/media/:id/steady` | Data goyangannya: Float32 LE, dipakai preview. 404 bila `hasShake` false. |
 | `POST /api/media/:id/derive` `{kind: 'reverse' \| 'smooth', start, end, factor?, sound?, method?: 'auto' \| 'basic'}` | Buat media turunan dari sebagian rekaman (job `convert`, `result: {mediaId}`): diputar mundur, atau `factor` (2..8) gambar untuk tiap gambar asli. `sound` = suara ikut dibalik. `basic` = tanpa model RIFE. Permintaan yang sudah tercakup turunan lama dijawab dengan yang lama. Pindahkan klipnya dengan operasi `clip.source`. |
+| `POST /api/media/:id/matte` `{model?: 'orang' \| 'teliti', start, end}` | Pisahkan orang dari latarnya pada bagian rekaman ini (job `analyze`, hanya video biasa). `result.matte` = `{file, model, from, to}`, siap ditaruh di `clip.matte` atau `overlay.matte`. Bagian yang pernah diproses langsung dipakai lagi. |
+| `POST /api/projects/:id/captions/translate` `{to?: 'id' \| 'en', all?: false}` | Terjemahkan teks otomatis di komputer ini (job `analyze`). Hasilnya masuk ke `captions.items[].translation` dan `captions.second`; tulisan asli dan waktunya tidak berubah. Yang sudah diterjemahkan dilewati kecuali `all`. `GET /api/translate` = `{ready, hint}`. |
+| `GET /api/projects/:id/captions.srt?text=main\|second\|both` | File subtitle: tulisan asli (bawaan), terjemahannya, atau dua bahasa sekaligus. `captions.vtt` sama, dalam format WebVTT. |
+| `GET /api/media/:id/matte/:file` | Video preview: gambar kecil di atas, topengnya di bawah, dalam satu frame. |
+| `GET /api/matte` | `{ ready, gpu, hint }`: apakah penghapus latar (fitur pilihan `matte`) dan pemercepat GPU-nya sudah dipasang. |
 | `GET /api/slowmo` | `{ ai }`: apakah RIFE sudah dipasang (fitur pilihan `slowmo`). |
 | `POST /api/media/:id/rebuild` | Siapkan ulang proxy & kalibrasi. |
 | `POST /api/cache/clear` | Hapus potongan render sementara buatan aplikasi (hanya atas permintaan pengguna). Balas `{freed}`. |
@@ -59,6 +64,7 @@ Isi `ops` selengkapnya ada di `shared/ops.ts` (dan `editor360://guide` untuk AI 
 | `clip.add` `clip.update` `clip.remove` `clip.move` `clip.split` `clip.duplicate` + `ripple: true` | Teks, gambar, video kecil, suara, teks otomatis, bab, dan titik masuk/keluar ikut bergeser supaya tetap di atas gambar yang sama (`shared/ripple.ts`). Dihitung sekali dari hasil akhir seluruh panggilan. Yang menempel pada klip yang dihapus ikut terhapus, kecuali `clip.remove` diberi `keepAttached: true`. Musik yang membentang sampai akhir video tetap sampai akhir. Tanpa `ripple` waktunya tidak disentuh. |
 | `clip.move {id, index, also?: id[]}` | `also` = klip lain yang ikut pindah sebagai satu rombongan; `index` dihitung di antara klip yang tidak ikut. |
 | `clip.source {id, mediaId}` | Pindahkan klip ke media turunannya, atau kembali ke asalnya. Potongan, kamera, sensor, kurva kecepatan, titik volume, dan tempelan ikut dipetakan (rekaman mikrofon di `audioFrom` dilepas saat diputar mundur), jadi lamanya di timeline tetap. |
+| `clip.update {patch: {matte}}` | Hanya video biasa. `matte` = hasil `POST /api/media/:id/matte` ditambah `background` (latar baru, bentuknya sama dengan `canvas.background`; `null` = latar asli tetap tampil) dan `edge` -1..1 (+ = tepi digeser ke dalam). `null` = latar tidak dihapus. Video kecil: `overlay.update {patch: {matte}}` tanpa `background`, dan mengalahkan `chroma`. |
 | `clip.update {patch: {steady, optics}}` | Hanya video dan foto biasa, juga di `overlay.update` untuk video kecil. `steady`: `mode` `off`, `smooth` (seperti gimbal), `still` (seperti tripod), `amount` 0..1, `crop` 0..0.4 atau `null` = secukupnya. `optics`: `barrel`, `tiltX`, `tiltY`, -1..1. Rumusnya di `shared/steady.ts` dan `shared/warp.ts`. |
 | `items.move {ids, by}` | Geser teks, gambar, video kecil, suara, teks otomatis, atau penanda sekaligus, `by` detik. |
 | `overlay.order {id, to?: 'front'\|'back'\|'up'\|'down', lane?}` | Urutan tumpukan: yang lebih atas menutupi yang di bawahnya. `lane` = lajur tujuan, 0 paling bawah, -1 lajur baru di bawah semuanya. |
@@ -145,8 +151,9 @@ Bawaannya folder `workspace/` di dalam folder aplikasi. Lokasi lain dicatat di `
 ## Suara (TTS lokal)
 | | |
 |---|---|
-| `GET /api/tts/voices` | `{ ready, hint, voices: [{ id, label, lang, license }] }`; `ready:false` + `hint` bila belum dipasang |
-| `POST /api/tts` `{ text, voice?, speed? }` | speed 0.5..2. Balas `Media` audio berstatus `ready` dengan `transcript`. |
+| `GET /api/tts/voices` | `{ ready, hint, voices: [{ id, label, lang, license, paid }] }`; `paid`: boleh di video yang menghasilkan uang (`null` = tidak diketahui); `ready:false` + `hint` bila belum dipasang |
+| `GET /api/tts/voices/:id/sample` | Contoh pendek suara itu (WAV) |
+| `POST /api/tts` `{ text, voice?, speed?, lang? }` | speed 0.5..2. `lang` `id`/`en` hanya untuk suara dwibahasa; tanpa itu ditebak dari teksnya. Balas `Media` audio berstatus `ready` dengan `transcript`. |
 
 ## Rekaman dari aplikasi
 Rekaman hanya bisa dimulai dari browser (izin layar, kamera, dan mikrofon diminta di sana). Bentuk datanya `Recording` di `shared/rekam.ts`; cara kerjanya di [ARSITEKTUR.md](ARSITEKTUR.md#rekaman).

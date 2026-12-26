@@ -4,14 +4,14 @@ import { basename, join } from 'node:path';
 import { createCanvas, loadImage, type SKRSContext2D } from '@napi-rs/canvas';
 import '../lib/raster.ts'; // mendaftarkan font
 import { body, on, oneOf } from '../http.ts';
-import { guessLanguage, toSrt, type Lang } from '../lib/captions.ts';
+import { captionText, guessLanguage, toSrt, type Lang } from '../lib/captions.ts';
 import { UserError } from '../lib/errors.ts';
 import { ffmpeg } from '../lib/ffmpeg.ts';
 import { Graph } from '../lib/graph.ts';
 import { listJobs } from '../lib/jobs.ts';
 import { DIR, ROOT } from '../lib/paths.ts';
 import { findMedia, getMedia, getProject } from '../lib/store.ts';
-import { spokenInfo, VOICES } from '../lib/tts.ts';
+import { spokenInfo, voiceInfo } from '../lib/tts.ts';
 import { exportInfo } from '../render.ts';
 import { cameraAt } from '../../shared/camera.ts';
 import { mediaOf, type Clip, type Media, type Project } from '../../shared/project.ts';
@@ -124,12 +124,12 @@ on('POST', '/api/projects/:id/thumbnail', async ({ req, p }) => {
 // ---------- paket unggah ----------
 const T = {
   id: {
-    open: 'Pembuka', about: (t: string) => `${t}.`, music: 'Musik', voice: 'Suara narasi', chapters: 'Bab',
+    open: 'Pembuka', about: (t: string) => `${t}.`, music: 'Musik', voice: 'Suara narasi', ai: 'dibuat dengan AI (Supertonic 3)', chapters: 'Bab',
     look: 'Video ini 360 derajat. Di HP, gerakkan HP atau geser layar untuk melihat sekeliling. Di komputer, seret gambar dengan mouse. Pilih kualitas 4K atau lebih supaya tajam.',
     tags360: ['video 360', '360 derajat', 'video vr', 'virtual reality', '360 video'], tags: ['vlog', 'indonesia'], hash360: ['#Video360', '#VR'], suffix: ' | Video 360',
   },
   en: {
-    open: 'Intro', about: (t: string) => `${t}.`, music: 'Music', voice: 'Narration voice', chapters: 'Chapters',
+    open: 'Intro', about: (t: string) => `${t}.`, music: 'Music', voice: 'Narration voice', ai: 'AI-generated (Supertonic 3)', chapters: 'Chapters',
     look: 'This is a 360 degree video. On a phone, move the phone or swipe to look around. On a computer, drag the picture with your mouse. Pick 4K or higher for a sharp picture.',
     tags360: ['360 video', 'vr video', 'virtual reality', '360 degree', 'immersive'], tags: ['vlog'], hash360: ['#360Video', '#VR'], suffix: ' | 360 Video',
   },
@@ -191,7 +191,7 @@ function voicesUsed(p: Project) {
     const id = spokenInfo(m.path)?.voice ?? (/^vo-\d+\.wav$/.test(basename(m.path)) ? (guessLanguage(m.transcript ?? '') === 'id' ? 'id_ID-news_tts-medium' : 'en_US-kristin-medium') : null);
     if (id) ids.add(id);
   }
-  return [...ids].map((id) => ({ id, label: VOICES.find((v) => v.id === id)?.label ?? id, license: VOICES.find((v) => v.id === id)?.license ?? 'lisensi tidak diketahui' }));
+  return [...ids].map(voiceInfo);
 }
 /** Apakah berkas hasil ekspor membawa tanda video 360 (kotak uuid Spherical Video). */
 function hasSphericalTag(file: string): boolean {
@@ -199,6 +199,7 @@ function hasSphericalTag(file: string): boolean {
   try { readSync(fd, b, 0, n, size - n); } finally { closeSync(fd); }
   return b.includes(Buffer.from('ffcc8263f8554a938814587a02521fdd', 'hex'));
 }
+const isSupertonic = (v: { id: string }) => v.id.startsWith('supertonic-');
 const comma = (v: number) => v.toFixed(1).replace('.', ',');
 
 export interface Check { ok: boolean; text: string }
@@ -225,8 +226,11 @@ function makeChecks(p: Project, is360: boolean, duration: number, chapterProblem
   if (is360) { const tagged = last && hasSphericalTag(last.output!.path); add(tagged !== false, tagged === false ? 'File ekspor terakhir tidak punya tanda 360. Ekspor ulang dari sini.' : tagged ? 'Tanda video 360 sudah ada di file ekspor terakhir.' : 'Tanda video 360 dipasang otomatis saat ekspor, jadi YouTube langsung mengenalinya.'); }
   if (chapterProblem) add(false, chapterProblem);
   else if (chapters.length) add(true, `${chapters.length} bab sudah sesuai aturan YouTube.`);
-  if (p.captions.items.length) add(true, `${p.captions.items.length} teks siap diunggah sebagai file subtitle (SRT).`);
-  for (const v of voicesUsed(p)) if (/NC|non-komersial/i.test(v.license)) add(false, `Suara otomatis "${v.label}" hanya boleh untuk video yang tidak menghasilkan uang (${v.license.split(',')[0]}). Jangan aktifkan monetisasi, atau rekam suaramu sendiri.`);
+  if (p.captions.items.length) add(true, `${p.captions.items.length} teks siap diunggah sebagai file subtitle (SRT)${p.captions.items.some((c) => c.translation) ? ', dalam dua bahasa' : ''}.`);
+  const voices = voicesUsed(p);
+  for (const v of voices) if (v.paid === false) add(false, `Suara otomatis "${v.label}" hanya boleh untuk video yang tidak menghasilkan uang (${v.license.split(',')[0]}). Jangan aktifkan monetisasi, ganti dengan suara lain, atau rekam suaramu sendiri.`);
+  for (const v of voices) if (v.paid === null) add(false, `Lisensi suara "${v.label}" tidak diketahui. Pastikan boleh dipakai sebelum mengunggah.`);
+  if (voices.some(isSupertonic)) add(true, 'Suara AI di video ini boleh dipakai di video berbayar. Biarkan keterangan suara AI tetap ada di deskripsi; itu syarat lisensinya.');
   const music = [...new Set(p.audio.filter((a) => a.kind === 'music' && a.volume > 0 && !basename(findMedia(a.mediaId)?.path ?? '').startsWith('musik-bawaan-')).map((a) => findMedia(a.mediaId)?.name ?? a.name))];
   if (music.length) add(false, `Pastikan kamu punya izin memakai musik ini: ${music.join(', ')}. Musik berhak cipta bisa membuat video diblokir.`);
   if (duration > 900) add(false, 'Video lebih dari 15 menit. Akun YouTube harus diverifikasi dengan nomor HP dulu.');
@@ -247,15 +251,11 @@ on('POST', '/api/projects/:id/youtube', async ({ req, p }) => {
     about ? about.charAt(0).toLocaleUpperCase('id') + about.slice(1) + (/[.!?]$/.test(about) ? '' : '.') : t.about(title.replace(t.suffix, '')),
     is360 && t.look,
     chapters.length > 0 && `${t.chapters}\n${chapters.map((c) => `${chapterTime(c.t)} ${c.name}`).join('\n')}`,
-    [...voices.map((v) => `${t.voice}: Piper "${v.id}" (${v.license.split(',')[0]})`), ...(music.length ? [`${t.music}: ${music.join(', ')}`] : [])].join('\n'),
+    [...new Set(voices.map((v) => `${t.voice}: ${isSupertonic(v) ? t.ai : `Piper "${v.id}" (${v.license.split(',')[0]})`}`)), ...(music.length ? [`${t.music}: ${music.join(', ')}`] : [])].join('\n'),
     hash.join(' '),
   ].filter(Boolean).join('\n\n').slice(0, 5000);
-  let srt = null;
-  if (project.captions.items.length) {
-    const file = `${fileBase(project)}.srt`;
-    writeFileSync(join(DIR.exports, file), toSrt(project.captions.items));
-    const { file: name, url } = exportInfo(file);
-    srt = { file: name, url };
-  }
-  return { title, description, tags, chapters, checks: makeChecks(project, is360, duration, marks.length ? problem : null, chapters), srt };
+  const said = project.captions.items, tr = project.captions.second && said.some((c) => c.translation) ? project.captions.second : null;
+  const write = (file: string, which: 'main' | 'second', language: Lang) => { writeFileSync(join(DIR.exports, file), toSrt(captionText(said, which))); const x = exportInfo(file); return { file: x.file, url: x.url, language }; };
+  const base = fileBase(project), own = guessLanguage(said.map((c) => c.text).join(' ')), srt = said.length ? write(`${base}${tr ? `.${own}` : ''}.srt`, 'main', own) : null, srt2 = tr ? write(`${base}.${tr}.srt`, 'second', tr) : null;
+  return { title, description, tags, chapters, checks: makeChecks(project, is360, duration, marks.length ? problem : null, chapters), srt, srt2 };
 });

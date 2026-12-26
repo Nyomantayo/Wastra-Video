@@ -27,6 +27,8 @@ export interface Tech {
 }
 export const mediaDir = (id: string) => join(DIR.media, id);
 export const mediaFile = (id: string, name: string) => join(DIR.media, id, name);
+/** Topeng penghapus latar; `preview` = gambar kecil dan topengnya bertumpuk dalam satu video (lihat matte.ts). */
+export const matteFile = (id: string, file: string, preview = false) => mediaFile(id, `matte-${file}${preview ? '.lihat' : ''}.mp4`);
 
 const LIMIT = 24;
 function memo<T>(load: (id: string) => T) {

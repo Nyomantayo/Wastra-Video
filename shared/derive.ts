@@ -44,7 +44,8 @@ export function remapClip(c: Clip, to: Source, m: Remap): Clip {
   // Cara bergerak tercatat di titik awal tiap ruas; sesudah dibalik, titik awalnya adalah titik akhir yang lama.
   if (m.flip) for (const [i, k] of camera.entries()) k.ease = camera[i + 1]?.ease ?? k.ease;
   return {
-    ...c, mediaId: to.id, in: Math.max(0, tidy(a)), out: tidy(b), camera, volumeKeys: volumes(c.volumeKeys, m),
+    // Topengnya bernomor frame menurut rekaman lama.
+    ...c, matte: null, mediaId: to.id, in: Math.max(0, tidy(a)), out: tidy(b), camera, volumeKeys: volumes(c.volumeKeys, m),
     // Rekaman mikrofon terpisah hanya cocok dengan gambar yang berjalan maju.
     audioFrom: c.audioFrom && !m.flip ? { ...c.audioFrom, offset: tidy(c.audioFrom.offset - m.at(0) * c.audioFrom.rate) } : null,
     speedCurve: move(c.speedCurve, m, (t) => ({ speed: speedAt(c, t) })),

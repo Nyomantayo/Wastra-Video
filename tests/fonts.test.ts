@@ -49,5 +49,5 @@ test('teks otomatis memakai font pilihan', () => {
   drawCaption(spy, Captions.parse({ style: 'klasik', font: 'Oswald' }), 'halo', 0, 400, 200);
   drawCaption(spy, Captions.parse({ style: 'klasik' }), 'halo', 0, 400, 200);
   assert.match(seen[0]!, /"Oswald-700"/);
-  assert.match(seen[1]!, /"Inter-700"/);
+  assert.match(seen.at(-1)!, /"Inter-700"/);
 });

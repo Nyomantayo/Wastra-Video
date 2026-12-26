@@ -17,7 +17,7 @@ export interface StorageStatus extends StorageBrief {
 }
 export interface StorageTarget { path: string; state: 'empty' | 'existing' | 'same'; freeBytes: number; needBytes: number; projects: number }
 export interface ExportFile { file: string; path: string; url: string; size: number; createdAt: string }
-export interface Voices { ready: boolean; hint: string; voices: { id: string; label: string; lang: string; license?: string }[] }
+export interface Voices { ready: boolean; hint: string; voices: { id: string; label: string; lang: string; license?: string; paid?: boolean | null }[] }
 export type ConvertFormat = 'mp4-360-4k' | 'mp4-360-8k' | 'mov-prores-360' | 'mp4-flat-1080';
 export type Stabilization = 'lock' | 'follow' | 'off';
 
@@ -87,6 +87,7 @@ export const api = {
   removeOldStorage: (path: string) => call<{ freed: number; kept: number }>('POST', '/storage/remove-old', { path }),
 
   voices: () => call<Voices>('GET', '/tts/voices'),
+  voiceSample: (id: string) => `/api/tts/voices/${encodeURIComponent(id)}/sample`,
   tts: (o: { text: string; voice?: string; speed?: number }) => call<Media>('POST', '/tts', o),
 };
 
@@ -111,6 +112,7 @@ export function upload(file: Blob, name: string, onProgress?: (p: number) => voi
 
 export const mediaUrl = {
   proxy: (m: string) => `/api/media/${id(m)}/proxy`,
+  matte: (m: string, file: string) => `/api/media/${id(m)}/matte/${id(file)}`,
   motion: (m: string) => `/api/media/${id(m)}/motion?v=2`,
   steady: (m: string) => `/api/media/${id(m)}/steady`,
   thumbs: (m: string) => `/api/media/${id(m)}/thumbs`,

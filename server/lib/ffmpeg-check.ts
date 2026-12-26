@@ -27,6 +27,8 @@ export const NEEDS: { part: string; essential?: true; filters: string[]; encoder
   { part: 'teks otomatis', filters: ['whisper'] },
   { part: 'penstabil gambar', filters: ['vidstabdetect', 'vidstabtransform'] },
   { part: 'gerak lambat halus', filters: ['minterpolate'] },
+  { part: 'penghapus latar', filters: ['fillborders', 'pad'] },
+  { part: 'kecepatan suara AI', filters: ['atempo'] },
   { part: 'teks takarir', filters: ['subtitles'] },
 ];
 /** Hanya mempercepat; ketiadaannya tidak dilaporkan sebagai kekurangan. */

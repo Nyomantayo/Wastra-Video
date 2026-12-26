@@ -99,16 +99,13 @@ export const captionByWord = (style: Captions['style']) => style === 'sorot' || 
 /** Penanda keadaan gambar teks otomatis; penanda sama = gambar sama. */
 export const captionKey = (style: Captions['style'], word: number, now: CaptionNow) => (now.t - now.times[word]! < MOVING[style]! ? `${word} ${now.t.toFixed(4)}` : `${word}`);
 
-/** Teks otomatis (caption). `word` = nomor kata yang sedang diucapkan, dipakai gaya yang menandai kata. */
-export function drawCaption(ctx: TextContext, c: Captions, text: string, word: number, w: number, h: number, now?: CaptionNow): TextBox {
+/** Satu kelompok baris teks otomatis: ukurannya dihitung dulu, lalu digambar dengan titik tengah vertikal `middle`. */
+function captionBlock(ctx: TextContext, c: Captions, text: string, w: number, h: number): { height: number; paint: (middle: number, word: number, now?: CaptionNow) => TextBox } {
   const style = c.style, size = Math.max(6, c.size * Math.min(w, h) * (BIG.has(style) ? 1.12 : 1));
   const face = c.font ? fontFace({ font: c.font, bold: style !== 'minimal', italic: false }) : BIG.has(style) ? 'Poppins-700' : style === 'neon' ? 'Fredoka-700' : style === 'minimal' ? 'Inter-400' : 'Inter-700';
   const words = (style === 'tebal' ? text.toLocaleUpperCase('id') : text).split(/\s+/).filter(Boolean);
-  ctx.save();
-  ctx.font = `${size}px "${face}", "Segoe UI Emoji", sans-serif`;
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  ctx.lineJoin = 'round';
+  const pen = () => { ctx.save(); ctx.font = `${size}px "${face}", "Segoe UI Emoji", sans-serif`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.lineJoin = 'round'; };
+  pen();
   const gap = ctx.measureText(' ').width * (style === 'sorot' ? 1.25 : 1), widths = words.map((x) => ctx.measureText(x).width), limit = w * 0.86;
   // Baris seimbang: isi tiap baris mendekati rata-rata supaya tidak ada satu kata tersisa sendirian.
   const total = widths.reduce((s, x) => s + x + gap, -gap), rows = Math.max(1, Math.ceil(total / limit)), target = Math.min(limit, (total / rows) * 1.08);
@@ -120,45 +117,62 @@ export function drawCaption(ctx: TextContext, c: Captions, text: string, word: n
   });
   lines.push({ from, to: words.length, width });
   const line = size * 1.28, padX = size * 0.5, padY = size * 0.24, bw = Math.max(...lines.map((l) => l.width)) + padX * 2, bh = lines.length * line + padY * 2;
-  const box: TextBox = { x: (w - bw) / 2, y: c.y * h - bh / 2, width: bw, height: bh, lines: lines.map((l) => words.slice(l.from, l.to).join(' ')), fontSize: size };
-  if (style === 'kotak') {
-    ctx.fillStyle = '#000000';
-    ctx.globalAlpha = 0.68;
-    ctx.beginPath();
-    ctx.roundRect(box.x, box.y, bw, bh, size * 0.28);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-  }
-  if (captionMoves(style) || style === 'warna' || style === 'neon') { drawMoving(ctx as Pen, c, words, widths, gap, lines, box, word, now ?? { t: Infinity, times: words.map(() => 0), end: Infinity }, w, line, padY); ctx.restore(); return box; }
-  lines.forEach((l, row) => {
-    const y = box.y + padY + (row + 0.5) * line;
-    let x = (w - l.width) / 2;
-    for (let i = l.from; i < l.to; i++) {
-      const active = style === 'sorot' && i === word;
-      if (active) {
-        ctx.fillStyle = c.accent;
-        ctx.beginPath();
-        ctx.roundRect(x - size * 0.18, y - size * 0.62, widths[i]! + size * 0.36, size * 1.24, size * 0.24);
-        ctx.fill();
-      } else if (style !== 'kotak') {
-        ctx.shadowColor = 'rgba(0,0,0,0.6)';
-        ctx.shadowBlur = size * (style === 'minimal' ? 0.22 : 0.12);
-        ctx.shadowOffsetY = size * 0.04;
-        if (style !== 'minimal') {
-          ctx.strokeStyle = '#000000';
-          ctx.lineWidth = size * (style === 'tebal' ? 0.24 : 0.16);
-          ctx.strokeText(words[i]!, x, y);
-          ctx.shadowColor = 'transparent';
-        }
-      }
-      ctx.fillStyle = active ? '#000000' : c.color;
-      ctx.fillText(words[i]!, x, y);
-      ctx.shadowColor = 'transparent';
-      x += widths[i]! + gap;
-    }
-  });
   ctx.restore();
-  return box;
+  const paint = (middle: number, word: number, now?: CaptionNow): TextBox => {
+    const box: TextBox = { x: (w - bw) / 2, y: middle - bh / 2, width: bw, height: bh, lines: lines.map((l) => words.slice(l.from, l.to).join(' ')), fontSize: size };
+    pen();
+    if (style === 'kotak') {
+      ctx.fillStyle = '#000000';
+      ctx.globalAlpha = 0.68;
+      ctx.beginPath();
+      ctx.roundRect(box.x, box.y, bw, bh, size * 0.28);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    if (captionMoves(style) || style === 'warna' || style === 'neon') { drawMoving(ctx as Pen, c, words, widths, gap, lines, box, word, now ?? { t: Infinity, times: words.map(() => 0), end: Infinity }, w, line, padY); ctx.restore(); return box; }
+    lines.forEach((l, row) => {
+      const y = box.y + padY + (row + 0.5) * line;
+      let x = (w - l.width) / 2;
+      for (let i = l.from; i < l.to; i++) {
+        const active = style === 'sorot' && i === word;
+        if (active) {
+          ctx.fillStyle = c.accent;
+          ctx.beginPath();
+          ctx.roundRect(x - size * 0.18, y - size * 0.62, widths[i]! + size * 0.36, size * 1.24, size * 0.24);
+          ctx.fill();
+        } else if (style !== 'kotak') {
+          ctx.shadowColor = 'rgba(0,0,0,0.6)';
+          ctx.shadowBlur = size * (style === 'minimal' ? 0.22 : 0.12);
+          ctx.shadowOffsetY = size * 0.04;
+          if (style !== 'minimal') {
+            ctx.strokeStyle = '#000000';
+            ctx.lineWidth = size * (style === 'tebal' ? 0.24 : 0.16);
+            ctx.strokeText(words[i]!, x, y);
+            ctx.shadowColor = 'transparent';
+          }
+        }
+        ctx.fillStyle = active ? '#000000' : c.color;
+        ctx.fillText(words[i]!, x, y);
+        ctx.shadowColor = 'transparent';
+        x += widths[i]! + gap;
+      }
+    });
+    ctx.restore();
+    return box;
+  };
+  return { height: bh, paint };
+}
+/**
+ * Teks otomatis (caption). `word` = nomor kata yang sedang diucapkan, dipakai gaya yang menandai kata.
+ * `below` = terjemahannya, digambar lebih kecil di bawahnya; keduanya bersama-sama berpusat di c.y.
+ */
+export function drawCaption(ctx: TextContext, c: Captions, text: string, word: number, w: number, h: number, now?: CaptionNow, below = ''): TextBox {
+  const top = captionBlock(ctx, c, text, w, h);
+  if (!below) return top.paint(c.y * h, word, now);
+  const under = captionBlock(ctx, { ...c, size: c.size * 0.74, style: c.style === 'kotak' || c.style === 'minimal' ? c.style : 'klasik' }, below, w, h), gap = c.style === 'kotak' ? c.size * Math.min(w, h) * 0.12 : 0;
+  const total = top.height + gap + under.height, y = Math.max(0, Math.min(c.y * h - total / 2, h * 0.985 - total));
+  const a = top.paint(y + top.height / 2, word, now), b = under.paint(y + top.height + gap + under.height / 2, -1), x = Math.min(a.x, b.x);
+  return { x, y: a.y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: total, lines: [...a.lines, ...b.lines], fontSize: a.fontSize };
 }
 /** Gaya yang mengikuti kata demi kata: membesar, berwarna, karaoke, muncul, neon, dan garis berjalan. */
 function drawMoving(pen: Pen, c: Captions, words: readonly string[], widths: readonly number[], gap: number, lines: readonly { from: number; to: number; width: number }[], box: TextBox, word: number, now: CaptionNow, w: number, line: number, padY: number): void {

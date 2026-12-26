@@ -12,6 +12,7 @@
     "build": "vite build web",
     "typecheck": "tsc --noEmit",
     "setup-tts": "node scripts/setup-tts.ts",
+    "setup-voices": "node scripts/setup-voices.ts",
     "setup-vision": "node scripts/setup-vision.ts",
     "setup-fonts": "node scripts/setup-fonts.ts",
     "setup-whisper": "node scripts/setup-whisper.ts",
@@ -19,6 +20,8 @@
     "setup-opencl": "node scripts/setup-opencl.ts",
     "package": "node scripts/make-package.ts",
     "setup-slowmo": "node scripts/setup-slowmo.ts",
+    "setup-matte": "node scripts/setup-matte.ts",
+    "setup-translate": "node scripts/setup-translate.ts",
     "test": "node --test tests/*.test.ts"
   },
   "engines": {

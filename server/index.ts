@@ -164,7 +164,7 @@ on('POST', '/api/tts', async ({ req }) => {
   if (!text) throw new UserError('text wajib diisi');
   if (text.length > 5000) throw new UserError('Teks terlalu panjang (maksimal 5000 huruf). Bagi per scene.');
   const outFile = join(DIR.uploads, `vo-${Date.now()}.wav`);
-  await (await tts()).synthesize(text, { voice: b.voice || undefined, speed: Math.max(0.5, Math.min(2, Number(b.speed) || 1)), outFile });
+  await (await tts()).synthesize(text, { voice: b.voice || undefined, lang: b.lang === 'id' || b.lang === 'en' ? b.lang : undefined, speed: Math.max(0.5, Math.min(2, Number(b.speed) || 1)), outFile });
   return importFile(outFile, { name: `VO: ${text.slice(0, 48)}${text.length > 48 ? '…' : ''}`, transcript: text, wait: true });
 });
 

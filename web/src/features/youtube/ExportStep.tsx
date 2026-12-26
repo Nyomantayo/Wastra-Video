@@ -1,3 +1,4 @@
+import { LANG_NAME, type Lang } from '../../../../shared/language.ts';
 import { CircleAlert, CircleCheck, Clapperboard, ExternalLink, FolderOpen } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { player } from '../../engine/player.ts';
@@ -33,7 +34,7 @@ export function ExportStep() {
       <div className="row"><CircleCheck size={18} color="var(--good)" /><b className="grow ellipsis" style={{ userSelect: 'text' }}>{job.output.file}</b><span className="muted num">{bytes(job.output.size)}</span></div>
       <div className="row"><Button tone="primary" size="big" icon={FolderOpen} onClick={() => void api.openFolder('exports').catch(toastError)}>Buka folder hasil</Button><Button tone="ghost" onClick={() => set({ jobId: null })}>Ekspor lagi</Button></div>
       {d.jobRev !== f.p.rev && <p className="note warn">Proyek ini berubah setelah diekspor. Tekan “Ekspor lagi” kalau perubahannya mau ikut diunggah.</p>}
-      <HowTo is360={f.kind === '360'} long={f.seconds > 900} srt={pack?.srt?.file} burned={f.p.captions.visible} thumb={d.thumb?.file} title={d.title} description={d.description} tags={d.tags} />
+      <HowTo is360={f.kind === '360'} long={f.seconds > 900} srt={pack?.srt?.file} srt2={pack?.srt2 ?? undefined} burned={f.p.captions.visible} thumb={d.thumb?.file} title={d.title} description={d.description} tags={d.tags} />
     </div>
   );
   return (
@@ -52,7 +53,7 @@ export function ExportStep() {
   );
 }
 
-function HowTo({ is360, long, srt, burned, thumb, title, description, tags }: { is360: boolean; long: boolean; srt?: string; burned: boolean; thumb?: string; title: string; description: string; tags: string }) {
+function HowTo({ is360, long, srt, srt2, burned, thumb, title, description, tags }: { is360: boolean; long: boolean; srt?: string; srt2?: { file: string; language: Lang }; burned: boolean; thumb?: string; title: string; description: string; tags: string }) {
   return (
     <div className="howto">
       <div className="row between"><h3>Cara mengunggah</h3><a className="btn small" href="https://studio.youtube.com" target="_blank" rel="noreferrer"><ExternalLink size={14} />Buka YouTube Studio</a></div>
@@ -62,6 +63,7 @@ function HowTo({ is360, long, srt, burned, thumb, title, description, tags }: { 
         {thumb && <li>Di bagian Thumbnail, pilih <b>{thumb}</b> dari folder yang sama. Kalau pilihannya terkunci, verifikasi nomor HP dulu di YouTube.</li>}
         {long && <li>Videomu lebih dari 15 menit. YouTube hanya menerimanya dari akun yang nomor HP-nya sudah diverifikasi.</li>}
         {srt && <li>{burned ? 'Boleh dilewati: ' : ''}Di langkah Elemen video, tambahkan subtitle dari file <b>{srt}</b>.{burned && ' Teksnya sudah tertulis di gambar. File ini berguna kalau penonton memakai terjemahan otomatis.'}</li>}
+        {srt2 && <li>Untuk penonton lain, tambahkan juga subtitle bahasa {LANG_NAME[srt2.language]} dari file <b>{srt2.file}</b>.</li>}
         {is360 && <li>YouTube mengenali video 360 dengan sendirinya. Tampilan bisa diputar dan kualitas 8K baru muncul setelah pemrosesan selesai, kadang beberapa jam. Simpan dulu sebagai <b>Pribadi</b>, periksa, baru terbitkan.</li>}
         {!is360 && <li>Kualitas 4K baru muncul setelah YouTube selesai memproses. Tunggu dulu sebelum membagikan tautannya.</li>}
       </ol>

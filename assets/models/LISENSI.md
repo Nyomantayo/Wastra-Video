@@ -14,3 +14,4 @@ Pustaka yang ikut dipasang ke `.venv`: OpenCV `opencv-python-headless` (Apache 2
 
 Keduanya lisensi bebas: boleh dipakai untuk video pribadi maupun komersial. Bila aplikasi ini dibagikan bersama modelnya, sertakan catatan ini.
 Folder `whisper/` (bila ada) milik fitur teks otomatis dan punya catatannya sendiri.
+Folder `translate/` (bila ada) berisi penerjemah teks: model Hy-MT3 1.8B (Apache 2.0, © Tencent) dan llama.cpp (MIT). Folder `matte/` berisi penghapus latar: Longpipe dan BiRefNet (keduanya MIT).

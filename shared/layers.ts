@@ -114,10 +114,18 @@ export function wordTimes(c: CaptionItem): number[] {
   let sum = 0;
   return w.map((x) => { const t = c.start + ((c.end - c.start) * sum) / total; sum += x.length + 1.5; return t; });
 }
+/** Tulisan yang benar-benar tampil: aslinya, terjemahannya, atau keduanya. Yang belum diterjemahkan memakai tulisan aslinya. */
+export function captionShown(c: Pick<Captions, 'show'>, item: CaptionItem): { item: CaptionItem; below: string } {
+  const tr = c.show === 'main' ? '' : item.translation?.trim() ?? '';
+  if (!tr) return { item, below: '' };
+  // Waktu tiap kata hanya diketahui untuk bahasa aslinya; pada terjemahan dibagi rata menurut panjang kata.
+  return c.show === 'both' ? { item, below: tr } : { item: { ...item, text: tr, wordStarts: undefined }, below: '' };
+}
 /** Teks yang tampil pada waktu t beserta nomor kata yang sedang diucapkan. */
-export function captionAt(c: Captions, t: number): { item: CaptionItem; word: number; now: { t: number; times: number[]; end: number } } | null {
+export function captionAt(c: Captions, t: number): { item: CaptionItem; word: number; below: string; now: { t: number; times: number[]; end: number } } | null {
   if (!c.visible) return null;
-  const item = c.items.findLast((x) => t >= x.start && t < x.end);
-  const times = item && wordTimes(item);
-  return item ? { item, word: Math.max(0, times!.findLastIndex((x) => x <= t)), now: { t, times: times!, end: item.end } } : null;
+  const said = c.items.findLast((x) => t >= x.start && t < x.end);
+  if (!said) return null;
+  const { item, below } = captionShown(c, said), times = wordTimes(item);
+  return { item, below, word: Math.max(0, times.findLastIndex((x) => x <= t)), now: { t, times, end: item.end } };
 }

@@ -3,10 +3,11 @@ import { DEFAULT_CAMERA, projectionRadius, type CameraState } from '../../../sha
 import { bakeColor, bakeLayers, bakeStyle, layered, logTable, plainColor, type Lut, type LutOf, type Toning } from '../../../shared/color.ts';
 import { DEG, type Mat3 } from '../../../shared/math.ts';
 import { clipBox, flatView } from '../../../shared/layers.ts';
+import { matteRamp } from '../../../shared/matte.ts';
 import type { Warp } from '../../../shared/warp.ts';
 import { Grade, TRANSITIONS, type Background, type ChromaKey, type Clip, type ColorPlus, type Fx, type ImageOverlay, type Media } from '../../../shared/project.ts';
 import { createTable, createTexture, Program, Target, type Uniform } from './gl.ts';
-import { BLUR_FS, BOARD_FS, COPY_FS, FILL_FS, FLAT_FS, FX_FS, KEY_FS, MIX_FS, QUAD_VS, SHADOW_FS, SHARP_FS, TINT_FS, TONE_FS, VIEW_FS } from './shaders.ts';
+import { BLUR_FS, BOARD_FS, COPY_FS, FILL_FS, FLAT_FS, FX_FS, KEY_FS, LIFT_FS, MIX_FS, QUAD_VS, SHADOW_FS, SHARP_FS, TINT_FS, TONE_FS, VIEW_FS } from './shaders.ts';
 
 export interface Picture { tex: WebGLTexture; width: number; height: number }
 /** Satu gambar bergerak: klip utama atau video kecil. */
@@ -25,6 +26,8 @@ export interface Content {
   paint: Paint;
   /** hasil censorBlock(): 8 angka per area */
   censors: readonly number[];
+  /** topeng orang seukuran `picture`; terisi bila latarnya dihapus pada frame ini */
+  mask?: { picture: Picture; edge: number } | null;
 }
 export interface Table { tex: WebGLTexture; size: number }
 /** Warna sesudah grade. `pass` = butuh langkah tersendiri; tanpa itu tabel klip cukup dipakai saat gambarnya diambil. */
@@ -89,6 +92,8 @@ export class Renderer {
   private soft: Target;
   private soft2: Target;
   private cut: Target;
+  private lift: Program;
+  private person: Target;
   /** garis miring pada bagian yang terlalu terang atau terlalu gelap */
   zebra = false;
   private tables = new Map<string, Table | null>();
@@ -128,6 +133,8 @@ export class Renderer {
     this.soft = new Target(gl, true);
     this.soft2 = new Target(gl, true);
     this.cut = new Target(gl, true);
+    this.lift = make(LIFT_FS);
+    this.person = new Target(gl);
     this.none = createTable(gl, 2, new Float32Array(24));
     this.mix = make(MIX_FS);
     this.sceneA = new Target(gl, true);
@@ -214,6 +221,16 @@ export class Renderer {
     });
   }
 
+  /** Seperti painted(), tetapi latarnya hilang. Topengnya lewat zoom, geser, dan penghalus goyangan yang sama dengan gambarnya. */
+  private lifted(s: Content & { mask: NonNullable<Content['mask']> }, rect: Rect, W: number, H: number, corner: number, out: () => void, ...more: [fx?: { set: Fx; time: number; frame: number } | null, sharp?: number]) {
+    const w = rect[2] * W, h = rect[3] * H, a = Math.max(1, Math.round(w)), b = Math.max(1, Math.round(h)), { lo, hi } = matteRamp(s.mask.edge);
+    this.painted(s, FULL, a, b, 0, () => this.cut.bind(a, b), ...more);
+    this.person.bind(a, b);
+    this.flat.draw({ rect: FULL, dim: [a, b], corner: 0, ...flatUniforms(s.mask.picture, w, h, s.pan, '#000000', s.warp), ...PLAIN, ...this.toneOf(null) });
+    out();
+    this.lift.draw({ rect, dim: [w, h], corner, img: { tex: this.cut.tex }, mask: { tex: this.person.tex }, ramp: [lo, hi] });
+  }
+
   private background(s: Scene, target: Target, W: number, H: number) {
     const bg = s.background;
     if (bg.type === 'blur' && s.picture) {
@@ -273,11 +290,14 @@ export class Renderer {
     gl.disable(gl.BLEND);
     this.background(s, target, W, H);
     // Kanvas preview lebih kecil dari hasil ekspor, jadi ketajamannya dikurangi supaya kesannya setara.
-    this.painted(s, rect, W, H, corner, () => {
+    const cut = s.picture && s.mask, out = () => {
       target.bind(W, H);
       gl.enable(gl.BLEND);
-      if (s.clip.shadow > 0) this.shade.draw({ rect: FULL, dim: [W, H], box: [rect[0] * W, rect[1] * H, rect[2] * W, rect[3] * H], corner, amount: s.clip.shadow });
-    }, active(s.clip.fx) ? { set: s.clip.fx, time: s.since, frame: s.frame } : null, 1.4 * Math.min(1, s.grade.sharpness + s.paint.sharp) * Math.min(1, W / s.canvasWidth));
+      // Bayangan kotak hanya masuk akal selama kotaknya terlihat, bukan di sekeliling orang yang latarnya sudah hilang.
+      if (s.clip.shadow > 0 && !cut) this.shade.draw({ rect: FULL, dim: [W, H], box: [rect[0] * W, rect[1] * H, rect[2] * W, rect[3] * H], corner, amount: s.clip.shadow });
+    }, fx = active(s.clip.fx) ? { set: s.clip.fx, time: s.since, frame: s.frame } : null, sharp = 1.4 * Math.min(1, s.grade.sharpness + s.paint.sharp) * Math.min(1, W / s.canvasWidth);
+    if (s.picture && s.mask) this.lifted({ ...s, mask: s.mask }, rect, W, H, corner, out, fx, sharp);
+    else this.painted(s, rect, W, H, corner, out, fx, sharp);
     gl.disable(gl.BLEND);
   }
 
@@ -301,6 +321,7 @@ export class Renderer {
   inset(c: Content, w: number, h: number, chroma: ChromaKey | null = null) {
     const { gl } = this, screen = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); };
     gl.disable(gl.BLEND);
+    if (c.picture && c.mask) { this.lifted({ ...c, mask: c.mask }, FULL, w, h, 0, screen); return; }
     this.painted(c, FULL, w, h, 0, chroma ? () => this.cut.bind(w, h) : screen);
     if (!chroma) return;
     screen();

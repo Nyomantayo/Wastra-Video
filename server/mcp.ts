@@ -9,10 +9,11 @@ import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/proto
 import type { CallToolResult, ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { cameraAt, type CameraState } from '../shared/camera.ts';
+import { guessLanguage } from '../shared/language.ts';
 import { SOUND_PRESETS } from '../shared/dsp.ts';
 import { clamp } from '../shared/math.ts';
 import { applyOps, OpError, type OpInput } from '../shared/ops.ts';
-import { AUDIO_ENHANCE, Background, CANVAS_PRESETS, CAPTION_STYLES, Clip, Grade, LOGS, LOOKS, Mask, MAX_CENSOR, MAX_MASK, OVERLAY_ANIMS, TextOverlay, TRACKS, TRANSITIONS, AudioFx, type AudioItem, type CanvasPreset, type Censor, type Job, type LogKind, type Media, type Project, type Track, type TrackId } from '../shared/project.ts';
+import { AUDIO_ENHANCE, Background, CANVAS_PRESETS, CAPTION_SHOW, CAPTION_STYLES, Clip, Grade, LOGS, LOOKS, Mask, MAX_CENSOR, MAX_MASK, OVERLAY_ANIMS, TextOverlay, TRACKS, TRANSITIONS, AudioFx, type AudioItem, type CanvasPreset, type Censor, type ClipMatte, type Job, type LogKind, type Matte, type Media, type Project, type Track, type VideoOverlay, type TrackId } from '../shared/project.ts';
 import type { Recording } from '../shared/rekam.ts';
 import { slowFactor } from '../shared/derive.ts';
 import { heardRange } from '../shared/sound.ts';
@@ -34,7 +35,7 @@ import { MAX_SIDE, plan, sheet, textBox, type Tile, type Wave } from './mcp/shee
 type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 type ProjectView = { project: Project; canUndo: boolean; canRedo: boolean };
 interface LibraryFile { path: string; name: string; size: number; kind: string; mediaId: string | null }
-interface Voices { ready: boolean; hint: string; voices: { id: string; label: string; lang: string }[] }
+interface Voices { ready: boolean; hint: string; voices: { id: string; label: string; lang: string; license?: string; paid?: boolean | null }[] }
 interface Sfx { id: string; name: string; category: string; duration: number }
 interface Point { t: number; yaw: number; pitch: number; size: number; score: number }
 interface Tracked { keys: Point[]; lost: [number, number] | null; lostRanges?: [number, number][] }
@@ -148,7 +149,7 @@ const place = {
   offset: sec.default(0).describe('with scene_id: seconds after the scene starts'),
   start: sec.optional().describe('or an absolute TIMELINE time; use this or scene_id'),
 };
-const voiceInput = z.string().optional().describe('voice id from get_overview; default is the Indonesian voice');
+const voiceInput = z.string().optional().describe('voice id from get_overview, which also says if it may be used in monetised videos; the default is the first one listed');
 const speedInput = z.number().min(0.5).max(2).default(1).describe('speaking speed');
 const FitScene = z.enum(['extend', 'match', 'off']);
 
@@ -227,11 +228,13 @@ export function createMcpServer(baseUrl: string): McpServer {
     return m;
   }
   /** Gagalkan lebih awal bila TTS belum siap, sebelum apa pun dibuat. */
-  async function needVoice(voice?: string): Promise<boolean> {
+  async function needVoice(voice?: string): Promise<(text: string) => boolean> {
     const v = await api.json<Voices>('GET', '/api/tts/voices');
     if (!v.ready) throw new ToolError(`Voice over is not installed yet: ${v.hint} Or leave out the narration for now.`);
     if (voice && !v.voices.some((x) => x.id === voice)) throw new ToolError(`Voice "${voice}" does not exist. Choose: ${v.voices.map((x) => `${x.id} (${x.label})`).join(', ')}`);
-    return !((voice ? v.voices.find((x) => x.id === voice) : v.voices[0])?.lang ?? 'id').startsWith('id');
+    const lang = (voice ? v.voices.find((x) => x.id === voice) : v.voices[0])?.lang ?? 'id';
+    // Suara dwibahasa membaca sesuai bahasa naskahnya, sama dengan server/lib/tts.ts.
+    return (text) => (lang.includes('id') && lang.includes('en') ? guessLanguage(text) === 'en' : !lang.startsWith('id'));
   }
   async function waitFor<T>(read: () => Promise<T>, done: (x: T) => boolean, frac: (x: T) => number, seconds: number, extra: Extra): Promise<T> {
     const end = Date.now() + seconds * 1000;
@@ -288,7 +291,7 @@ export function createMcpServer(baseUrl: string): McpServer {
       `\nPROJECTS\n${projects.map((p) => `- ${p.id} "${p.name}" ${clock(p.duration)}, ${p.clips} scenes, ${p.width}x${p.height}, edited ${p.updatedAt}`).join('\n') || '(none: use create_project)'}`,
       `\nMEDIA (use the id)\n${shown.map(line).join('\n') || '(none: use import_media)'}${spoken ? `\n- plus ${spoken} generated voice over file(s)` : ''}`,
       fresh.length ? `\nFILES NOT IMPORTED YET (import_media with the path)\n${fresh.map((f) => `- ${f.path} (${f.kind}, ${mb(f.size)})`).join('\n')}` : '',
-      `\nVOICES\n${voices.ready ? voices.voices.map((v, i) => `- ${v.id} ${v.label} ${v.lang}${i ? '' : ' (default)'}`).join('\n') : `not installed: ${voices.hint}`}`,
+      `\nVOICES\n${voices.ready ? voices.voices.map((v, i) => `- ${v.id} ${v.label} ${v.lang}${v.paid === undefined ? '' : `, monetised videos: ${v.paid === null ? 'licence unknown' : v.paid ? 'allowed' : 'NOT allowed'}`}${i ? '' : ' (default)'}`).join('\n') : `not installed: ${voices.hint}`}`,
       sfx.length ? `\nSOUND EFFECTS (add_audio with sfx)\n${sfx.map((x) => `${x.id} (${x.name}, ${r2(x.duration)} s)`).join(', ')}` : '',
       luts.length ? `\nCOLOUR LUTS (scene color.lut.name)\n${luts.join(', ')}` : '',
       active.length ? `\nJOBS\n${active.map((j) => `- ${jobLine(j)}`).join('\n')}` : '',
@@ -492,7 +495,7 @@ export function createMcpServer(baseUrl: string): McpServer {
     }));
     if (a.music && (await getMedia(a.music.media_id, media)).kind !== 'audio') throw new ToolError('music.media_id must be an audio file.');
     // 2. Narasi
-    const notes: string[] = [], speakers = drafts.filter((d) => d.s.narration?.trim()), english = speakers.length ? await needVoice(a.voice) : false;
+    const notes: string[] = [], speakers = drafts.filter((d) => d.s.narration?.trim()), english = speakers.length ? await needVoice(a.voice) : () => false;
     for (const [i, d] of speakers.entries()) {
       await progress(extra, i, speakers.length, `voice over ${i + 1}/${speakers.length}`);
       d.voice = await speak(d.s.narration!, a.voice, a.voice_speed);
@@ -523,7 +526,7 @@ export function createMcpServer(baseUrl: string): McpServer {
       if (d.voice) {
         const item = { id: newId('aud'), kind: 'voice' as const, mediaId: d.voice.id, name: d.s.name || short(d.s.narration!, 40), start: r2(at.start + at.transition + LEAD), duration: d.voice.duration };
         ops.push({ op: 'audio.add', item });
-        if (a.captions) ops.push(...captionOps(d.s.narration!, item, p, english));
+        if (a.captions) ops.push(...captionOps(d.s.narration!, item, p, english(d.s.narration!)));
       }
     });
     if (a.music) { const { media_id, ...m } = a.music; ops.push({ op: 'audio.add', item: { id: newId('aud'), kind: 'music', mediaId: media_id, name: media.get(media_id)!.name, start: 0, duration: Math.max(0.1, r2(layout.at(-1)!.end)), loop: true, ...m } }); }
@@ -693,7 +696,7 @@ export function createMcpServer(baseUrl: string): McpServer {
     }
     const id = newId('aud'), item: Pick<AudioItem, 'id' | 'start' | 'duration'> = { id, start, duration: v.duration };
     ops.push({ op: 'audio.add', item: { ...item, kind: 'voice', mediaId: v.id, name: short(a.text, 40), volume: a.volume } });
-    if (a.captions) ops.push(...captionOps(a.text, item, p, english));
+    if (a.captions) ops.push(...captionOps(a.text, item, p, english(a.text)));
     return (await commit(p, media, ops, { note: [`Voice over added: ${id}, ${v.duration.toFixed(1)} s.`, ...notes].join(' '), ripple: true })).result;
   });
   const withCaptions = (p: Project, v: AudioItem): OpInput[] => [{ op: 'audio.remove', id: v.id }, ...captionsOf(p, v).map((c) => ({ op: 'caption.remove' as const, id: c.id }))];
@@ -873,6 +876,36 @@ export function createMcpServer(baseUrl: string): McpServer {
     return show(f.jpeg, `${note} Censors now: ${censors.map((x) => `${x.id} "${x.name}" size ${r2(x.size)}`).join(', ') || 'none'}.\n${f.text}`);
   });
 
+  tool('remove_background', {
+    title: 'Hapus latar', kind: 'change',
+    input: {
+      project_id: projectId, scene_id: sceneId.optional().describe('the scene whose background is replaced'), item_id: z.string().optional().describe('or a small video (overlay id): only the person stays visible on top of the main video'),
+      action: z.enum(['remove', 'restore']).default('remove').describe('restore = show the original background again'), method: z.enum(['people', 'precise']).default('people').describe('people = fast, finds people; precise = also products, animals and people with props, cleaner edges, about 5 times slower'),
+      background: Background.default({ type: 'blur', amount: 0.6 }).describe('scene only, what appears behind the person: {"type":"color","color":"#101014"} | {"type":"gradient","from":"#..","to":"#..","angle":180} | {"type":"image","mediaId":"med_.."} | {"type":"blur","amount":0.6}'),
+      edge: z.number().min(-1).max(1).default(0.15).describe('raise when a rim of the old background is left, lower when hair or fingers are cut off'), wait_seconds: wait.default(45), job_id: z.string().optional().describe('the job of an earlier call that ran out of time'),
+    },
+    description: 'Remove the background behind a person without a green screen, in a scene or a small video. Normal video only, not 360 and not photos. It runs on this computer. For a VIDEO as new background: put that video in the main track, add the person with add_small_video (width 1 for full size), then use item_id here. Always look at the returned frames: thin things and fast hands can be cut off.',
+  }, async (a, extra) => {
+    const { project: p, media } = await load(a.project_id);
+    if (!a.scene_id === !a.item_id) throw new ToolError('Give either scene_id or item_id.');
+    const s = a.scene_id ? findScene(p, a.scene_id) : null, o = a.item_id ? p.overlays.find((x) => x.id === a.item_id) : null;
+    if (a.item_id && o?.type !== 'video') throw new ToolError(`${a.item_id} is not a small video. Small videos: ${p.overlays.filter((x) => x.type === 'video').map((x) => x.id).join(', ') || 'none; add_small_video first'}.`);
+    const v = o as VideoOverlay | null, m = await getMedia(s ? s.clip.mediaId : v!.mediaId, media), name = s ? `scene ${s.index + 1}` : v!.id;
+    const put = (matte: ClipMatte | Matte | null): OpInput[] => s ? [{ op: 'clip.update', id: s.clip.id, patch: { matte: matte && { ...matte, background: a.background } } }] : [{ op: 'overlay.update', id: v!.id, patch: { matte } }];
+    let matte: Matte | null = null;
+    if (a.action === 'remove') {
+      if (m.is360 || m.kind === 'image' || m.kind === 'audio') throw new ToolError(`${m.name} is ${m.is360 ? '360 footage' : m.kind}; only normal video works.`);
+      const span = s ? { start: s.clip.in, end: s.clip.out } : { start: v!.in, end: Math.min(m.duration, v!.in + v!.duration * v!.speed) };
+      const job = a.job_id ? await findJob(a.job_id) : await api.json<Job>('POST', `/api/media/${m.id}/matte`, { model: a.method === 'people' ? 'orang' : 'teliti', ...span });
+      const r = await analysis<{ matte: Omit<Matte, 'edge'> }>(job, a.wait_seconds, extra);
+      if (!r) return later(job, 'remove_background');
+      matte = { ...r.matte, edge: a.edge };
+    }
+    const note = matte ? `The background of ${name} is gone.${s ? '' : ' Only the person is visible now.'}` : `${name} shows its original background again.`;
+    const { project } = await commit(p, media, put(matte)), f = await framesOf(project, media, s ? spots(findScene(project, s.clip.id), project, 3) : [0.15, 0.5, 0.85].map((k) => v!.start + v!.duration * k), 900);
+    return show(f.jpeg, `${note}\n${f.text}`);
+  });
+
   tool('color_area', {
     title: 'Warna sebagian', kind: 'change',
     input: {
@@ -922,18 +955,20 @@ export function createMcpServer(baseUrl: string): McpServer {
   tool('set_captions', {
     title: 'Teks otomatis', kind: 'change',
     input: {
-      project_id: projectId, action: z.enum(['auto', 'srt', 'edit', 'clear', 'style']).default('style').describe('auto = listen to the voice overs and the speech in the footage and make timed captions (replaces all captions), srt = replace all with subtitles in SRT form, edit = change some lines, clear = remove all, style = only the look'),
+      project_id: projectId, action: z.enum(['auto', 'srt', 'edit', 'translate', 'clear', 'style']).default('style').describe('auto = listen to the voice overs and the speech in the footage and make timed captions (replaces all captions), srt = replace all with subtitles in SRT form, edit = change some lines, translate = add an Indonesian/English translation to every line, same timing, original kept, clear = remove all, style = only the look'),
       language: z.enum(['id', 'en', 'auto']).default('id').describe('auto: spoken language'), source: z.enum(['all', 'voice', 'clips']).default('all').describe('auto: voice overs, original sound of the clips, or both. Use voice when people only chat in the background of the footage'),
       srt: z.string().max(500000).optional().describe('srt: the subtitle text, TIMELINE times'),
-      edits: z.array(z.strictObject({ id: z.string().describe('cap_... id from get_project'), text: z.string().min(1).max(500).optional(), start: sec.optional(), end: sec.optional(), remove: z.boolean().optional() })).max(500).optional().describe('edit: only the lines and fields to change; times are TIMELINE seconds'),
+      edits: z.array(z.strictObject({ id: z.string().describe('cap_... id from get_project'), text: z.string().min(1).max(500).optional(), translation: z.string().max(500).optional(), start: sec.optional(), end: sec.optional(), remove: z.boolean().optional() })).max(500).optional().describe('edit: only the lines and fields to change; a new text drops the old translation unless you give one; times are TIMELINE seconds'),
+      to: z.enum(['id', 'en']).optional().describe('translate: target language; default is the other one of the two. Lines that already have a translation are kept'), again: z.boolean().default(false).describe('translate: redo the lines that were already translated'),
+      show: z.enum(CAPTION_SHOW).optional().describe('what is drawn on the video: main = original, second = translation, both = original with the smaller translation below. Subtitle files for each language come from youtube_package'),
       visible: z.boolean().optional(), style: z.enum(CAPTION_STYLES).optional().describe('klasik = white with outline, kotak = box behind, tebal = big bold, sorot = the spoken word lights up, minimal = small'),
       size: z.number().min(0.02).max(0.15).optional().describe('letter height, fraction of the shorter canvas side; default 0.05'), y: z.number().min(0.05).max(0.95).optional().describe('height on screen, 0 = top; default 0.86, use about 0.72 for TikTok/Reels'),
       color: z.string().optional().describe('#rrggbb'), accent: z.string().optional().describe('#rrggbb of the box or the highlighted word'), wait_seconds: wait.default(45),
     },
-    description: 'Captions (subtitles) of the whole project: make them automatically from speech, import, correct or style them. Look fields can be combined with any action. Speech recognition makes mistakes with names and slang, so read the result with get_project and correct lines with action "edit". Titles and labels belong in add_text.',
+    description: 'Captions (subtitles) of the whole project: make them automatically from speech, import, correct, translate (Indonesian/English) or style them. Look fields can be combined with any action. Speech recognition makes mistakes with names and slang, so read the result with get_project and correct lines with action "edit". Titles and labels belong in add_text.',
   }, async (a, extra) => {
     let { project: p, media } = await load(a.project_id);
-    const look = defined({ visible: a.visible, style: a.style, size: a.size, y: a.y, color: a.color, accent: a.accent }), ops: OpInput[] = Object.keys(look).length ? [{ op: 'captions.update', patch: look }] : [];
+    const look = defined({ visible: a.visible, show: a.show, style: a.style, size: a.size, y: a.y, color: a.color, accent: a.accent }), ops: OpInput[] = Object.keys(look).length ? [{ op: 'captions.update', patch: look }] : [];
     const url = `/api/projects/${encodeURIComponent(p.id)}/captions`, done = async (note: string) => { const v = await load(p.id), d = describe(v.project, v.media, { ...v, captions: true }); return say(`${note}\n\n${d.text}`, d.data); };
     if (a.action === 'srt' && !a.srt) throw new ToolError('Action "srt" needs `srt`.');
     if (a.action === 'edit') {
@@ -944,10 +979,16 @@ export function createMcpServer(baseUrl: string): McpServer {
       }
     }
     if (a.action === 'clear') ops.push({ op: 'captions.set', items: [] });
-    if (!ops.length && (a.action === 'style' || a.action === 'edit')) throw new ToolError('Nothing to change: give an action (auto, srt, edit, clear) or a look field such as style or y.');
+    if (!ops.length && (a.action === 'style' || a.action === 'edit')) throw new ToolError('Nothing to change: give an action (auto, srt, edit, translate, clear) or a look field such as style or y.');
     // Gaya dulu, karena panjang barisnya mengikuti gaya dan ukuran huruf.
     if (ops.length) ({ project: p } = await commit(p, media, ops));
     if (a.action === 'srt') { await api.json('POST', `${url}/import`, { srt: a.srt, origin: ORIGIN }); return done('Subtitles imported.'); }
+    if (a.action === 'translate') {
+      if (!p.captions.items.length) throw new ToolError('There are no captions to translate yet; make them first with action "auto" or "srt".');
+      const job = await api.json<Job>('POST', `${url}/translate`, { ...(a.to ? { to: a.to } : {}), all: a.again, origin: ORIGIN }), r = await analysis<{ count: number; language: string }>(job, a.wait_seconds, extra);
+      if (!r) return say(`${jobLine(job)}\nStill translating; the translation appears in the project by itself. Wait with check_jobs {"id":"${job.id}","wait_seconds":45}, then read it with get_project.`, jobData(job));
+      return done(`${r.count} captions translated (${r.language}), on this computer by a small model: read them and correct mistakes with action "edit" and \`translation\`.${(a.show ?? p.captions.show) === 'main' ? ' The video still shows the original; set `show` to second or both to draw the translation.' : ''}`);
+    }
     if (a.action !== 'auto') return done('Captions updated.');
     const job = await api.json<Job>('POST', `${url}/auto`, { language: a.language, source: a.source, origin: ORIGIN }), r = await analysis<{ count: number; language: string }>(job, a.wait_seconds, extra);
     if (!r) return say(`${jobLine(job)}\nStill listening; the captions appear in the project by themselves. Wait with check_jobs {"id":"${job.id}","wait_seconds":45}, then read them with get_project.`, jobData(job));
@@ -1106,11 +1147,12 @@ export function createMcpServer(baseUrl: string): McpServer {
   tool('youtube_package', {
     title: 'Paket YouTube', kind: 'add',
     input: { project_id: projectId, title: z.string().max(100).optional().describe('your title idea; without it one is made from the project'), about: z.string().max(1500).optional().describe('1-3 sentences on what the viewer will see, in the language of the video'), language: z.enum(['id', 'en']).default('id') },
-    description: 'Prepare everything to type or paste on YouTube: title, description with chapters and credits, tags, a subtitle file, and a checklist of problems (licences, chapters, 360 metadata). It does not upload anything; the user does that.',
+    description: 'Prepare everything to type or paste on YouTube: title, description with chapters and credits, tags, a subtitle file (one per language when the captions were translated), and a checklist of problems (licences, chapters, 360 metadata). It does not upload anything; the user does that.',
   }, async (a) => {
-    const { project_id, ...b } = a, r = await api.json<{ title: string; description: string; tags: string[]; chapters: { t: number; name: string }[]; checks: { ok: boolean; text: string }[]; srt: { file: string; url: string } | null }>('POST', `/api/projects/${encodeURIComponent(project_id)}/youtube`, b);
-    const srt = r.srt && (await api.json<ExportFile[]>('GET', '/api/exports').catch(() => [])).find((x) => x.file === r.srt!.file)?.path;
-    return say(`TITLE\n${r.title}\n\nDESCRIPTION\n${r.description}\n\nTAGS\n${r.tags.join(', ')}\n\nCHECKLIST\n${r.checks.map((c) => `${c.ok ? 'ok ' : '!! '}${c.text}`).join('\n')}${r.srt ? `\n\nSUBTITLES\n${srt || `${r.srt.file} in the exports folder`}` : ''}\n\nTell the user about every "!!" line.`, { ...r });
+    const { project_id, ...b } = a, r = await api.json<{ title: string; description: string; tags: string[]; chapters: { t: number; name: string }[]; checks: { ok: boolean; text: string }[]; srt: { file: string; url: string; language?: string } | null; srt2?: { file: string; url: string; language: string } | null }>('POST', `/api/projects/${encodeURIComponent(project_id)}/youtube`, b);
+    const files = r.srt ? await api.json<ExportFile[]>('GET', '/api/exports').catch(() => []) : [], where = (s: { file: string; language?: string } | null | undefined) => s && `${files.find((x) => x.file === s.file)?.path || `${s.file} in the exports folder`}${s.language ? ` (${s.language})` : ''}`;
+    const subtitles = [where(r.srt), where(r.srt2)].filter(Boolean).join('\n');
+    return say(`TITLE\n${r.title}\n\nDESCRIPTION\n${r.description}\n\nTAGS\n${r.tags.join(', ')}\n\nCHECKLIST\n${r.checks.map((c) => `${c.ok ? 'ok ' : '!! '}${c.text}`).join('\n')}${subtitles ? `\n\nSUBTITLES\n${subtitles}` : ''}\n\nTell the user about every "!!" line.`, { ...r });
   });
 
   tool('update_project', {

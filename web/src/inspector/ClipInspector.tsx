@@ -5,6 +5,7 @@ import { Fx, TRANSITIONS, VIEW_PRESETS, type Clip, type Media, type ViewPreset }
 import { layoutClips } from '../../../shared/timeline.ts';
 import { player } from '../engine/player.ts';
 import { ClipSound } from '../features/audio/ClipSound.tsx';
+import { MatteSection } from '../features/matte/MatteSection.tsx';
 import { OpticsSection, SteadySection } from '../features/motion/SteadySection.tsx';
 import { addVideoOverlay, duplicateSelection, removeSelection, splitAtPlayhead, useCurrentClip } from '../lib/actions.ts';
 import { keyText } from '../lib/keymap.ts';
@@ -44,6 +45,7 @@ export function ClipInspector({ clip, focus }: { clip: Clip; focus: NonNullable<
       {!image && <ClipSound p={placed} media={media} />}
       {media && !media.is360 && !image && <SteadySection clip={clip} media={media} />}
       {media && !media.is360 && <OpticsSection clip={clip} />}
+      {media && !media.is360 && !image && <MatteSection clip={clip} media={media} />}
       <ColorSection clip={clip} media={media} />
       <MaskSection p={placed} />
       <ColorPlusSection clip={clip} />

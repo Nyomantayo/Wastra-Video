@@ -407,6 +407,18 @@ void main() {
   color = vec4(clamp(c, 0.0, 1.0) * a, a);
 }`;
 
+/** Orang tanpa latarnya: gambar jadi x topengnya. Kebalikan rentang topeng sama dengan cutout() di server/lib/graph.ts. */
+export const LIFT_FS = `${HEAD}
+in vec2 uv;
+out vec4 color;
+uniform sampler2D img, mask;
+uniform vec2 ramp;
+${FRAME}
+void main() {
+  vec2 p = vec2(uv.x, 1.0 - uv.y);
+  float a = clamp((texture(mask, p).r - ramp.x) / (ramp.y - ramp.x), 0.0, 1.0) * frameAlpha(uv);
+  color = vec4(texture(img, p).rgb * a, a);
+}`;
 export const SHADOW_FS = `${HEAD}
 in vec2 uv;
 out vec4 color;${SHADOW_GLSL}`;

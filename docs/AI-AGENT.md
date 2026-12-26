@@ -12,11 +12,12 @@ Klik dua kali **`start.bat`** di folder project ini. Kalau lebih suka lewat term
 
 Biarkan jendela hitamnya terbuka selama agent bekerja. Editor ada di http://127.0.0.1:3600 dan alamat MCP-nya http://127.0.0.1:3600/mcp. Keduanya hanya bisa diakses dari komputer ini.
 
-Dua fitur butuh pemasangan sekali saja. Buka **Komputer & fitur** di halaman depan, lalu klik **Pasang**. Semuanya disimpan di dalam folder aplikasi:
+Fitur ini butuh pemasangan sekali saja. Buka **Komputer & fitur** di halaman depan, lalu klik **Pasang**. Semuanya disimpan di dalam folder aplikasi:
 
 | Fitur | Nama di aplikasi | Ukuran |
 |---|---|---|
-| Voice over | Suara AI | sekitar 200 MB |
+| Voice over, 10 suara, boleh untuk video berbayar | Suara AI | sekitar 430 MB |
+| Voice over Piper, lebih cepat, suara Indonesianya hanya non-komersial | Suara AI Piper | sekitar 200 MB |
 | Teks otomatis dari suara, edit lewat teks | Pengenal ucapan | sekitar 635 MB |
 
 ## 2. Sambungkan agent-nya
@@ -106,6 +107,7 @@ Salin lalu sesuaikan:
 | `set_camera` | Mengarahkan kamera 360: diam, geser, putar, zoom, tiny planet, atau keyframe sendiri |
 | `follow_object` | Mengikuti orang, kendaraan, atau benda: kameranya (video biasa: bagian yang terlihat, cocok untuk versi tegak), sensornya, atau teks yang menempel |
 | `censor` | Mengaburkan wajah atau area tertentu |
+| `remove_background` | Menghapus latar di belakang orang tanpa layar hijau, di scene atau video kecil |
 | **Warna** | |
 | `match_colors` | Menyamakan warna beberapa scene dengan satu scene atau foto acuan; warna kulit dijaga |
 | `color_area` | Mengubah warna satu bagian saja: langit, wajah (bisa mengikuti), atau satu warna benda |
@@ -113,7 +115,7 @@ Salin lalu sesuaikan:
 | **Teks, gambar, suara** | |
 | `add_text`, `add_image` | Menambah judul, foto, atau logo; bisa ditempel di satu titik di dunia 360 dan bisa bergerak. Dengan `design`, `add_text` memasang salah satu dari 56 template judul beranimasi (atau template buatanmu sendiri) |
 | `add_small_video` | Video kecil di pojok, misalnya wajahmu dari rekaman 360 yang sama, atau animasi berlatar hijau |
-| `set_captions` | Teks otomatis dari ucapan, impor SRT, memperbaiki kata, dan gaya teks |
+| `set_captions` | Teks otomatis dari ucapan, impor SRT, memperbaiki kata, menerjemahkan Indonesia/Inggris, dan gaya teks |
 | `add_voice_over` | Mengubah tulisan menjadi suara dan menaruhnya di scene |
 | `add_audio` | Menambah musik, rekaman suaramu, atau efek suara bawaan |
 | `fix_sound` | Merapikan suara: menyamakan kenyaringan, memasang rekaman mikrofon terpisah (disinkronkan sendiri), serta memisahkan suara dari gambarnya atau menyatukannya lagi |
@@ -138,14 +140,15 @@ Tidak ada alat yang menghapus file video, foto, atau lagumu. "Melepas" hanya men
 
 | Suara | Lisensi | Artinya |
 |---|---|---|
-| Indonesia (`id_ID-news_tts-medium`) | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (dari data latihnya) | **Hanya untuk karya non-komersial**, misalnya tugas sekolah atau video pribadi. Cantumkan sumbernya |
-| English, Kristin (`en_US-kristin-medium`) | Domain publik | Bebas dipakai |
+| Supertonic 3 (`supertonic-f1` sampai `f5` dan `m1` sampai `m5`), Indonesia dan Inggris | [OpenRAIL-M](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE) | **Boleh untuk video berbayar.** Beri tahu penonton bahwa suaranya buatan AI, misalnya di deskripsi; paket YouTube menuliskannya otomatis |
+| Piper Indonesia (`id_ID-news_tts-medium`) | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (dari data latihnya) | **Hanya untuk karya non-komersial**, misalnya tugas sekolah atau video pribadi. Cantumkan sumbernya |
+| Piper English, Kristin (`en_US-kristin-medium`) | Domain publik | Bebas dipakai |
 
-Untuk iklan, video pesanan, atau konten yang dimonetisasi, jangan pakai suara Indonesia ini. Rekam suaramu sendiri di editor.
+Untuk iklan, video pesanan, atau konten yang dimonetisasi, jangan pakai suara Piper Indonesia. Pakai suara Supertonic, atau rekam suaramu sendiri di editor.
 
 Contoh keterangan sumber: *"Voice over: Piper TTS, suara id_ID news_tts, data INDspeech_NEWS_TTS (CC BY-NC-SA 4.0)."*
 
-Mesin suaranya adalah [Piper](https://github.com/OHF-Voice/piper1-gpl) (GPL-3.0), berjalan di komputermu tanpa internet. Suara Piper lain dari https://huggingface.co/rhasspy/piper-voices juga bisa dipakai: taruh file `.onnx` dan `.onnx.json`-nya di `assets/voices/<nama-suara>/` dengan nama file yang sama dengan nama foldernya.
+Semua suara dibuat di komputermu tanpa internet. Mesin suara Piper adalah [Piper](https://github.com/OHF-Voice/piper1-gpl) (GPL-3.0). Suara Piper lain dari https://huggingface.co/rhasspy/piper-voices juga bisa dipakai: taruh file `.onnx` dan `.onnx.json`-nya di `assets/voices/<nama-suara>/` dengan nama file yang sama dengan nama foldernya.
 
 ## 6. Kalau ada masalah
 

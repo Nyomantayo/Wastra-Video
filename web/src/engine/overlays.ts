@@ -66,7 +66,7 @@ export function drawOverlays(ctx: CanvasRenderingContext2D, project: Project, t:
     if (box) { const g = pose.scale - 1; boxes.set(o.id, { x: box.x + dx - (box.width * g) / 2, y: box.y + dy - (box.height * g) / 2, width: box.width * pose.scale, height: box.height * pose.scale, turn: pose.rotation }); }
   }
   const caption = captionAt(project.captions, t);
-  if (caption) drawCaption(text, project.captions, caption.item.text, caption.word, W, H, caption.now);
+  if (caption) drawCaption(text, project.captions, caption.item.text, caption.word, W, H, caption.now, caption.below);
   return boxes;
 }
 
@@ -134,7 +134,7 @@ function frame(ctx: CanvasRenderingContext2D, o: ImageOverlay | VideoOverlay, W:
 }
 function outline(ctx: CanvasRenderingContext2D, o: ImageOverlay | VideoOverlay, b: Area): void {
   ctx.beginPath();
-  if (o.mask === 'none' || (o.type === 'video' && o.chroma)) { ctx.roundRect(b.x, b.y, b.width, b.height, o.radius * Math.min(b.width, b.height)); return; }
+  if (o.mask === 'none' || (o.type === 'video' && keyed(o))) { ctx.roundRect(b.x, b.y, b.width, b.height, o.radius * Math.min(b.width, b.height)); return; }
   ctx.save();
   ctx.translate(b.x + b.width / 2, b.y + b.height / 2);
   trace(ctx as unknown as Pen, [{ p: maskLines(o.mask, b.width, b.height), closed: true }]);
@@ -158,6 +158,8 @@ function drawImage(ctx: CanvasRenderingContext2D, o: ImageOverlay, W: number, H:
   ctx.drawImage((plainImage(o) ? null : tools.tint(o, a.image, box.width, box.height)) ?? a.image, box.x, box.y, box.width, box.height);
   return box;
 }
+/** Latarnya sudah hilang: bentuk, garis tepi, dan tepi lembut bingkainya tidak berlaku lagi, sama seperti di ekspor. */
+const keyed = (o: VideoOverlay) => !!(o.chroma || o.matte);
 const masks = new Map<string, HTMLCanvasElement>();
 let soft: CanvasRenderingContext2D | null = null;
 /** Topeng tepi lembut, dengan rumus yang sama seperti compose_video di server/kernel/compose.cl. */
@@ -189,10 +191,10 @@ function drawVideo(ctx: CanvasRenderingContext2D, o: VideoOverlay, W: number, H:
   let to = ctx, at = b;
   if (blended) { whole ??= newCanvas(); whole.canvas.width = w; whole.canvas.height = h; to = whole; at = { x: 0, y: 0, width: w, height: h }; }
   outline(to, o, at);
-  if (!o.chroma) to.clip();
+  if (!keyed(o)) to.clip();
   to.save();
   mirror(to, o, at);
-  if (picture && o.softness > 0 && !o.chroma && o.mask === 'none') {
+  if (picture && o.softness > 0 && !keyed(o) && o.mask === 'none') {
     soft ??= document.createElement('canvas').getContext('2d')!;
     soft.canvas.width = w; soft.canvas.height = h;
     soft.drawImage(picture, 0, picture.height - h, w, h, 0, 0, w, h);
@@ -202,7 +204,7 @@ function drawVideo(ctx: CanvasRenderingContext2D, o: VideoOverlay, W: number, H:
   } else if (picture) to.drawImage(picture, 0, picture.height - h, w, h, at.x, at.y, at.width, at.height);
   else { to.fillStyle = '#1d2425'; to.fillRect(at.x, at.y, at.width, at.height); }
   to.restore();
-  if (o.border && o.border.width > 0 && !o.chroma) {
+  if (o.border && o.border.width > 0 && !keyed(o)) {
     // Garis tepi berada di dalam bingkai: tebalnya digandakan karena separuh luarnya terpotong clip.
     outline(to, o, at);
     to.lineJoin = 'round';

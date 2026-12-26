@@ -9,7 +9,7 @@ import { toningOf, type LutOf } from '../../../shared/color.ts';
 import { anchorAt, captionAt, censorBlock, censorsFor } from '../../../shared/layers.ts';
 import { clamp, DEG, mul, transpose, type Mat3 } from '../../../shared/math.ts';
 import { maskBlock } from '../../../shared/mask.ts';
-import { ColorPlus, Grade, type CameraKeyframe, type Censor, type Clip, type ImageOverlay, type Mask, type Media, type Optics, type Overlay, type Project, type Steady, type VideoOverlay } from '../../../shared/project.ts';
+import { ColorPlus, Grade, type CameraKeyframe, type Censor, type Clip, type ImageOverlay, type ClipMatte, type Mask, type Matte, type Media, type Optics, type Overlay, type Project, type Steady, type VideoOverlay } from '../../../shared/project.ts';
 import { clipsAt, frontAt, fronts, layoutClips, overlayState, projectDuration, speedAt, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
 import { exactRate, onFrames, type FramedClip } from '../../../shared/sound.ts';
 import { warpOf } from '../../../shared/warp.ts';
@@ -21,16 +21,16 @@ import { follow } from './follow.ts';
 import { Mixer } from './mixer.ts';
 import { drawOverlays, needsBase, type Box } from './overlays.ts';
 import { boardSize, Renderer, type Board, type Content, type Scene } from './renderer.ts';
-import { MAX_SLOTS, VideoPool, type VideoSlot } from './video-pool.ts';
+import { MAX_SLOTS, VideoPool, type Cut, type VideoSlot } from './video-pool.ts';
 
 /** rate = kecepatan putar preview (J/K/L): 1, 2, 4, atau negatif untuk mundur. Tidak memengaruhi hasil ekspor. */
 export const usePlayback = create<{ playing: boolean; time: number; buffering: boolean; failed: boolean; rate: number }>(() => ({ playing: false, time: 0, buffering: false, failed: false, rate: 1 }));
 
 const PRELOAD_SECONDS = 4, NOBODY: ReadonlySet<string> = new Set(), NO_GRADE = Grade.parse({}), NO_COLOR = ColorPlus.parse({});
 /** Bagian klip atau video kecil yang menentukan gambarnya. */
-type Shot = Pick<Clip, 'mediaId' | 'stabilization' | 'grade'> & { stepDamping?: number; camera: readonly CameraKeyframe[]; censors?: readonly Censor[]; color: ColorPlus; masks?: readonly Mask[]; group?: string | null; steady?: Steady; optics?: Optics };
+type Shot = Pick<Clip, 'mediaId' | 'stabilization' | 'grade'> & { stepDamping?: number; camera: readonly CameraKeyframe[]; censors?: readonly Censor[]; color: ColorPlus; masks?: readonly Mask[]; group?: string | null; matte?: Matte | ClipMatte | null; steady?: Steady; optics?: Optics };
 /** Satu video yang harus siap saat ini; id = id klip atau id overlay. */
-interface Need { id: string; media: Media; src: number; speed: number; waiting: boolean }
+interface Need { id: string; media: Media; src: number; cut: Cut | null; speed: number; waiting: boolean }
 const playable = (mediaId: string) => { const m = getMedia(mediaId); return m && m.kind !== 'image' && m.status === 'ready' ? m : null; };
 /** Detik di tengah frame terakhir rekaman; lewat dari ini tidak ada gambar yang bisa ditampilkan. */
 const lastOf = (m: Media) => m.duration - Math.min(0.02, 0.5 / (m.fps || 30));
@@ -275,6 +275,14 @@ class Player {
     return this.startPosition !== Infinity;
   }
 
+  /** Topeng yang tidak bisa dibuka; gambarnya kembali memakai rekaman biasa daripada kosong. */
+  private lost = new Set<string>();
+  /** Video bertopeng untuk detik rekaman ini; null = pakai rekaman biasa. */
+  private cutOf(matte: Matte | null, media: Media, src: number): Cut | null {
+    if (!matte || media.is360 || src < matte.from || src >= matte.to - 0.5 / media.fps || this.lost.has(matte.file)) return null;
+    return { file: matte.file, from: matte.from };
+  }
+
   /** Daftar video yang dibutuhkan pada waktu t, terpenting lebih dulu. */
   private needs(t: number): { list: Need[]; twins: Map<string, string> } {
     const project = this.project!, { from, to } = clipsAt(this.grid, t), fps = exactRate(project.canvas.fps);
@@ -285,24 +293,24 @@ class Player {
       // Klip sambungan boleh melewati titik potongnya kurang dari satu frame, karena isinya memang menyambung; klip lain ditahan di batasnya.
       const low = Math.min(p.clip.in, toSourceTime(p, p.first / fps)), high = Math.max(p.clip.out - 0.001, toSourceTime(p, (p.last - 1) / fps));
       const src = clamp(toSourceTime(p, t), Math.max(0, low), Math.max(0, low, Math.min(high, lastOf(media))));
-      list.push({ id: p.clip.id, media, src, speed: speedAt(p.clip, src), waiting: false });
+      list.push({ id: p.clip.id, media, src, cut: this.cutOf(p.clip.matte, media, src), speed: speedAt(p.clip, src), waiting: false });
     }
     for (const o of project.overlays) {
       const media = o.type === 'video' && playable(o.mediaId), local = t - o.start;
       if (o.type !== 'video' || !media || local >= o.duration || local < (this.playing ? -PRELOAD_SECONDS / 2 : 0)) continue;
       const src = clamp(o.in + Math.max(0, local) * o.speed, 0, Math.max(0, lastOf(media)));
       // Sudut lain dari rekaman dan detik yang sama cukup memakai satu elemen video.
-      const twin = list.find((n) => n.media.id === media.id && Math.abs(n.src - src) < 0.03 && Math.abs(n.speed - o.speed) < 0.01);
+      const cut = this.cutOf(o.matte, media, src), twin = list.find((n) => n.media.id === media.id && n.cut?.file === cut?.file && Math.abs(n.src - src) < 0.03 && Math.abs(n.speed - o.speed) < 0.01);
       if (twin) twins.set(o.id, twin.id);
-      else list.push({ id: o.id, media, src, speed: o.speed, waiting: local < 0 });
+      else list.push({ id: o.id, media, src, cut, speed: o.speed, waiting: local < 0 });
     }
     const next = this.playing && this.rate > 0 && to && to.end - t < PRELOAD_SECONDS ? this.grid[to.index + 1] : undefined;
     if (next && next !== from) {
       // Potongan yang bersambung diteruskan elemen yang sama, jadi tidak perlu disiapkan.
-      const a = to!.clip, b = next.clip, contiguous = a.mediaId === b.mediaId && next.transition === 0 && Math.abs(speedAt(b, b.in) - speedAt(a, a.out)) < 0.01 && Math.abs(b.in - a.out) < 0.05;
+      const a = to!.clip, b = next.clip, contiguous = a.mediaId === b.mediaId && a.matte?.file === b.matte?.file && next.transition === 0 && Math.abs(speedAt(b, b.in) - speedAt(a, a.out)) < 0.01 && Math.abs(b.in - a.out) < 0.05;
       const media = playable(b.mediaId), info = getMedia(b.mediaId);
       if (info?.kind === 'image') this.assets?.image(info.id, info.is360);
-      else if (media && !contiguous) list.push({ id: b.id, media, src: b.in, speed: 1, waiting: true });
+      else if (media && !contiguous) list.push({ id: b.id, media, src: b.in, cut: this.cutOf(b.matte, media, b.in), speed: 1, waiting: true });
     }
     return { list: list.slice(0, MAX_SLOTS), twins };
   }
@@ -315,12 +323,13 @@ class Player {
     this.sources.clear();
     let failed = false;
     for (const n of list) {
-      const slot = pool.acquire(n.id, n.media.id, n.src, busy);
+      const slot = pool.acquire(n.id, n.media.id, n.src, busy, n.cut);
       if (!slot) continue;
       this.sources.set(n.id, slot);
+      if (slot.failed && slot.cut) { this.lost.add(slot.cut.file); this.dirty = true; continue; }
       if (slot.failed) { failed ||= !n.waiting; continue; }
       const run = this.playing && this.rate > 0 && !n.waiting;
-      if (run) follow(slot.el, n.src, n.speed * this.rate, this.exact);
+      if (run) follow(slot.el, n.src - slot.base, n.speed * this.rate, this.exact);
       else { if (!slot.el.paused) slot.el.pause(); slot.seek(n.src); }
       if (!n.waiting) this.live.push(slot);
     }
@@ -343,7 +352,9 @@ class Player {
       // Area yang sedang diatur ikut dikirim sekali lagi sebagai area terakhir, hanya untuk memperlihatkan batasnya.
       return this.renderer!.paint(toning, peek ? [...block, ...maskBlock([{ ...peek, on: true, amount: 1, from: null, to: null }], at, view, tall)] : block, this.lutOf, peek ? block.length / 32 : -1);
     };
-    if (!media?.is360) { const at = live && this.playing ? live.frameTime : src; return { picture, view: null, pan: cameraAt(c.camera, at), warp: media && warpOf(c, media, live ? live.frameTime : src), grade, paint: paint(at, null), censors: marks.length && media ? censorBlock(marks, at, null, media.height / media.width) : [] }; }
+    // Klip yang latar aslinya dipertahankan tetap digambar utuh; topengnya hanya dipakai lapisan di belakang orang.
+    const mask = live?.mask && c.matte && !('background' in c.matte && !c.matte.background) ? { picture: live.mask, edge: c.matte.edge } : null;
+    if (!media?.is360) { const at = live && this.playing ? live.frameTime : src; return { picture, mask, view: null, pan: cameraAt(c.camera, at), warp: media && warpOf(c, media, live ? live.frameTime : src), grade, paint: paint(at, null), censors: marks.length && media ? censorBlock(marks, at, null, media.height / media.width) : [] }; }
     // Gyro selalu memakai waktu frame yang benar-benar tampil; kamera ikut frame saat diputar dan ikut playhead saat berhenti.
     const frame = live ? live.frameTime : src, at = this.playing ? frame : src, cam = cameraAt(c.camera, at), still = viewRotation(cam, 'off', null, 0, 1), motion = media.hasMotion ? assets.motion(media.id) : null;
     return { picture, grade, paint: paint(at, still), censors: marks.length ? censorBlock(marks, at, still) : [], view: { rotation: viewRotation(cam, c.stabilization, motion, frame, media.fps), steady: steadyAt(c.stabilization, c.stepDamping ?? 1, motion, frame, media.fps), fov: cam.fov, lens: cam.lens } };
@@ -376,11 +387,12 @@ class Player {
     return ctx.canvas;
   };
   private sceneFor(p: PlacedClip, t: number): Scene {
-    const { canvas } = this.project!, bg = canvas.background, { look } = this, is360 = !!getMedia(p.clip.mediaId)?.is360, clip = look ? this.seen(p.clip, look, is360, toSourceTime(p, t)) : p.clip;
+    const { canvas } = this.project!, { look } = this, is360 = !!getMedia(p.clip.mediaId)?.is360, clip = look ? this.seen(p.clip, look, is360, toSourceTime(p, t)) : p.clip;
+    const seen = this.content(clip.id, clip, toSourceTime(p, t)), bg = (seen.mask && clip.matte?.background) || canvas.background;
     return {
       wall: look && !is360 ? { rot: boardRotation(look, 0, 0), fov: look.fov } : null,
-      ...this.content(clip.id, clip, toSourceTime(p, t)), clip, since: Math.max(0, t - (p.origin ?? p.start)), frame: Math.max(0, Math.floor((t - (p.origin ?? p.start)) * exactRate(canvas.fps) + 0.001)), size: getMedia(clip.mediaId) ?? { is360: false, width: 16, height: 9 },
-      under: bg.type === 'color' ? bg.color : '#000000', background: bg, backgroundPicture: bg.type === 'image' ? this.assets!.image(bg.mediaId) : null, canvasWidth: canvas.width, blurBase: 8 / Math.min(canvas.width, canvas.height),
+      ...seen, clip, since: Math.max(0, t - (p.origin ?? p.start)), frame: Math.max(0, Math.floor((t - (p.origin ?? p.start)) * exactRate(canvas.fps) + 0.001)), size: getMedia(clip.mediaId) ?? { is360: false, width: 16, height: 9 },
+      under: canvas.background.type === 'color' ? canvas.background.color : '#000000', background: bg, backgroundPicture: bg.type === 'image' ? this.assets!.image(bg.mediaId) : null, canvasWidth: canvas.width, blurBase: 8 / Math.min(canvas.width, canvas.height),
     };
   }
   /** Klip seperti pada hasil 360: tanpa bingkai dan gerakan kamera, dilihat ke arah penonton. Video biasa tampil utuh di layar depan. */

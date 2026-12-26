@@ -447,7 +447,10 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         break;
       case 'caption.update': {
         const c = find(p.captions.items, o.id, 'Teks');
+        // Tulisan aslinya berubah: terjemahan lama tidak cocok lagi, jadi diminta ulang.
+        const stale = typeof o.patch.text === 'string' && o.patch.text.trim() !== c.text.trim() && o.patch.translation === undefined;
         Object.assign(c, caption(CaptionItem.parse({ ...c, ...o.patch })));
+        if (stale || !c.translation?.trim()) delete c.translation;
         byTime(p.captions.items);
         break;
       }

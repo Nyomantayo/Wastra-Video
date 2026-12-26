@@ -4,6 +4,7 @@ import { VIEW_PRESETS, type Media, type VideoOverlay, type ViewPreset } from '..
 import { player, usePlayback } from '../engine/player.ts';
 import { SoundTools, TrackFields, VolumeFields, type Heard, type Put } from '../features/audio/SoundTools.tsx';
 import { More } from '../features/common/bits.tsx';
+import { PipMatteSection } from '../features/matte/MatteSection.tsx';
 import { SteadyFields } from '../features/motion/SteadySection.tsx';
 import { CutFields } from '../features/titles/ShapeFields.tsx';
 import type { SetOverlay } from '../features/titles/fields.ts';
@@ -85,14 +86,15 @@ export function PipFields({ o, set }: { o: VideoOverlay; set: Set }) {
       {media && !media.is360 && <Section title="Haluskan goyangan" aside={o.steady.mode === 'off' ? undefined : o.steady.mode === 'smooth' ? 'halus' : 'diam'} open={o.steady.mode !== 'off'}>
         <SteadyFields steady={o.steady} media={media} set={(p, f) => set({ steady: { ...o.steady, ...p } }, f)} />
       </Section>}
-      <KeySection o={o} set={set} />
+      {media && !media.is360 && <PipMatteSection o={o} media={media} set={set} />}
+      {!o.matte && <KeySection o={o} set={set} />}
       <Section title="Isi video">
         {!!media?.duration && <Slider label="Mulai dari detik ke" value={o.in} min={0} max={Math.max(0.1, media.duration - 0.2)} step={0.1} digits={1} unit=" dtk" onChange={(v, f) => set({ in: v }, f)} />}
 
         <More>
           <Slider label="Kecepatan" value={Math.log2(o.speed)} min={-3} max={4} step={0.01} origin={0} format={{ show: (v) => `${(2 ** v).toFixed(2).replace('.', ',')}×`, parse: (n) => Math.log2(Math.max(0.1, n)) }} onChange={(v, f) => set({ speed: Math.round(Math.min(16, Math.max(0.1, 2 ** v)) * 100) / 100 }, f)} />
           <Slider label="Sudut membulat" value={o.radius} min={0} max={0.5} step={0.005} mul={200} unit="%" onChange={(radius, f) => set({ radius }, f)} />
-          {!o.chroma && <Slider label="Tepi lembut" value={o.softness} min={0} max={1} mul={100} unit="%" onChange={(softness, f) => set({ softness }, f)} />}
+          {!o.chroma && !o.matte && <Slider label="Tepi lembut" value={o.softness} min={0} max={1} mul={100} unit="%" onChange={(softness, f) => set({ softness }, f)} />}
           <Slider label="Kejelasan" value={poseNow(o).opacity} min={0} max={1} mul={100} unit="%" onChange={(opacity, f) => putPose(o, { opacity }, f)} />
           {media?.is360 && media.hasMotion && <><span className="label">Stabilisasi</span><Segmented label="Stabilisasi" value={o.stabilization} onChange={(stabilization) => set({ stabilization })} options={[{ value: 'lock', label: 'Terkunci' }, { value: 'follow', label: 'Ikuti' }, { value: 'off', label: 'Mati' }]} /></>}
         </More>

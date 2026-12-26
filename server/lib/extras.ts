@@ -15,8 +15,11 @@ import { CPU_OPENCL_DIR, gpu, recheckGpu } from './gpu.ts';
 import { enqueue, listJobs } from './jobs.ts';
 import { ROOT, TOOLS } from './paths.ts';
 import { rifeReady } from './rife.ts';
-import { ttsStatus } from './tts.ts';
-import { MODELS, visionReady } from './vision/models.ts';
+import { MATTE_FILES, matteReady } from './matte-models.ts';
+import { SUPERTONIC_FILES, supertonicReady } from './supertonic.ts';
+import { TRANSLATE_ENGINE, TRANSLATE_MODEL, translateReady } from './translate-models.ts';
+import { piperReady } from './tts.ts';
+import { MODELS, PYTHON, visionReady } from './vision/models.ts';
 import { ALIGN_MODEL, WHISPER_FILES, whisperReady } from './whisper.ts';
 
 export interface Extra extends Omit<ExtraInfo, 'ready' | 'offered'> {
@@ -47,8 +50,20 @@ export const EXTRAS: Extra[] = [
     ready: () => whisperReady() && existsSync(ALIGN_MODEL) && existsSync(join(TOOLS, '.venv/Lib/site-packages/numpy')),
   },
   {
-    id: 'tts', name: 'Suara AI', text: 'Membacakan naskahmu dengan suara buatan, bahasa Indonesia dan Inggris.', note: 'Suara Indonesia hanya untuk karya non-komersial. Suara Inggris bebas dipakai.',
-    license: 'Piper (GPL 3), suara Indonesia CC BY-NC-SA 4.0', source: 'huggingface.co, pypi.org', bytes: 200e6, disk: 420e6, script: 'setup-tts.ts', ready: async () => (await ttsStatus()).ready,
+    id: 'voices', name: 'Suara AI', text: 'Membacakan naskahmu dengan 10 pilihan suara buatan, bahasa Indonesia dan Inggris. Boleh untuk video yang menghasilkan uang.', note: 'Penonton harus diberi tahu bahwa suaranya buatan AI, misalnya di deskripsi video.',
+    license: 'OpenRAIL-M (Supertonic 3), boleh komersial dengan batasan pemakaian', licenseUrl: 'https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE', source: 'huggingface.co (Supertone), pypi.org', bytes: total(SUPERTONIC_FILES) + 30e6, disk: total(SUPERTONIC_FILES) + 90e6, script: 'setup-voices.ts', ready: () => supertonicReady() && existsSync(PYTHON),
+  },
+  {
+    id: 'matte', name: 'Penghapus latar', text: 'Mengganti latar di belakang orang atau benda, tanpa layar hijau.',
+    license: 'MIT, bebas dipakai termasuk untuk video komersial', source: 'huggingface.co (Longpipe, BiRefNet), pypi.org', bytes: total(MATTE_FILES) + 95e6, disk: total(MATTE_FILES) + 420e6, script: 'setup-matte.ts', ready: matteReady,
+  },
+  {
+    id: 'translate', name: 'Penerjemah teks', text: 'Menerjemahkan teks otomatis Indonesia ke Inggris dan sebaliknya, di komputer ini.',
+    license: 'Apache 2.0 dan MIT, bebas dipakai termasuk untuk video komersial', source: 'huggingface.co (Tencent), github.com (llama.cpp)', bytes: TRANSLATE_MODEL.size + TRANSLATE_ENGINE.size, disk: 1.5e9, script: 'setup-translate.ts', ready: translateReady, offered: () => process.platform === 'win32',
+  },
+  {
+    id: 'tts', name: 'Suara AI Piper', text: 'Suara tambahan yang lebih cepat dibuat, untuk komputer yang lambat.', note: 'Suara Indonesianya hanya untuk karya non-komersial. Suara Inggrisnya bebas dipakai.',
+    license: 'Piper (GPL 3), suara Indonesia CC BY-NC-SA 4.0', source: 'huggingface.co, pypi.org', bytes: 200e6, disk: 420e6, script: 'setup-tts.ts', ready: piperReady,
   },
   {
     id: 'vision', name: 'Pelacak objek dan wajah', text: 'Kamera mengikuti orang atau benda, dan sensor yang mengikuti wajah.',

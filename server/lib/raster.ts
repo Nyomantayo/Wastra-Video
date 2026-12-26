@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas, loadImage, type SKRSContext2D } from '@napi-rs/canvas';
-import { captionAt, captionWords, wordTimes } from '../../shared/layers.ts';
+import { captionAt, captionShown, captionWords, wordTimes } from '../../shared/layers.ts';
 import type { Pen } from '../../shared/pen.ts';
 import type { CaptionItem, Captions, Cutout, ImageOverlay, ShapeOverlay, TextOverlay } from '../../shared/project.ts';
 import { shadowAt, type Box } from '../../shared/shadow.ts';
@@ -124,31 +124,31 @@ export const maskSprite = (mask: Cutout, w: number, h: number, border?: { color:
  */
 export async function captionStrip(c: Captions, items: readonly CaptionItem[], t0: number, t1: number, w: number, h: number, span: Pick<Span, 'fps' | 'count'>): Promise<{ file: string; y: number; height: number; stream?: Stream }> {
   if (c.font) useFont(c.font);
-  const boxes = items.map((x) => drawCaption(probe(), c, x.text, 0, w, h)), pad = c.size * Math.min(w, h);
+  const shown = items.map((x) => captionShown(c, x)), boxes = shown.map((x) => drawCaption(probe(), c, x.item.text, 0, w, h, undefined, x.below)), pad = c.size * Math.min(w, h);
   const top = Math.max(0, Math.floor(Math.min(...boxes.map((b) => b.y)) - pad)), bottom = Math.min(h, Math.ceil(Math.max(...boxes.map((b) => b.y + b.height)) + pad)), height = Math.max(2, Math.ceil((bottom - top) / 2) * 2);
   if (captionMoves(c.style)) {
     const own = { ...c, items: [...items] }, seen: { frame: number; key: string; draw: (k: SKRSContext2D) => void }[] = [];
     for (let j = 0; j < span.count; j++) {
       const now = captionAt(own, t0 + j / span.fps), key = now && captionWords(now.item.text).length ? `${now.item.id} ${captionKey(c.style, now.word, now.now)}` : '';
-      if (seen.at(-1)?.key !== key) seen.push({ frame: j, key, draw: (k) => { if (!key) return; k.translate(0, -top); drawCaption(k as unknown as TextContext, c, now!.item.text, now!.word, w, h, now!.now); } });
+      if (seen.at(-1)?.key !== key) seen.push({ frame: j, key, draw: (k) => { if (!key) return; k.translate(0, -top); drawCaption(k as unknown as TextContext, c, now!.item.text, now!.word, w, h, now!.now, now!.below); } });
     }
     return { file: '', y: top, height, stream: streamOf(w, height, seen, span.count) };
   }
   const look = [c.style, ...(c.font ? [c.font] : []), c.size, c.y, c.color, c.accent, w, h, top, height];
-  const image = (text: string, word: number) => cached(['caption', look, text, word], () => {
+  const image = (text: string, word: number, below = '') => cached(['caption', look, text, word, ...(below ? [below] : [])], () => {
     const k = createCanvas(w, height), ctx = k.getContext('2d');
     ctx.translate(0, -top);
-    if (text) drawCaption(ctx as unknown as TextContext, c, text, word, w, h);
+    if (text) drawCaption(ctx as unknown as TextContext, c, text, word, w, h, undefined, below);
     return k.toBuffer('image/png');
   });
   // Titik ganti tulisan: awal/akhir teks, dan tiap kata pada gaya yang menandai kata.
   const cuts = new Set([t0, t1]);
-  for (const x of items) for (const t of [x.start, x.end, ...(captionByWord(c.style) ? wordTimes(x) : [])]) if (t > t0 && t < t1) cuts.add(t);
+  for (const { item: x } of shown) for (const t of [x.start, x.end, ...(captionByWord(c.style) ? wordTimes(x) : [])]) if (t > t0 && t < t1) cuts.add(t);
   const at = [...cuts].sort((a, b) => a - b), lines = ['ffconcat version 1.0'];
   for (let i = 0; i < at.length - 1; i++) {
-    const mid = (at[i]! + at[i + 1]!) / 2, x = items.findLast((k) => mid >= k.start && mid < k.end);
+    const mid = (at[i]! + at[i + 1]!) / 2, now = shown.findLast((k) => mid >= k.item.start && mid < k.item.end), x = now?.item;
     const word = x && captionByWord(c.style) ? Math.max(0, wordTimes(x).findLastIndex((t) => t <= mid)) : 0;
-    const file = await image(x && captionWords(x.text).length ? x.text : '', word);
+    const file = await image(x && captionWords(x.text).length ? x.text : '', word, now?.below);
     lines.push(`file '${file.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`, 'option framerate 1000', `duration ${(at[i + 1]! - at[i]!).toFixed(6)}`);
   }
   // Gambar terakhir ditulis sekali lagi supaya durasinya ikut terbaca.

@@ -65,6 +65,7 @@
 .caption-row.now .at { color: var(--accent); }
 .caption-row textarea { width: 100%; min-height: 28px; padding: 5px 6px; border: 0; border-radius: var(--r-s); background: none; line-height: 18px; resize: none; field-sizing: content; }
 .caption-row textarea:focus { background: var(--bg); outline: none; box-shadow: 0 0 0 1px var(--accent); }
+.caption-row textarea.translated { grid-column: 2; min-height: 24px; padding: 2px 6px 4px; color: var(--text-2); font-size: 12px; line-height: 16px; }
 .caption-tools { grid-column: 1 / -1; display: flex; align-items: center; gap: 4px; padding: 4px 0 3px 4px; }
 .caption-tools .field { width: 62px; height: 24px; padding: 0 5px; border-color: transparent; font-size: 11px; text-align: center; }
 .caption-tools .icon-btn { width: 26px; height: 24px; }
