@@ -10,8 +10,10 @@ import { create } from 'zustand';
 import type { Project } from '../../../shared/project.ts';
 import { applyOps, type OpInput } from '../../../shared/ops.ts';
 import { api, ApiError, CLIENT_ID, type ProjectState } from '../lib/api.ts';
+import { undoable } from '../features/common/done.ts';
 import { describeChange } from '../lib/describe.ts';
 import { getMedia, listenProject, useApp } from './app.ts';
+import { alive } from './queue.ts';
 import { share } from './share.ts';
 import { toast, toastError, useUi } from './ui.ts';
 
@@ -75,7 +77,7 @@ function show() {
 }
 function rebase() {
   base = server;
-  for (const task of queue) {
+  for (const task of alive(queue)) {
     if (task.type !== 'ops' || !base) continue;
     try { base = applyOps(base, task.ops, lookup); } catch { /* server yang akan melaporkan galatnya */ }
   }
@@ -93,7 +95,7 @@ function accept(state: ProjectState) {
 let held = false;
 /** revisi proyek saat tugas terakhir dikirim, ditambah perubahan orang lain sesudahnya */
 let sentRev = 0;
-const countUnsaved = () => useApp.setState({ unsaved: held ? queue.length : 0 });
+const countUnsaved = () => useApp.setState({ unsaved: held ? alive(queue).length : 0 });
 /** Tersambung lagi. Tugas yang sedang dikirim saat putus mungkin sudah sempat tersimpan: nomor revisi yang naik menandakan itu. */
 async function resume() {
   if (!server) return;
@@ -159,7 +161,10 @@ export function commit(input: OpInput[]): boolean {
   draft = null;
   if (!base || !input.length) { show(); return false; }
   const ops = settle(input);
-  try { applyOps(base, ops, lookup); } catch (e) { show(); toastError(e); return false; }
+  try {
+    // Yang tidak mengubah apa-apa tidak perlu menjadi satu langkah urungkan.
+    if (share(base, applyOps(base, ops, lookup)) === base) { show(); return true; }
+  } catch (e) { show(); toastError(e); return false; }
   queue.push({ type: 'ops', ops });
   countUnsaved();
   rebase();
@@ -187,18 +192,23 @@ export function adopt(state: ProjectState): void {
   rebase();
 }
 
+const later = () => toast('Aplikasi sedang terputus. Perubahan yang sudah tersimpan bisa diurungkan setelah tersambung lagi.', { key: 'sambung' });
 export function undo() {
   if (!useEditor.getState().canUndo && !queue.length) return;
+  // Riwayat yang sudah tersimpan ada di server. Selama terputus, tekanan yang berulang tidak boleh menumpuk lalu membatalkan semuanya sekaligus.
+  if (held && !alive(queue).length) { later(); return; }
   draft = null;
   queue.push({ type: 'undo' });
-  show();
+  countUnsaved();
+  rebase();
   void pump();
 }
 export function redo() {
   if (!useEditor.getState().canRedo) return;
+  if (held) { later(); return; }
   draft = null;
   queue.push({ type: 'redo' });
-  show();
+  rebase();
   void pump();
 }
 const list = (picked: readonly Picked[]) => ({ picked, chosen: new Set(picked.map(pickKey)) });
@@ -252,8 +262,8 @@ listenProject(
     if (e.origin === CLIENT_ID) return;
     const who = e.origin?.startsWith('ui') ? 'Tab lain' : 'AI agent';
     const what = describeChange(before, e.project);
-    toast(`${who} mengubah proyek${what ? `: ${what}` : ''}`, { key: 'external', ms: 9000, action: { label: 'Urungkan', run: undo } });
+    undoable(`${who} mengubah proyek${what ? `: ${what}` : ''}`, { key: 'external', ms: 9000 });
   },
   () => void resume(),
 );
-addEventListener('beforeunload', (e) => { if (held && queue.length) e.preventDefault(); });
+addEventListener('beforeunload', (e) => { if (held && alive(queue).length) e.preventDefault(); });

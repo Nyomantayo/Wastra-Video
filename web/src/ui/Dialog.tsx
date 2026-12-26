@@ -1,16 +1,19 @@
 import { X } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { cx, IconButton } from './kit.tsx';
+import { openLayer } from './layers.ts';
 
 /** Tanpa onClose, dialog tidak bisa ditutup pengguna. */
 export function Dialog({ title, onClose, children, footer, wide }: { title: string; onClose?: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null), close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
+    const before = document.activeElement as HTMLElement | null, layer = openLayer();
     ref.current?.focus();
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.stopPropagation(); close.current?.(); }
+      if (!layer.top()) return;
+      // Kolom bertanda data-esc membatalkan isinya sendiri dulu.
+      if (e.key === 'Escape' && !(e.target instanceof Element && e.target.closest('[data-esc]'))) { e.stopPropagation(); close.current?.(); }
       if (e.key !== 'Tab' || !ref.current) return;
       // Fokus tetap berputar di dalam dialog.
       const items = [...ref.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select, textarea, a[href], video')];
@@ -19,7 +22,7 @@ export function Dialog({ title, onClose, children, footer, wide }: { title: stri
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
     };
     document.addEventListener('keydown', key, true);
-    return () => { document.removeEventListener('keydown', key, true); before?.focus?.(); };
+    return () => { document.removeEventListener('keydown', key, true); layer.close(); before?.focus?.(); };
   }, []);
   return (
     <div className="scrim" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose?.(); }}>

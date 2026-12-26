@@ -65,6 +65,11 @@ export class Assets {
     return a.loaded ? a : null;
   }
 
+  /** Buang gambar yang gagal dimuat supaya diminta lagi. */
+  retry() {
+    for (const [id, a] of this.images) if (!a.loaded && a.image.complete) { this.gl.deleteTexture(a.tex); this.images.delete(id); }
+  }
+
   /** Lembar gambar bergerak ke-n. Semua lembarnya langsung diminta, supaya tidak tersendat saat berganti lembar. */
   sheet(mediaId: string, n: number, count: number): HTMLImageElement | null {
     for (let i = 0; i < count; i++) {

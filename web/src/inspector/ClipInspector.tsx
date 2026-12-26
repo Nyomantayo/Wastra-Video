@@ -6,7 +6,7 @@ import { layoutClips } from '../../../shared/timeline.ts';
 import { player } from '../engine/player.ts';
 import { isEmptySlot } from '../../../shared/slot.ts';
 import { SlotInspector } from '../features/contoh/Slots.tsx';
-import { pickFor } from '../features/contoh/slots.ts';
+import { openMediaDialog } from '../features/media/state.ts';
 import { ClipSound } from '../features/audio/ClipSound.tsx';
 import { MatteSection } from '../features/matte/MatteSection.tsx';
 import { OpticsSection, SteadySection } from '../features/motion/SteadySection.tsx';
@@ -37,7 +37,7 @@ export function ClipInspector({ clip, focus }: { clip: Clip; focus: NonNullable<
       <div className="inspector-head">
         <b className="grow ellipsis">{clip.name || `Scene ${placed.index + 1}`}</b>
         {media?.is360 && !image && <IconButton icon={PictureInPicture2} tip="Tampilkan sudut lain sebagai video kecil" onClick={() => addVideoOverlay(media)} />}
-        <IconButton icon={Replace} tip="Ganti rekaman. Panjang, judul, dan warnanya tetap." onClick={() => void pickFor(clip.id)} />
+        <IconButton icon={Replace} tip="Ganti rekaman. Panjang, judul, dan warnanya tetap." onClick={() => openMediaDialog({ kind: 'replace', id: clip.mediaId, clipId: clip.id })} />
         <IconButton icon={Scissors} tip="Potong di playhead" keys={keyText('split')} onClick={splitAtPlayhead} />
         <IconButton icon={Copy} tip="Duplikat" keys={keyText('duplicate')} onClick={duplicateSelection} />
         <IconButton icon={Trash2} tip="Hapus" keys={keyText('remove')} onClick={removeSelection} />

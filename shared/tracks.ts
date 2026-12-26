@@ -68,6 +68,19 @@ export function overlayLanes(list: readonly Overlay[]): Map<string, number> {
   const layers = layersOf(list), lanes = lanesOf(layers);
   return new Map(layers.flatMap((l) => l.items.map((o) => [o.id, lanes.get(l.id)!] as const)));
 }
+/**
+ * Lajur untuk teks (atau judul bergrup) yang baru saja ditambahkan di ujung daftar: yang terendah dan masih kosong selama ia tampil. Tanpa ini,
+ * teks yang saling bersinggungan sedikit tersusun seperti tangga dan mendorong trek video keluar layar. Ia hanya mau berada di bawah teks lain;
+ * gambar, bentuk, dan video kecil bisa menutupinya. null = sudah pas di paling atas.
+ */
+export function roomFor(list: readonly Overlay[], id: string): number | null {
+  const all = layersOf(list), own = all.find((l) => l.items.some((o) => o.id === id)), lanes = lanesOf(all);
+  if (!own?.items.some((o) => o.type === 'text')) return null;
+  const near = all.filter((l) => l !== own && overlaps(l, own)), lane = (l: Layer) => lanes.get(l.id)!, busy = new Set(near.map(lane));
+  const cover = Math.max(-1, ...near.filter((l) => l.items.some((o) => o.type !== 'text')).map(lane));
+  for (let n = cover + 1; n < lane(own); n++) if (!busy.has(n)) return n;
+  return null;
+}
 export type OrderTo = 'front' | 'back' | 'up' | 'down';
 /** Urutan baru setelah satu overlay (beserta grupnya) dipindah ke lajur tertentu, atau naik/turun satu tingkat terhadap yang bertumpuk dengannya. */
 export function reorderOverlays(list: readonly Overlay[], id: string, to: OrderTo | number): Overlay[] {

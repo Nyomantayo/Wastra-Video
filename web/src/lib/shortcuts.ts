@@ -7,11 +7,14 @@ import { redo, select, undo } from '../state/editor.ts';
 import { setUi, toast, useUi } from '../state/ui.ts';
 import { openSelectionMenu } from '../timeline/menus.tsx';
 import { timelineView } from '../timeline/view.ts';
+import { layerOpen } from '../ui/layers.ts';
 import { addMarker, duplicateSelection, jumpKey, removeSelection, splitAtPlayhead, toggleKey } from './actions.ts';
 import { copySelection, openPasteLook, paste } from './clipboard.ts';
 import { comboOf, commandFor, keyText, type CommandId } from './keymap.ts';
 import { clearRange, jumpEdit, markClip, markRange, moveLayer, removePicked, selectAll, splitAll, toggleRipple, toggleSnap, trimToPlayhead } from './timeline-edit.ts';
 
+/** Sebagian jendela disimpan di panelnya sendiri, bukan di `dialog`, jadi yang dilihat adalah semua lapisan yang terbuka. */
+const covered = () => !!useUi.getState().dialog || layerOpen();
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || t.matches('textarea, select, input:not([type=range]):not([type=checkbox]):not([type=color])'));
 const step = (n: number) => player.step(n);
 const second = () => Math.round(player.project?.canvas.fps ?? 30);
@@ -44,7 +47,7 @@ export function useShortcuts() {
   useEffect(() => {
     let menuAt = 0;
     const down = (e: KeyboardEvent) => {
-      if (typing(e.target) || useUi.getState().dialog) return;
+      if (typing(e.target) || covered()) return;
       const id = commandFor(comboOf(e), useUi.getState().keys);
       if (!id) return;
       const el = e.target instanceof HTMLElement ? e.target : null;
@@ -59,7 +62,7 @@ export function useShortcuts() {
       RUN[id](e);
     };
     // Spasi pada tombol yang sedang fokus tidak boleh ikut menekan tombol itu.
-    const up = (e: KeyboardEvent) => { useColor.setState({ held: false }); if (e.key === ' ' && !typing(e.target) && !useUi.getState().dialog) e.preventDefault(); };
+    const up = (e: KeyboardEvent) => { useColor.setState({ held: false }); if (e.key === ' ' && !typing(e.target) && !covered()) e.preventDefault(); };
     // Tombol Menu juga mengirim "contextmenu"; menunya sudah dibuka oleh pintasan di atas.
     const context = (e: MouseEvent) => { if (performance.now() - menuAt < 600) { e.preventDefault(); e.stopPropagation(); } };
     window.addEventListener('keydown', down);

@@ -9,14 +9,13 @@ import { player } from '../../engine/player.ts';
 import { currentClip } from '../../lib/actions.ts';
 import { api, ApiError } from '../../lib/api.ts';
 import { bytes, clock } from '../../lib/format.ts';
-import { putJob, useApp } from '../../state/app.ts';
 import { useEditor } from '../../state/editor.ts';
 import { toastError } from '../../state/ui.ts';
 import { Dialog } from '../../ui/Dialog.tsx';
 import { track } from '../../ui/drag.ts';
 import { Button, Progress, Segmented, Slider, Spinner } from '../../ui/kit.tsx';
 import type { SavedFile } from '../common/api.ts';
-import { Problem } from '../common/tasks.tsx';
+import { Problem, stillRunning, useKeptJob } from '../common/tasks.tsx';
 import { addRouteFile } from '../rute/api.ts';
 import './streetview.css';
 
@@ -29,7 +28,7 @@ async function call<T>(project: string, what: 'check' | 'photo' | 'video', body:
 type Clip360 = NonNullable<ReturnType<typeof currentClip>>;
 
 export function StreetViewDialog({ onClose }: { onClose: () => void }) {
-  const [c] = useState(() => { player.pause(); return currentClip(); }), [kind, setKind] = useState<'photo' | 'video'>('photo');
+  const [c] = useState(() => { player.pause(); return currentClip(); }), [kind, setKind] = useState<'photo' | 'video'>(c?.media && stillRunning(`streetview ${c.media.id}`) ? 'video' : 'photo');
   if (!c?.media || !c.is360) return <Dialog title="Google Street View" onClose={onClose}><p>Street View memerlukan rekaman 360. Letakkan playhead di klip 360 dulu, lalu buka lagi jendela ini.</p></Dialog>;
   return (
     <Dialog wide title="Siapkan untuk Google Street View" onClose={onClose} footer={<span className="grow muted">Tidak ada yang diunggah otomatis. Kamu sendiri yang mengunggahnya nanti.</span>}>
@@ -113,12 +112,12 @@ function PhotoPart({ c }: { c: Clip360 }) {
 function VideoPart({ c }: { c: Clip360 }) {
   const project = useEditor((s) => s.project!), media = c.media!, [part, setPart] = useState<'clip' | 'all' | 'own'>(c.clip.out - c.clip.in >= 120 ? 'clip' : 'all'), [range, setRange] = useState({ from: c.clip.in, to: c.clip.out }), [source, setSource] = useState<string | null>(null), [width, setWidth] = useState(0), [fps, setFps] = useState<'auto' | 'own'>('auto');
   const from = part === 'all' ? 0 : part === 'clip' ? c.clip.in : range.from, to = part === 'all' ? media.duration : part === 'clip' ? c.clip.out : range.to, { info, error, again } = useInfo({ mediaId: media.id, t: from, from, to, ...(source && { source }), ...(width && { width }) });
-  const [id, setId] = useState<string | null>(null), [fail, setFail] = useState(''), job = useApp((s) => s.jobs.find((j) => j.id === id)) as Job | undefined, active = job?.status === 'running' || job?.status === 'queued', done = job?.status === 'done' ? (job.result as { gpx: SavedFile; checks: Check[] } | undefined) : undefined;
+  const { job, follow, clear } = useKeptJob(`streetview ${media.id}`), [fail, setFail] = useState(''), active = job?.status === 'running' || job?.status === 'queued', done = job?.status === 'done' ? (job.result as { gpx: SavedFile; checks: Check[] } | undefined) : undefined;
   const w = width || info?.width || 3840, usable = !!info?.video.track && info.video.track.covered >= 0.02;
-  const start = async () => { setFail(''); try { const j = await call<Job>(project.id, 'video', { mediaId: media.id, from, to, width: w, fps, stab: c.clip.stabilization, ...(source && { source }) }); putJob(j); setId(j.id); } catch (e) { setFail(message(e)); } };
+  const start = async () => { setFail(''); try { const j = await call<Job>(project.id, 'video', { mediaId: media.id, from, to, width: w, fps, stab: c.clip.stabilization, ...(source && { source }) }); follow(j); } catch (e) { setFail(message(e)); } };
   if (done && job?.output) return (
     <div className="stack" style={{ gap: 14 }}>
-      <Saved files={[job.output as SavedFile, done.gpx]} onBack={() => setId(null)} back="Buat lagi" />
+      <Saved files={[job.output as SavedFile, done.gpx]} onBack={clear} back="Buat lagi" />
       <Checks list={done.checks} />
       <HowTo link="https://streetviewstudio.maps.google.com/" name="Street View Studio">
         <li>Buka Street View Studio, masuk dengan akun Google, lalu tekan <b>Upload</b> dan pilih <b>{job.output.file}</b>.</li>

@@ -29,7 +29,7 @@ function wanted(): string | null {
   // Overlay yang sedang diedit tampil tanpa animasi; hasil ekspor di detik yang sama bisa sedang memudar atau baru separuh tergambar.
   for (const o of project.overlays) if (player.editing.has(o.id) && moving(o, player.time)) return null;
   const { width, height } = project.canvas, k = Math.min(1, Math.min(MAX_SIDE, Math.max(MIN_SIDE, player.longSide)) / Math.max(width, height));
-  return `/api/projects/${encodeURIComponent(project.id)}/frame?t=${player.time.toFixed(4)}&w=${Math.round((width * k) / 2) * 2}&rev=${project.rev}&log=${[...project.clips, ...project.overlays].map((c) => ('mediaId' in c && getMedia(c.mediaId)?.log) || '').join('')}`;
+  return `/api/projects/${encodeURIComponent(project.id)}/frame?t=${player.frameTime.toFixed(4)}&w=${Math.round((width * k) / 2) * 2}&rev=${project.rev}&log=${[...project.clips, ...project.overlays].map((c) => ('mediaId' in c && getMedia(c.mediaId)?.log) || '').join('')}`;
 }
 
 /** Saat berhenti, gambar preview diganti hasil render dari rekaman asli yang lebih tajam. */

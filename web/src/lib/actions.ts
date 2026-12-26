@@ -5,6 +5,7 @@ import { clamp, wrapDeg } from '../../../shared/math.ts';
 import { newId, type OpInput } from '../../../shared/ops.ts';
 import type { AudioItem, Clip, Media, Overlay, OverlayKey, Project } from '../../../shared/project.ts';
 import { clipsAt, layoutClips, overlayPose, projectDuration, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
+import { roomFor } from '../../../shared/tracks.ts';
 import { player, usePlayback } from '../engine/player.ts';
 import { fillNext } from '../features/contoh/slots.ts';
 import { splitOps, splitWord } from '../features/captions/edit.ts';
@@ -65,13 +66,18 @@ export function addAudio(media: Media, kind: AudioItem['kind'], start = player.t
 }
 
 type OverlayInput = Extract<OpInput, { op: 'overlay.add' }>['overlay'];
+/** Menambah overlay sebagai satu langkah, di lajur yang masih kosong. `items` = satu overlay atau satu grup. */
+export function addOverlayOps(p: Project, items: readonly OverlayInput[]): OpInput[] {
+  const id = items[0]!.id!, lane = roomFor([...p.overlays, ...items.map((o) => ({ lane: 0, ...o }) as Overlay)], id);
+  return [...items.map((overlay): OpInput => ({ op: 'overlay.add', overlay })), ...(lane === null ? [] : [{ op: 'overlay.order' as const, id, lane }])];
+}
 /** Tambah teks/gambar di playhead. */
 export function addOverlay(overlay: OverlayInput extends infer O ? (O extends unknown ? Omit<O, 'id' | 'start' | 'duration'> & { duration?: number } : never) : never) {
   const p = doc();
   if (!p) return;
   const total = projectDuration(p), start = total > 0.5 ? Math.min(player.time, total - 0.5) : 0, id = newId('ovl');
   const duration = Math.min(overlay.duration ?? 4, total > 0.5 ? total - start : 60);
-  if (!commit([{ op: 'overlay.add', overlay: { ...overlay, id, start, duration } as OverlayInput }])) return;
+  if (!commit(addOverlayOps(p, [{ ...overlay, id, start, duration } as OverlayInput]))) return;
   select({ kind: 'overlay', id });
 }
 export const addImageOverlay = (media: Media) => addOverlay({ type: 'image', mediaId: media.id, width: 0.3 });

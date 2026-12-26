@@ -7,8 +7,9 @@ import { layersOf, overlayLanes, trackOf, type OrderTo } from '../../../shared/t
 import { player } from '../engine/player.ts';
 import { rightPart } from '../features/audio/sound.ts';
 import { splitOps, splitWord } from '../features/captions/edit.ts';
+import { undoable } from '../features/common/done.ts';
 import { getMedia } from '../state/app.ts';
-import { commit, select, selectMany, undo, useEditor, type Picked } from '../state/editor.ts';
+import { commit, select, selectMany, useEditor, type Picked } from '../state/editor.ts';
 import { setTimeline, toast, useUi } from '../state/ui.ts';
 import { placeParcel } from './clipboard.ts';
 import { pack } from './parcel.ts';
@@ -42,7 +43,7 @@ export function removePicked(keep = false) {
   const p = doc(), { picked } = useEditor.getState();
   if (!p || !picked.length || !commit(removeOps(p, picked, keep))) return;
   const after = doc()!, asked = picked.filter((x) => x.kind === 'overlay' || x.kind === 'audio').length, gone = p.overlays.length + p.audio.length - after.overlays.length - after.audio.length - asked;
-  if (gone > 0) toast(`${gone} teks atau suara di atas klip itu ikut dihapus`, { key: 'ripple', ms: 8000, action: { label: 'Urungkan', run: undo } });
+  if (gone > 0) undoable(`${gone} teks atau suara di atas klip itu ikut dihapus`, { key: 'ripple', ms: 8000 });
 }
 /** Salinan ditaruh tepat setelah aslinya; susunan antaritemnya tetap. */
 export function duplicatePicked() {

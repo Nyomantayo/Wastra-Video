@@ -125,6 +125,9 @@ export class VideoSlot implements Picture {
     this.seek(at);
   }
 
+  /** Muat lagi setelah gagal, mis. server sudah hidup kembali atau preview selesai disiapkan ulang. */
+  retry() { this.load(this.mediaId, Math.max(0, this.now), this.cut); }
+
   private jump(t: number) {
     this.seekedTo = t;
     this.el.currentTime = t;

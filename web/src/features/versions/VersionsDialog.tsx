@@ -65,7 +65,7 @@ function Row({ v, busy, onRestore, onCopy, onKeep, onDrop }: { v: Version; busy:
     <div className="version">
       <span className="strip" aria-hidden>{loaded && v.shots.map((s, i) => { const m = getMedia(s.mediaId); return m && m.kind !== 'audio' ? <span key={i}><Thumb media={m} at={s.at} /></span> : <span key={i} />; })}</span>
       <span className="grow">
-        {naming !== null ? <input className="field" autoFocus maxLength={80} aria-label="Nama versi" value={naming} onChange={(e) => setNaming(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === 'Enter') done(); if (e.key === 'Escape') { e.stopPropagation(); setNaming(null); } }} />
+        {naming !== null ? <input className="field" data-esc autoFocus maxLength={80} aria-label="Nama versi" value={naming} onChange={(e) => setNaming(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === 'Enter') done(); if (e.key === 'Escape') { e.stopPropagation(); setNaming(null); } }} />
           : <b className="ellipsis">{v.name ?? `Pukul ${hour(v.at)}`}</b>}
         <span className="hint num">{v.kind === 'named' ? `${day(v.at)}, ${hour(v.at)} · ` : v.name ? `${hour(v.at)} · ` : ''}{clock(v.duration, 0)} · {v.clips} klip</span>
       </span>

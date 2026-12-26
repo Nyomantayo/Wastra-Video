@@ -1,11 +1,11 @@
 /** Template judul di editor: daftar bawaan dan buatan sendiri, memasang, dan menyimpan. */
 import { create } from 'zustand';
 import { groupSpan } from '../../../../shared/groups.ts';
-import type { OpInput } from '../../../../shared/ops.ts';
 import type { Overlay } from '../../../../shared/project.ts';
 import { builtinTemplates, placeTemplate, type Template, type TemplateCategory } from '../../../../shared/templates.ts';
 import { projectDuration } from '../../../../shared/timeline.ts';
 import { player } from '../../engine/player.ts';
+import { addOverlayOps } from '../../lib/actions.ts';
 import { ApiError } from '../../lib/api.ts';
 import { commit, selectMany, useEditor } from '../../state/editor.ts';
 import { setUi, toast, toastError } from '../../state/ui.ts';
@@ -30,7 +30,7 @@ export function addTemplate(t: Template): void {
   const start = whole || total <= 0.5 ? 0 : Math.max(0, Math.min(player.time, total - Math.min(long, 2))), seconds = whole ? Math.max(1, total) : total > 0.5 ? Math.min(t.duration, total - start) : t.duration;
   const items = placeTemplate(t, p.canvas, start, seconds);
   if (items.length === 1) { items[0]!.group = null; items[0]!.groupName = ''; }
-  if (!commit(items.map((overlay): OpInput => ({ op: 'overlay.add', overlay })))) return;
+  if (!commit(addOverlayOps(p, items))) return;
   const main = items.find((o) => o.type === 'text') ?? items[0]!;
   selectMany(items.map((o) => ({ kind: 'overlay', id: o.id })), { kind: 'overlay', id: main.id });
   // Diputar sekali sampai semua bagiannya muncul, lalu berhenti di sana: animasinya terlihat dan isinya siap diedit.

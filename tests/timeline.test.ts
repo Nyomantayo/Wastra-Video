@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { applyOps, createProject, OpError, type OpInput } from '../shared/ops.ts';
 import type { Project } from '../shared/project.ts';
 import { layoutClips, projectDuration } from '../shared/timeline.ts';
-import { onAir, overlayLanes, trackGain } from '../shared/tracks.ts';
+import { onAir, overlayLanes, roomFor, trackGain } from '../shared/tracks.ts';
 import { lookOps, lookParts, pack, unpack, type LookPart } from '../web/src/lib/parcel.ts';
 import { share } from '../web/src/state/share.ts';
 
@@ -159,6 +159,21 @@ test('lajur mengikuti urutan tumpukan, dan urutannya bisa diubah', () => {
   assert.deepEqual(lanes(run(p, { op: 'overlay.order', id: 'z', lane: -1 })), [1, 2, 0, 1]);
   // Urutan item yang tidak dipindah tidak pernah tertukar.
   for (const to of ['front', 'back', 'up', 'down'] as const) for (const id of ['x', 'y', 'z']) { const rest = order(run(p, { op: 'overlay.order', id, to })).replace(id, '').replace('w', ''); assert.equal(rest, 'xyz'.replace(id, '')); }
+});
+
+test('teks yang ditambah bergantian tidak menumpuk seperti tangga', () => {
+  // Sama seperti tombol Tambah teks: ditaruh di ujung daftar, lalu dipindah ke lajur yang kosong.
+  const add = (p: Project, o: OpInput & { op: 'overlay.add' }) => { const q = run(p, o), id = o.overlay.id!, lane = roomFor(q.overlays, id); return lane === null ? q : run(p, o, { op: 'overlay.order', id, lane }); };
+  const lane = (p: Project, id: string) => overlayLanes(p.overlays).get(id);
+  let p = createProject('uji');
+  for (let i = 0; i < 12; i++) p = add(p, text(`t${i}`, i * 3, 4) as never);
+  assert.equal(Math.max(...overlayLanes(p.overlays).values()), 1);
+  // Gambar menutupi yang di bawahnya, jadi teks baru tetap di atasnya.
+  const pic = run(createProject('uji'), text('a', 0, 4), { op: 'overlay.add', overlay: { id: 'g', type: 'image', mediaId: 'foto', start: 3, duration: 4, width: 1 } }), over = add(pic, text('b', 5, 4) as never);
+  assert.ok(lane(over, 'b')! > lane(over, 'g')!);
+  // Teks yang tampil bersamaan tetap di atas yang lama.
+  const both = add(run(createProject('uji'), text('a', 0, 4)), text('b', 1, 2) as never);
+  assert.deepEqual([lane(both, 'a'), lane(both, 'b')], [0, 1]);
 });
 
 test('ekspor sebagian: potongan utuh dipakai ulang, tepinya pas di frame', async () => {

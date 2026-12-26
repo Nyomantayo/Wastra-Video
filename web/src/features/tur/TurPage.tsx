@@ -6,7 +6,7 @@ import { linkPlaces, removePlace, TOUR_PLACES, TOUR_SPOTS, tourNotes, TourPlace,
 import { api, ApiError } from '../../lib/api.ts';
 import { bytes } from '../../lib/format.ts';
 import { go } from '../../lib/route.ts';
-import { putJob, useApp, useMedia } from '../../state/app.ts';
+import { useMedia } from '../../state/app.ts';
 import { toast, toastError } from '../../state/ui.ts';
 import { pickMedia } from '../../state/uploads.ts';
 import { Dialog } from '../../ui/Dialog.tsx';
@@ -15,7 +15,7 @@ import { openMenu } from '../../ui/Menu.tsx';
 import { Thumb } from '../../ui/Thumb.tsx';
 import type { Look } from '../../viewer/sphere.ts';
 import { mediaReady } from '../common/media.ts';
-import { Problem } from '../common/tasks.tsx';
+import { Problem, useKeptJob } from '../common/tasks.tsx';
 import { photoUrl, ready, tours, viewUrl } from './api.ts';
 import { PlacePicker, type Pick360 } from './PlacePicker.tsx';
 import { TourStage } from './Stage.tsx';
@@ -49,11 +49,11 @@ function useTour(id: string) {
   const undo = () => { const t = past.at(-1); if (!t) return; setPast(past.slice(0, -1)); key.current = ''; now.current = t; dirty.current = true; setTour(t); setState('dirty'); clearTimeout(timer.current); timer.current = window.setTimeout(() => void flush().catch(toastError), 600); };
   const last = useRef(flush); last.current = flush;
   useEffect(() => { const leave = (e: BeforeUnloadEvent) => { if (dirty.current) { void last.current().catch(() => {}); e.preventDefault(); } }; addEventListener('beforeunload', leave); return () => { removeEventListener('beforeunload', leave); void last.current().catch(toastError); }; }, []);
-  return { tour, stored, error, state, change, undo: past.length ? undo : null, flush };
+  return { tour, stored, error, state, change, peek: () => now.current, undo: past.length ? undo : null, flush };
 }
 
 export default function TurPage({ id }: { id: string }) {
-  const { tour, stored, error, state, change, undo, flush } = useTour(id), [at, setAt] = useState<string | null>(null), [spot, setSpot] = useState<string | null>(null), [open, setOpen] = useState<'pick' | 'swap' | 'view' | 'export' | null>(null), [reset, setReset] = useState(0), look = useRef<Look>({ yaw: 0, pitch: 0, fov: 90 });
+  const { tour, stored, error, state, change, peek, undo, flush } = useTour(id), [at, setAt] = useState<string | null>(null), [spot, setSpot] = useState<string | null>(null), [open, setOpen] = useState<'pick' | 'swap' | 'view' | 'export' | null>(null), [reset, setReset] = useState(0), look = useRef<Look>({ yaw: 0, pitch: 0, fov: 90 });
   useEffect(() => { const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !(e.target as HTMLElement).closest('input, textarea') && !open) { e.preventDefault(); undo?.(); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, [undo, open]);
   const notes = useMemo(() => (tour ? tourNotes(tour) : []), [tour]);
   if (error) return <div className="page-wait"><div className="stack"><p>{error}</p><Button onClick={go.home}>Kembali ke beranda</Button></div></div>;
@@ -73,12 +73,18 @@ export default function TurPage({ id }: { id: string }) {
   const addInfo = () => { const s = TourSpot.parse({ id: newId('titik'), kind: 'info', ...here() }); edit({ spots: [...place!.spots, s] }); setSpot(s.id); };
   const addGo = (to: string) => { const sid = newId('titik'); change((t) => linkPlaces(t, place!.id, to, here(), true, sid)); setSpot(sid); };
   const others = tour.places.filter((p) => p.id !== place?.id), nameOf = (p: TourPlace) => p.name || `Tempat ${tour.places.indexOf(p) + 1}`;
-  const remove = (p: TourPlace) => { change((t) => removePlace(t, p.id)); if (p.id === place?.id) { setAt(null); setSpot(null); } toast(`“${nameOf(p)}” dihapus dari tur.`, { action: { label: 'Urungkan', run: () => document.getElementById('tur-undo')?.click() } }); };
+  const remove = (p: TourPlace) => {
+    change((t) => removePlace(t, p.id));
+    if (p.id === place?.id) { setAt(null); setSpot(null); }
+    // Tombol di pesan ini tidak boleh mengurungkan hal lain yang dikerjakan sesudahnya.
+    const after = peek(), undone = () => (peek() === after ? document.getElementById('tur-undo')?.click() : toast('Turnya sudah berubah lagi setelah itu. Tekan Ctrl Z beberapa kali untuk mundur satu per satu.', { ms: 7000 }));
+    toast(`“${nameOf(p)}” dihapus dari tur.`, { action: { label: 'Urungkan', run: undone } });
+  };
   return (
     <div className="tur">
       <header className="home-bar">
         <IconButton icon={ArrowLeft} tip="Kembali ke beranda" onClick={() => void flush().then(go.home, (e) => { toastError(e); go.home(); })} />
-        <input className="tur-name" aria-label="Nama tur" maxLength={100} value={tour.name} onChange={(e) => change((t) => ({ ...t, name: e.target.value || ' ' }), 'nama')} onBlur={() => { if (!tour.name.trim()) change((t) => ({ ...t, name: 'Tur virtual' }), 'nama'); }} />
+        <input className="tur-name" aria-label="Nama tur" maxLength={100} value={tour.name} onChange={(e) => change((t) => ({ ...t, name: e.target.value || ' ' }), 'nama')} onBlur={() => { const name = tour.name.trim() || 'Tur virtual'; if (name !== tour.name) change((t) => ({ ...t, name }), 'nama'); }} />
         <IconButton id="tur-undo" icon={Undo2} tip="Urungkan" disabled={!undo} onClick={() => undo?.()} />
         <span className="hint" role="status">{state === 'saved' ? 'Tersimpan' : state === 'dirty' ? 'Menyimpan' : 'Belum tersimpan'}</span>
         <span className="grow" />
@@ -176,8 +182,8 @@ function ViewDialog({ tour, place, onClose }: { tour: Tour; place: number; onClo
 }
 
 function ExportTour({ tour, notes, onClose }: { tour: Tour; notes: number; onClose: () => void }) {
-  const [id, setId] = useState<string | null>(null), [error, setError] = useState(''), job = useApp((s) => s.jobs.find((j) => j.id === id)), active = !!id && (!job || job.status === 'running' || job.status === 'queued');
-  const start = async () => { setError(''); try { const j = await tours.export(tour.id); putJob(j); setId(j.id); } catch (e) { setError((e as Error).message); } };
+  const { id, job, follow } = useKeptJob(`tur ${tour.id}`), [error, setError] = useState(''), active = !!id && (!job || job.status === 'running' || job.status === 'queued');
+  const start = async () => { setError(''); try { follow(await tours.export(tour.id)); } catch (e) { setError((e as Error).message); } };
   if (job?.status === 'done' && job.output) return (
     <Dialog title="Tur sudah jadi" onClose={onClose} footer={<><span className="grow" /><Button tone="primary" icon={FolderOpen} onClick={() => void api.openFolder('exports').catch(toastError)}>Buka folder hasil</Button></>}>
       <div className="stack" style={{ gap: 14 }}>

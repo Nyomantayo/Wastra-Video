@@ -136,6 +136,13 @@ class Player {
   private onVisibility = () => { if (document.hidden && this.playing && !this.keepAlive) this.pause(); };
 
   invalidate = () => { this.dirty = true; };
+  /** Coba lagi semua yang gagal dimuat (atau hanya milik satu media). Tanpa ini preview tetap hitam sampai halaman dimuat ulang. */
+  retry(mediaId?: string) {
+    for (const s of this.pool?.slots ?? []) if (s.failed && s.mediaId && (!mediaId || s.mediaId === mediaId)) s.retry();
+    this.lost.clear();
+    this.assets?.retry();
+    this.dirty = true;
+  }
   onTime(fn: (t: number) => void) { this.timeListeners.add(fn); fn(this.time); return () => { this.timeListeners.delete(fn); }; }
   onFrame(fn: () => void) { this.frameListeners.add(fn); return () => { this.frameListeners.delete(fn); }; }
   setMinimap(ctx: CanvasRenderingContext2D | null) { this.minimap = ctx; this.dirty = true; }
@@ -224,6 +231,14 @@ class Player {
   setZebra(on: boolean) { this.zebra = on; this.dirty = true; }
   frontOf(clip: Clip, src: number) { return frontAt(clip, this.fronts.get(clip.id) ?? 0, src); }
   get peeking() { return this.peekTime !== null; }
+  /**
+   * Detik untuk meminta gambar yang sedang tampil ini ke mesin ekspor. Diarahkan ke tengah framenya, supaya pembulatan tidak jatuh ke
+   * frame sebelumnya. Klip yang mulai di antara dua frame sudah terlihat di sini, padahal di hasil ekspor baru ada di frame berikutnya.
+   */
+  get frameTime() {
+    const fps = exactRate(this.project?.canvas.fps ?? 30), { to } = clipsAt(this.grid, this.time);
+    return (Math.max(Math.floor(this.time * fps + 1e-6), to?.first ?? 0) + 0.5) / fps;
+  }
   /** Sisi terpanjang kanvas preview dalam piksel. */
   get longSide() { const c = this.overlayCtx?.canvas; return c ? Math.max(c.width, c.height) : 0; }
   private setTime(t: number) {

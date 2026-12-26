@@ -9,6 +9,7 @@ import { currentClip } from '../../lib/actions.ts';
 import { cleanCamera } from '../../lib/camera-edit.ts';
 import { bytes, clock } from '../../lib/format.ts';
 import { useEditor } from '../../state/editor.ts';
+import { toastError } from '../../state/ui.ts';
 import { Button, Slider } from '../../ui/kit.tsx';
 import { thumbUrl, v2, type ThumbBase, type ThumbPick } from '../common/api.ts';
 import { Problem } from '../common/tasks.tsx';
@@ -23,8 +24,12 @@ export function ThumbStep() {
   const [draft, set] = useDraft(), project = useEditor((s) => s.project!), total = projectDuration(project), end = Math.max(0, total - 0.05), [first] = useState(() => ThumbDesign.parse({ t: clamp(player.time, 0, end) })), saved = draft.design ?? first, d = saved.t > end ? { ...saved, t: end } : saved;
   const c = currentClip(d.t, player.layout), camera = c?.is360 ? cleanCamera({ ...cameraAt(c.clip.camera, c.source), ...d.view }) : null, look: View | null = camera && { yaw: camera.yaw, pitch: camera.pitch, fov: camera.fov, lens: camera.lens };
   const [base, setBase] = useState<ThumbBase | null>(null), [busy, setBusy] = useState<string | null>(null), [error, setError] = useState(''), [erasing, setErasing] = useState(false), [words, setWords] = useState<ThumbText | null>(null), [stamp, setStamp] = useState(0), [again, setAgain] = useState(0), pictures = usePictures(base);
-  const latest = useRef(d), change = (patch: Partial<ThumbDesign>) => { latest.current = { ...latest.current, ...patch }; set({ design: latest.current }); };
+  const latest = useRef(d), unsaved = useRef(false), writing = useRef(Promise.resolve()), change = (patch: Partial<ThumbDesign>) => { latest.current = { ...latest.current, ...patch }; unsaved.current = true; set({ design: latest.current }); };
   latest.current = d;
+  // Satu tulisan pada satu waktu, supaya sampul yang lama tidak menimpa yang baru.
+  const write = (design: ThumbDesign) => { unsaved.current = false; const done = writing.current.then(async () => setDraftOf(project.id, { thumb: await v2.thumbnail(project.id, design) })); writing.current = done.catch(() => {}); return done; };
+  // Yang langsung menekan Lanjut atau menutup jendela tetap mendapat file sampul yang terbaru.
+  useEffect(() => () => { if (unsaved.current) void write(latest.current).catch(toastError); }, []);
 
   // Bahan gambarnya hanya diminta ulang bila sumbernya berubah; tulisan dan letak digambar di sini juga.
   const source = JSON.stringify([Math.round(d.t * 100) / 100, d.view, d.erase, d.subject?.model ?? null, project.rev]), seq = useRef(0);
@@ -40,7 +45,7 @@ export function ThumbStep() {
   const full = JSON.stringify(d), wrote = useRef('');
   useEffect(() => {
     if (!base || busy || error || wrote.current === full) return;
-    const timer = setTimeout(async () => { try { const thumb = await v2.thumbnail(project.id, d); wrote.current = full; setDraftOf(project.id, { thumb }); setStamp(Date.now()); } catch (e) { setError(message(e)); } }, 900);
+    const timer = setTimeout(async () => { try { await write(d); wrote.current = full; setStamp(Date.now()); } catch (e) { setError(message(e)); } }, 900);
     return () => clearTimeout(timer);
   }, [full, base, busy, error]);
 

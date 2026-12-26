@@ -52,7 +52,7 @@ function Setup({ onClose, onStart, waiting }: { onClose: () => void; onStart: (i
   const able = (f: OutputFormat) => formats?.find((x) => x.id === f)?.ready !== false, slow = (f: OutputFormat) => !!formats?.find((x) => x.id === f)?.slow;
   const only = marked && (part === 'marked' || (kind === 'loop' && long)), at360 = mode === '360' && (kind === 'video' || kind === 'still'), parts = useMemo(() => Object.fromEntries((Object.keys(SPLITS) as Split[]).map((s) => [s, partsOf(project, s).length])) as Record<Split, number>, [project]);
   const range = only ? { range: 'marked' as const } : {}, flat = { mode: 'flat' as const };
-  const wanted: Wanted = kind === 'audio' ? { format: audio, ...flat, ...range, ...(split && { split }) } : kind === 'loop' ? { ...loop, ...flat, ...range } : kind === 'still' ? { format: still, mode, t: here }
+  const wanted: Wanted = kind === 'audio' ? { format: audio, ...flat, ...range, ...(split && { split }) } : kind === 'loop' ? { ...loop, ...flat, ...range } : kind === 'still' ? { format: still, mode, t: player.frameTime }
     : { ...o, mode, ...range, ...(split && !o.targetBytes && { split }), ...(at360 && { size: undefined, targetBytes: undefined }) };
   const guess = usePreview(project.id, project.rev, wanted), quality = o.quality ?? 'high', format = o.format ?? 'mp4';
   const custom = (patch: Wanted) => { setO({ ...o, targetBytes: undefined, ...patch }); setTarget('custom'); };
@@ -123,7 +123,7 @@ function Setup({ onClose, onStart, waiting }: { onClose: () => void; onStart: (i
             <p className="hint">Makin besar dan halus, filenya cepat sekali membengkak. GIF tidak punya suara.</p></div>
         </div>}
         {kind === 'still' && <div className="export-grid">
-          <div className="stack"><img className="result" src={`/api/projects/${encodeURIComponent(project.id)}/frame?t=${here.toFixed(3)}&w=640&mode=${mode}&rev=${project.rev}`} alt="Gambar yang akan disimpan" /><p className="hint">Gambar di {clock(here)}. Untuk gambar lain, tutup jendela ini dan geser playhead.</p></div>
+          <div className="stack"><img className="result" src={`/api/projects/${encodeURIComponent(project.id)}/frame?t=${player.frameTime.toFixed(4)}&w=640&mode=${mode}&rev=${project.rev}`} alt="Gambar yang akan disimpan" /><p className="hint">Gambar di {clock(here)}. Untuk gambar lain, tutup jendela ini dan geser playhead.</p></div>
           <div className="stack"><h3>Jenis file</h3><Options label="Jenis file" value={still} onChange={setStill} options={pick(['png', 'jpg'])} />{has360 && <Segmented label="Bentuk gambar" value={mode} onChange={setMode} options={[{ value: 'flat', label: 'Seperti preview' }, { value: '360', label: 'Panorama 360' }]} />}</div>
         </div>}
         {guess.error && <p className="note warn row"><CircleAlert size={16} style={{ flex: 'none' }} /><span>{guess.error}</span></p>}

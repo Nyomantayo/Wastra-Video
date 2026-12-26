@@ -1,6 +1,6 @@
 /** Pekerjaan panjang di server. Statusnya disimpan di luar panel, jadi tetap terlihat setelah pindah panel. */
 import { TriangleAlert } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
 import type { Job } from '../../../../shared/project.ts';
 import { api } from '../../lib/api.ts';
@@ -97,6 +97,36 @@ export async function runTask<T>(key: TaskKey, message: string, work: (c: TaskCo
     put(key, e instanceof Cancelled || gone() ? null : { error: e instanceof Error ? e.message : String(e), extra: (e as { extra?: string }).extra });
     return null;
   }
+}
+
+const kept = new Map<string, string>(), shown = new Set<string>(), busy = (j: Job) => j.status === 'running' || j.status === 'queued';
+/** Pekerjaan `key` dimulai dari jendela yang sudah ditutup dan masih berjalan. */
+export const stillRunning = (key: string) => kept.has(key);
+/**
+ * Pekerjaan yang dimulai dari sebuah jendela. Jendelanya boleh ditutup: saat dibuka lagi kemajuannya tampil kembali,
+ * dan bila selesai selagi tertutup ada pesannya.
+ */
+export function useKeptJob(key: string) {
+  const [id, set] = useState<string | null>(() => kept.get(key) ?? null), job = useApp((s) => s.jobs.find((j) => j.id === id));
+  useEffect(() => { shown.add(key); return () => { shown.delete(key); }; }, [key]);
+  const follow = (first: Job) => {
+    if (!useApp.getState().jobs.some((j) => j.id === first.id)) putJob(first);
+    kept.set(key, first.id);
+    set(first.id);
+    let off = () => {};
+    const check = () => {
+      const j = useApp.getState().jobs.find((x) => x.id === first.id);
+      if (!j || busy(j)) return;
+      off();
+      kept.delete(key);
+      if (shown.has(key) || j.status === 'cancelled') return;
+      if (j.status === 'done') toast(`“${j.title}” selesai`, { tone: 'success', ms: 12000, action: { label: 'Buka folder', run: () => void api.openFolder('exports').catch(toastError) } });
+      else toast(`“${j.title}” gagal: ${j.error ?? 'sebabnya tidak diketahui'}`, { tone: 'error', ms: 12000 });
+    };
+    off = useApp.subscribe(check);
+    check();
+  };
+  return { id, job, follow, clear: () => set(null) };
 }
 
 /** Kemajuan atau galat sebuah tugas; kosong bila tidak ada yang berjalan. */

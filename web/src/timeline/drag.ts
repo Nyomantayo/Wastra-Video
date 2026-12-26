@@ -20,7 +20,10 @@ export function dragTimeline(e: ReactPointerEvent, move: (dx: number, dy: number
     if (box.scrollLeft !== before) run();
     raf = requestAnimationFrame(roll);
   };
+  // Didengar di window: pegangannya bisa hilang di tengah geseran (klip yang dipangkas jadi sangat sempit), dan geserannya tetap harus selesai.
+  const mine = (m: PointerEvent) => m.pointerId === e.pointerId;
   const onMove = (m: PointerEvent) => {
+    if (!mine(m)) return;
     if (!moved && Math.hypot(m.clientX - x, m.clientY - y) < 3) return;
     moved = true;
     last = m;
@@ -29,17 +32,18 @@ export function dragTimeline(e: ReactPointerEvent, move: (dx: number, dy: number
   };
   const stop = () => {
     cancelAnimationFrame(raf);
-    el.removeEventListener('pointermove', onMove);
-    el.removeEventListener('pointerup', onEnd);
-    el.removeEventListener('pointercancel', onCancel);
+    window.removeEventListener('pointermove', onMove, true);
+    window.removeEventListener('pointerup', onEnd, true);
+    window.removeEventListener('pointercancel', onAbort, true);
     window.removeEventListener('keydown', onKey, true);
   };
-  const onEnd = () => { stop(); end(moved); };
+  const onEnd = (m: PointerEvent) => { if (mine(m)) { stop(); end(moved); } };
   const onCancel = () => { stop(); setDraft(null); clearHints(); end(false); };
+  const onAbort = (m: PointerEvent) => { if (mine(m)) onCancel(); };
   const onKey = (k: KeyboardEvent) => { if (k.key === 'Escape' && moved) { k.preventDefault(); k.stopPropagation(); onCancel(); } };
-  el.addEventListener('pointermove', onMove);
-  el.addEventListener('pointerup', onEnd);
-  el.addEventListener('pointercancel', onCancel);
+  window.addEventListener('pointermove', onMove, true);
+  window.addEventListener('pointerup', onEnd, true);
+  window.addEventListener('pointercancel', onAbort, true);
   window.addEventListener('keydown', onKey, true);
 }
 

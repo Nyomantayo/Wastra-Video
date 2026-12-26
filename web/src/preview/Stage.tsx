@@ -38,9 +38,9 @@ const MAX_CANVAS = 1920;
 
 export function Stage() {
   const width = useEditor((s) => s.project!.canvas.width), height = useEditor((s) => s.project!.canvas.height), empty = useEditor((s) => !s.project!.clips.length);
-  const room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), hud = useRef<HTMLDivElement>(null), hudTimer = useRef(0);
-  const [size, setSize] = useState({ w: 0, h: 0, side: 0, below: 0 }), [error, setError] = useState(''), [grab, setGrab] = useState<'look' | 'move' | null>(null);
-  const buffering = usePlayback((s) => s.buffering), failed = usePlayback((s) => s.failed), minimap = useUi((s) => s.minimap), guides = useUi((s) => s.guides), looking = useUi((s) => s.looking), pano = useEditor((s) => s.project!.output === '360');
+  const resume = useRef(0), room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), hud = useRef<HTMLDivElement>(null), hudTimer = useRef(0);
+  const [size, setSize] = useState({ w: 0, h: 0, side: 0, below: 0 }), [error, setError] = useState(''), [grab, setGrab] = useState<'look' | 'move' | null>(null), [gpu, setGpu] = useState(0);
+  const buffering = usePlayback((s) => s.buffering), online = useApp((s) => s.online), failed = usePlayback((s) => s.failed) && online, minimap = useUi((s) => s.minimap), guides = useUi((s) => s.guides), looking = useUi((s) => s.looking), pano = useEditor((s) => s.project!.output === '360');
   const picked = useEditor((s) => s.picked), overlays = useEditor((s) => s.project!.overlays);
   // Yang sedang diedit tampil tanpa animasi. Pilihan besar yang campur aduk tetap tampil seperti biasa.
   const editing = useMemo(() => new Set(picked.length === 1 && picked[0]!.kind === 'overlay' ? [picked[0]!.id] : (wholeGroup(overlays, picked) ?? []).map((o) => o.id)), [picked, overlays]);
@@ -50,8 +50,13 @@ export function Stage() {
     videos.className = 'video-host';
     host.current!.prepend(view, text, videos);
     try { player.attach(view, text, videos); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    return () => { player.detach(); view.remove(); text.remove(); videos.remove(); };
-  }, []);
+    // Kartu grafis bisa direset sistem (laptop bangun dari tidur, driver diperbarui). Kanvasnya dipasang ulang, isi dan playhead tetap.
+    let at = 0;
+    if (gpu) { player.setProject(useEditor.getState().project); player.seek(resume.current); }
+    const lost = () => { at = window.setTimeout(() => { resume.current = player.time; setGpu(gpu + 1); }, 300); };
+    if (gpu < 5) view.addEventListener('webglcontextlost', lost);
+    return () => { clearTimeout(at); view.removeEventListener('webglcontextlost', lost); player.detach(); view.remove(); text.remove(); videos.remove(); };
+  }, [gpu]);
 
   useLayoutEffect(() => {
     const fit = () => {
@@ -68,7 +73,7 @@ export function Stage() {
     if (!size.w) return;
     const dpr = Math.min(2, devicePixelRatio || 1), k = Math.min(dpr, MAX_CANVAS / Math.max(size.w, size.h), Math.max(width, height) / Math.max(size.w, size.h));
     player.resize(Math.round(size.w * k), Math.round(size.h * k));
-  }, [size, width, height]);
+  }, [size, width, height, gpu]);
   useEffect(() => { player.editing = editing; player.invalidate(); }, [editing]);
   useEffect(() => { if (looking && (!pano || empty)) stopLook(); }, [looking, pano, empty]);
   useEffect(() => stopLook, []);
@@ -212,7 +217,7 @@ export function Stage() {
       <MissingStageNote />
       {empty && !error && <EmptyStage />}
       {(error || failed) && <div className="stage-error">{error || 'Video ini tidak bisa diputar di browser. Coba “Siapkan ulang preview” dari menu media.'}</div>}
-      {!empty && minimap && !looking && <MiniMap size={size} />}
+      {!empty && minimap && !looking && <MiniMap key={gpu} size={size} />}
     </div>
   );
 }

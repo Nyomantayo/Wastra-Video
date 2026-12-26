@@ -2,6 +2,7 @@ import { Check, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { cx } from './kit.tsx';
+import { openLayer } from './layers.ts';
 
 export type MenuItem = { label: string; icon?: LucideIcon; keys?: string; danger?: boolean; disabled?: boolean; /** pilihan nyala/mati */ on?: boolean; run: () => void } | 'line';
 const useMenu = create<{ at: { x: number; y: number } | null; items: MenuItem[] }>(() => ({ at: null, items: [] }));
@@ -28,6 +29,7 @@ export function MenuHost() {
   }, [at]);
   useEffect(() => {
     if (!at) return;
+    const layer = openLayer();
     const down = (e: Event) => { if (!ref.current?.contains(e.target as Node)) close(); };
     const key = (e: KeyboardEvent) => {
       const list = [...(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? [])], i = list.indexOf(document.activeElement as HTMLElement);
@@ -43,7 +45,7 @@ export function MenuHost() {
     document.addEventListener('pointerdown', down, true);
     document.addEventListener('keydown', key, true);
     window.addEventListener('blur', close);
-    return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key, true); window.removeEventListener('blur', close); };
+    return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key, true); window.removeEventListener('blur', close); layer.close(); };
   }, [at]);
   if (!at) return null;
   return (
