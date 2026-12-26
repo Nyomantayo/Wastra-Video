@@ -84,14 +84,15 @@ export type RoutePart = keyof typeof ROUTE_PARTS;
 const LINES: Partial<Record<RoutePart, string>> = { kecepatan: '{kecepatan} km/jam', tinggi: '{tinggi} m di atas laut', jarak: '{jarak} km ditempuh', naik: '{naik} m menanjak', jam: 'Pukul {jam}', tempat: '{tempat}' };
 /** Overlay siap pasang di pojok kiri bawah (video tegak: kiri atas, karena bagian bawahnya tertutup tombol aplikasi). */
 export function routeOverlays(canvas: { width: number; height: number }, link: { id: string; by: 'clock' | 'even' }, parts: readonly RoutePart[], at: { start: number; duration: number; group: string }) {
-  const { width: W, height: H } = canvas, S = Math.min(W, H), tall = H > W, edge = 0.06, look = { route: link, start: at.start, duration: at.duration, group: at.group, groupName: 'Rute', animIn: 'fade', animOut: 'fade' } as const, out = [];
+  const { width: W, height: H } = canvas, S = Math.min(W, H), tall = H > W, edge = 0.06, step = 0.078, look = { route: link, start: at.start, duration: at.duration, group: at.group, groupName: 'Rute', animIn: 'fade', animOut: 'fade' } as const, out = [];
   const map = parts.includes('map'), profile = parts.includes('profile'), mw = 0.4, mh = 0.4, ph = 0.2, wide = 0.62, gap = 0.03;
   // Semua ukuran dalam pecahan sisi terpendek, dihitung dari pojoknya.
-  const lines = parts.filter((p) => LINES[p]), total = Math.max(map ? mh : 0, lines.length * 0.075) + (profile ? ph + gap : 0), top = tall ? 0.24 * (H / S) : H / S - edge - total, x = (v: number) => (v * S) / W, y = (v: number) => (v * S) / H;
+  const lines = parts.filter((p) => LINES[p]), total = Math.max(map ? mh : 0, lines.length * step) + (profile ? ph + gap : 0), top = tall ? 0.24 * (H / S) : H / S - edge - total, x = (v: number) => (v * S) / W, y = (v: number) => (v * S) / H;
   const card = { type: 'shape', fill: '#14201f', fillOpacity: 0.72, motifColor: '#ffffff', stroke: '#f2b632', strokeWidth: 0.009, radius: 0.08 } as const;
   if (map) out.push({ ...look, ...card, animIn: 'draw' as const, shape: 'route' as const, width: mw, height: mh, x: x(edge + mw / 2), y: y(top + mh / 2) });
   if (profile) out.push({ ...look, ...card, animIn: 'draw' as const, shape: 'profile' as const, width: wide, height: ph, x: x(edge + wide / 2), y: y(top + total - ph / 2) });
   const base = profile ? total - ph - gap : total;
-  lines.forEach((p, i) => out.push({ ...look, type: 'text' as const, text: LINES[p]!, origin: 'left' as const, align: 'left' as const, size: 0.044, x: x(edge + (map ? mw + 0.035 : 0)), y: y(top + base - (lines.length - i - 0.5) * 0.075) }));
+  // Kotaknya sewarna kartu peta: angka putih saja hilang di atas langit yang terang.
+  lines.forEach((p, i) => out.push({ ...look, type: 'text' as const, text: LINES[p]!, origin: 'left' as const, align: 'left' as const, size: 0.044, boxColor: card.fill, boxOpacity: card.fillOpacity, boxPadY: 0.18, x: x(edge + (map ? mw + 0.03 : 0)), y: y(top + base - (lines.length - i - 0.5) * step) }));
   return out;
 }
