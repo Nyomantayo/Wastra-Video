@@ -79,7 +79,7 @@ function fit(measure: (s: string) => number, title: string, s: Style, W: number,
   }
   return best;
 }
-export interface ThumbText { items: TextOverlay[]; pin: ShapeOverlay | null; /** kotak seluruh tulisan, piksel */ box: Area; turn: number; /** tinggi huruf judul, piksel */ size: number; shade?: 'bottom' | 'left' }
+export interface ThumbText { items: TextOverlay[]; pin: ShapeOverlay | null; /** kotak seluruh tulisan, piksel */ box: Area; /** kotak tiap baris */ rows: Area[]; turn: number; /** tinggi huruf judul, piksel */ size: number; shade?: 'bottom' | 'left' }
 const text = (o: Partial<z.input<typeof TextOverlay>>) => TextOverlay.parse({ id: 'x', type: 'text', text: ' ', start: 0, duration: 10, animIn: 'none', animOut: 'none', ...o });
 const shape = (o: Partial<z.input<typeof ShapeOverlay>>) => ShapeOverlay.parse({ id: 'x', type: 'shape', shape: 'rect', start: 0, duration: 10, animIn: 'none', animOut: 'none', ...o });
 
@@ -90,7 +90,7 @@ export function thumbText(pen: Pen, d: ThumbDesign, W = THUMB_W, H = THUMB_H): T
   pen.save();
   pen.font = `100px "${fontFace({ font: s.font, bold: s.bold, italic: false })}", "Segoe UI Emoji", sans-serif`;
   const measure = (x: string) => pen.measureText(s.upper ? x.toLocaleUpperCase('id') : x).width / 100, made = title ? fit(measure, title, style, W, H) : { lines: [], size: 0 }, size = made.size * d.scale;
-  const lines = s.auto && made.lines.length > 1 && !title.includes('*') ? made.lines.map((l, i, a) => (i === a.length - 1 ? `*${l}*` : l)) : made.lines, wide = Math.max(0, ...lines.map((l) => measure(bare(l)))) * size;
+  const lines = s.auto && made.lines.length > 1 && !title.includes('*') ? made.lines.map((l, i, a) => (i === a.length - 1 ? `*${l}*` : l)) : made.lines, widths = lines.map((l) => measure(bare(l)) * size), wide = Math.max(0, ...widths);
   pen.font = `100px "${fontFace({ font: 'Poppins', bold: true, italic: false })}", "Segoe UI Emoji", sans-serif`;
   const subWide = pen.measureText(sub).width / 100, subSize = sub ? Math.min(0.085 * H * d.scale, (area.w * W) / Math.max(1, subWide)) : 0;
   pen.restore();
@@ -101,8 +101,10 @@ export function thumbText(pen: Pen, d: ThumbDesign, W = THUMB_W, H = THUMB_H): T
   const base = { ...s.look, ...(s.accentBox ? { accent: { color: '#101010', box: d.accent, bold: s.bold } } : { accent: { color: d.accent, bold: s.bold } }), ...(d.preset === 'tempel' && { boxColor: d.accent, color: inkOn(d.accent), shadow: false, accent: null }) };
   if (lines.length) items.push(text({ ...base, ...place, text: (base.accent ? lines : lines.map(bare)).join('\n'), font: s.font, bold: s.bold, uppercase: !!s.upper, size: Math.min(0.5, size / S), lineHeight: s.lh, maxWidth: 1, x: x + (s.look.boxColor && s.align === 'left' ? (0.28 * size) / W : 0), y: (top + high / 2) / H }));
   if (sub) items.push(text({ ...place, text: sub, font: 'Poppins', bold: true, size: subSize / S, maxWidth: 1, color: '#ffffff', x: x + (s.look.boxColor && s.align === 'left' ? 0.01 : 0), y: (top + high + gap + subSize * 0.75) / H, shadow: true }));
+  const rowOf = (w: number, y: number, height: number): Area => ({ x: s.align === 'center' ? mid - w / 2 : left, y, width: w, height });
+  const rows = [...widths.map((w, i) => rowOf(w, top + i * step, step)), ...(sub ? [rowOf(subWide * subSize, top + high + gap, subSize * 1.5)] : [])];
   const pin = pinned ? shape({ shape: 'pin', fill: d.accent, shadow: true, width: (0.75 * Math.min(size || subSize, 0.2 * H)) / S, height: Math.min(size || subSize, 0.2 * H) / S, x: x - 0.048, y: (top + step / 2) / H }) : null;
-  return { items, pin, size, turn: s.turn ?? 0, shade: s.shade, box: { x: (s.align === 'center' ? mid - full / 2 : left) - (pin ? 0.08 * W : 0), y: top, width: full + (pin ? 0.08 * W : 0), height: total } };
+  return { items, pin, size, rows, turn: s.turn ?? 0, shade: s.shade, box: { x: (s.align === 'center' ? mid - full / 2 : left) - (pin ? 0.08 * W : 0), y: top, width: full + (pin ? 0.08 * W : 0), height: total } };
 }
 const inkOn = (hex: string) => { const n = parseInt(hex.slice(1), 16); return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 150 ? '#101010' : '#ffffff'; };
 
@@ -112,7 +114,7 @@ export function thumbNotes(d: ThumbDesign, t: ThumbText | null): string[] {
   if (words > 6) out.push('Tulisannya panjang. Tiga sampai lima kata paling mudah dibaca di HP.');
   if (t && t.size > 0 && t.size < 62) out.push('Hurufnya terlalu kecil untuk layar HP. Kurangi katanya atau perbesar tulisannya.');
   // YouTube menempelkan lama video di pojok kanan bawah.
-  if (t && t.box.x + t.box.width > THUMB_W * 0.87 && t.box.y + t.box.height > THUMB_H * 0.88) out.push('Pojok kanan bawah akan tertutup keterangan lama video. Geser tulisannya sedikit.');
+  if (t?.rows.some((r) => r.x + r.width > THUMB_W * 0.87 && r.y + r.height > THUMB_H * 0.88)) out.push('Pojok kanan bawah akan tertutup keterangan lama video. Geser tulisannya sedikit.');
   if (t && (t.box.x < -8 || t.box.y < -8 || t.box.x + t.box.width > THUMB_W + 8 || t.box.y + t.box.height > THUMB_H + 8)) out.push('Sebagian tulisan keluar dari gambar.');
   return out;
 }

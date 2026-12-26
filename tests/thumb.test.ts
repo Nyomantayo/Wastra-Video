@@ -35,6 +35,9 @@ test('peringatan hanya muncul bila sampulnya memang sulit dibaca', () => {
   assert.match(notes({ title: 'satu dua tiga empat lima enam tujuh' }), /Tulisannya panjang/);
   assert.match(notes({ title: 'BALI', scale: 0.4, preset: 'bersih', sub: '' }) + notes({ title: 'Perjalanan panjang menyusuri sungai sampai air terjun tertinggi', scale: 0.4 }), /terlalu kecil/);
   assert.match(notes({ title: 'BALI', move: { x: 0.6, y: 0 } }), /pojok|Pojok|keluar/);
+  // Judul yang lebar tidak menutupi pojok bila di bawahnya masih ada tulisan kecil yang pendek.
+  assert.equal(notes({ title: 'HUTAN *RAHASIA*', sub: 'di belakang rumah' }), '');
+  assert.match(notes({ title: 'HUTAN *RAHASIA*', sub: '' }), /Pojok kanan bawah/);
 });
 
 test('potongan gambar tidak pernah keluar dari tepinya, dan rancangan lama tetap dibaca', () => {
