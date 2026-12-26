@@ -198,7 +198,7 @@ function TransitionSection({ clip, closed }: { clip: Clip; closed?: boolean }) {
       {TRANSITION_GROUPS.map(([name, types]) => (
         <div key={name} className="stack" style={{ gap: 5 }}>
           <span className="label">{name}</span>
-          <div className="chip-grid">{types.map((type) => <button key={type} type="button" aria-pressed={t.type === type} onClick={() => { set({ transition: { type } }); if (type !== 'none') play(); }}>{type === 'wipeleft' || type === 'slideleft' || type === 'whipleft' ? <ArrowLeft size={12} /> : type === 'wiperight' || type === 'slideright' || type === 'whipright' ? <ArrowRight size={12} /> : null}{TRANSITION_LABELS[type].replace(/ (kiri|kanan)$/, '')}</button>)}</div>
+          <div className="chip-grid">{types.map((type) => <button key={type} type="button" aria-pressed={t.type === type} onClick={() => { set({ transition: { type } }); if (type !== 'none') play(); }}>{type.endsWith('left') ? <ArrowLeft size={12} /> : type.endsWith('right') ? <ArrowRight size={12} /> : null}{TRANSITION_LABELS[type].replace(/ (kiri|kanan)$/, '')}</button>)}</div>
         </div>
       ))}
       {t.type !== 'none' && <Slider label="Lama" value={t.duration} min={0.1} max={3} step={0.05} digits={2} unit=" dtk" onChange={(duration, f) => set({ transition: { duration } }, f)} />}
