@@ -1,6 +1,6 @@
 /** Penyimpanan proyek & daftar media sebagai file JSON biasa. */
 import { useFont } from './fonts.ts';
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { applyOps, createProject, newId, OpError, type OpInput } from '../../shared/ops.ts';
 import { CANVAS_PRESETS, Project, type CanvasPreset, type Media } from '../../shared/project.ts';
@@ -51,6 +51,26 @@ export function removeMedia(id: string): void {
 interface Entry { project: Project; undo: Project[]; redo: Project[] }
 const UNDO_LIMIT = 200;
 const projects = new Map<string, Entry>();
+/** Proyek yang sebagian isinya rusak tetap dibuka tanpa bagian itu, supaya satu potongan kecil tidak membuat seluruh proyek hilang dari daftar. */
+export function readProject(raw: unknown): { project: Project; lost: string[] } {
+  const data = structuredClone(raw) as Record<string, unknown>, lost: string[] = [];
+  for (let tries = 0; ; tries++) {
+    const r = Project.safeParse(data);
+    if (r.success) return { project: r.data, lost };
+    const drop = new Map<unknown[], Set<number>>();
+    for (const { path, message } of r.error.issues) {
+      // Item terluar di dalam daftar: clips.3, captions.items.7, dan seterusnya.
+      let at: unknown = data;
+      const i = path.findIndex((key) => { if (typeof key === 'number') return true; at = (at as Record<PropertyKey, unknown> | undefined)?.[key]; return false; });
+      if (i < 0 || !Array.isArray(at)) throw r.error;
+      const list = drop.get(at) ?? new Set();
+      if (!list.has(path[i] as number)) lost.push(`${path.join('.')}: ${message}`);
+      drop.set(at, list.add(path[i] as number));
+    }
+    if (tries > 20) throw r.error;
+    for (const [list, gone] of drop) for (const i of [...gone].sort((a, b) => b - a)) list.splice(i, 1);
+  }
+}
 /** Baca semua data dari tempat penyimpanan yang sedang dipakai. */
 export function loadStore(): void {
   const file = join(WORKSPACE, 'media.json'), list = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Media[]) : [];
@@ -60,7 +80,13 @@ export function loadStore(): void {
   for (const f of readdirSync(DIR.projects)) {
     if (!f.endsWith('.json')) continue;
     try {
-      const project = Project.parse(JSON.parse(readFileSync(join(DIR.projects, f), 'utf8')));
+      const { project, lost } = readProject(JSON.parse(readFileSync(join(DIR.projects, f), 'utf8')));
+      if (lost.length) {
+        // Isi aslinya disimpan di sebelahnya sebelum tertimpa oleh perubahan berikutnya.
+        const spare = join(DIR.projects, `${f}.asli`);
+        if (!existsSync(spare)) copyFileSync(join(DIR.projects, f), spare);
+        console.error(`Proyek "${project.name}" dibuka tanpa ${lost.length} bagian yang rusak. Aslinya ada di ${spare}:\n  ${lost.join('\n  ')}`);
+      }
       projects.set(project.id, { project, undo: [], redo: [] });
     } catch (e) {
       console.error(`Proyek ${f} dilewati karena rusak:`, (e as Error).message);
@@ -114,6 +140,9 @@ export function editProject(id: string, ops: OpInput[], origin?: string): Projec
     if (err instanceof OpError || (err as Error).name === 'ZodError') throw new UserError((err as Error).message);
     throw err;
   }
+  // Yang tersimpan harus selalu bisa dibuka lagi.
+  const sound = Project.safeParse(next);
+  if (!sound.success) throw new UserError(`Perubahan ini dibatalkan karena hasilnya tidak bisa disimpan (${sound.error.issues[0]!.path.join('.')}: ${sound.error.issues[0]!.message}).`);
   e.undo.push(e.project);
   if (e.undo.length > UNDO_LIMIT) e.undo.shift();
   e.redo = [];

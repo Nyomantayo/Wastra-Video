@@ -37,11 +37,17 @@ export function ripple(before: Project, p: Project, media: (id: string) => Pick<
   const from = layoutClips(before.clips), to = layoutClips(p.clips);
   // Tanpa klip tidak ada yang bisa ditempeli: timeline yang dikosongkan tidak ikut menghapus teks dan suaranya.
   if (!from.length || !to.length) return;
-  const same = (a: PlacedClip, b: PlacedClip) => a.clip.id === b.clip.id && Math.abs(a.start - b.start) < 1e-6 && Math.abs(a.end - b.end) < 1e-6 && a.clip.in === b.clip.in && a.clip.out === b.clip.out;
-  if (from.length === to.length && from.every((a, i) => same(a, to[i]!))) return;
-
   const pieces = new Map<string, PlacedClip[]>(), oldEnd = from.at(-1)!.end, newEnd = to.at(-1)!.end;
   for (const c of to) { const id = o.home.get(c.clip.id) ?? c.clip.id; const list = pieces.get(id); if (list) list.push(c); else pieces.set(id, [c]); }
+  // Klip yang hanya dibelah tetap memperlihatkan gambar yang sama di waktu yang sama: tidak ada yang perlu bergeser.
+  let seen = 0;
+  const same = (a: PlacedClip) => {
+    const own = pieces.get(a.clip.id), last = own?.at(-1);
+    if (!own || !last || Math.abs(a.start - own[0]!.start) > 1e-6 || Math.abs(a.end - last.end) > 1e-6 || a.clip.in !== own[0]!.clip.in || a.clip.out !== last.clip.out) return false;
+    seen += own.length;
+    return own.every((x, i) => !i || (x.clip.in === own[i - 1]!.clip.out && x.index === own[i - 1]!.index + 1));
+  };
+  if (from.every(same) && seen === to.length) return;
   const alive = (c: PlacedClip) => pieces.get(c.clip.id), still = (c: PlacedClip) => (o.moved.has(c.clip.id) ? undefined : alive(c));
   /** Semua klip lama diganti klip lain (skenario baru): tidak ada lagi tempat menempel, hanya yang sampai akhir video yang menyesuaikan. */
   const fresh = !from.some(alive);
@@ -109,7 +115,7 @@ export function ripple(before: Project, p: Project, media: (id: string) => Pick<
     if (!own || own.length !== 1 || a.clip.mediaId !== it.mediaId || a.clip.speedCurve.length || Math.abs(a.clip.speed - speed) > 1e-4 || Math.abs(toSourceTime(a, it.start) - it.in) > 0.05) return null;
     const c = own[0]!, s0 = Math.max(it.in, c.clip.in), s1 = Math.min(it.in + it.duration * speed, c.clip.out);
     if (c.clip.speedCurve.length || Math.abs(c.clip.speed - speed) > 1e-4) return null;
-    return s1 - s0 < 0.05 ? 'gone' : { start: toTimelineTime(c, s0), in: s0, duration: (s1 - s0) / speed };
+    return (s1 - s0) / speed < 0.05 ? 'gone' : { start: toTimelineTime(c, s0), in: s0, duration: (s1 - s0) / speed };
   };
 
   if (!trackOf(p, 'overlay').locked) p.overlays = p.overlays.flatMap((cur): Overlay[] => {
@@ -124,7 +130,7 @@ export function ripple(before: Project, p: Project, media: (id: string) => Pick<
     if (!to) return [];
     const room = cur.type === 'video' ? ((media(cur.mediaId)?.duration || Infinity) - cur.in - to.cut * cur.speed) / cur.speed : Infinity;
     // Tulisan tetap sempat dibaca walaupun gambarnya memendek.
-    const least = Math.min(cur.duration, cur.type === 'text' ? 1 : 0.1), duration = to.end === null ? cur.duration : Math.min(room, Math.max(least, to.end - to.start));
+    const least = Math.min(cur.duration, cur.type === 'text' ? 1 : 0.1), duration = Math.max(0.05, to.end === null ? cur.duration : Math.min(room, Math.max(least, to.end - to.start)));
     return [{ ...cur, start: set(cur.start, to.start), duration: set(cur.duration, duration), ...(cur.type === 'video' && to.cut > 0 ? { in: r4(cur.in + to.cut * cur.speed) } : {}) }];
   });
 
@@ -143,7 +149,7 @@ export function ripple(before: Project, p: Project, media: (id: string) => Pick<
     const to = place(cur, music, music);
     if (!to) { delta.set(cur.id, null); return []; }
     const room = cur.loop ? Infinity : ((media(cur.mediaId)?.duration || Infinity) - cur.in) / cur.speed, start = set(cur.start, to.start);
-    const duration = to.end === null || to.end - start < 0.1 ? cur.duration : Math.min(room, to.end - start);
+    const duration = to.end === null || to.end - start < 0.1 ? cur.duration : Math.max(0.05, Math.min(room, to.end - start));
     delta.set(cur.id, start - cur.start);
     return [{ ...cur, start, duration: set(cur.duration, duration) }];
   });

@@ -70,7 +70,7 @@ export const ItemBlock = memo(function ItemBlock(props: Props) {
       onContextMenu={(e) => blockMenu(e, kind, item.id)}>
       {!tiny && <>
         {kind === 'audio' ? <Sound a={props.item} zoom={zoom} width={width} left={left} view={props.view} height={height} active={selected && !locked} /> : props.item.type === 'text' ? <Name>{props.item.text}</Name> : props.item.type === 'image' ? <Picture o={props.item} /> : <Film o={props.item} zoom={zoom} width={width} left={left} view={props.view} height={height} active={selected && !locked} />}
-        {kind === 'overlay' && width > 24 && props.item.keys.map((k, i) => k.t <= item.duration && <i key={i} className="pose-key" style={{ left: clamp(k.t * zoom, 6, width - 6) }} />)}
+        {kind === 'overlay' && width > 24 && props.item.keys.map((k, i) => k.t >= 0 && k.t <= item.duration && <i key={i} className="pose-key" style={{ left: clamp(k.t * zoom, 6, width - 6) }} />)}
         {!locked && <><i className="trim l" onPointerDown={act('left')} /><i className="trim r" onPointerDown={act('right')} /></>}
       </>}
     </div>

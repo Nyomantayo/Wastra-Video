@@ -237,7 +237,7 @@ export type Anchor = z.infer<typeof Anchor>;
 
 /** Titik gerak teks, gambar, atau video kecil. t = detik sejak overlay mulai tampil. */
 export const OverlayKey = z.object({
-  t: z.number().min(0), x: num(-0.5, 1.5), y: num(-0.5, 1.5),
+  t: z.number().describe('detik sejak lapisan mulai; - = titik dari bagian yang sudah dipotong, masih membentuk lengkung geraknya'), x: num(-0.5, 1.5), y: num(-0.5, 1.5),
   scale: num(0.05, 8).default(1).describe('pengali ukuran'), rotation: num(-3600, 3600).default(0), opacity: num(0, 1).default(1),
   ease: z.enum(EASES).default('smooth'),
 });

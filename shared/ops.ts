@@ -273,10 +273,10 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         if (src - c.in < 0.05 || c.out - src < 0.05) throw new OpError(`Titik potong ${o.at} harus di dalam klip (${placed.start.toFixed(2)}-${placed.end.toFixed(2)} dtk timeline)`);
         const right: Clip = { ...structuredClone(c), id: o.newId ?? newId('clip'), in: src, transition: { type: 'none', duration: 0.6 }, audioCut: 0 };
         for (const a of p.audio.filter((x) => x.clipId === c.id && x.mediaId === c.mediaId)) {
-          const last = sourceAt(a, a.duration);
-          if (a.in >= src - 0.05) a.clipId = right.id;
-          else if (last > src + 0.05) {
-            const len = clipDuration({ in: a.in, out: src, speed: a.speed, speedCurve: a.speedCurve });
+          // Sisa yang terlalu pendek untuk jadi suara sendiri tidak dibelah. Diukur di timeline: rekaman yang dipercepat jauh lebih pendek di sana.
+          const len = clipDuration({ in: a.in, out: src, speed: a.speed, speedCurve: a.speedCurve });
+          if (a.in >= src - 0.05 || len < 0.05) a.clipId = right.id;
+          else if (a.duration - len >= 0.05) {
             p.audio.push({ ...structuredClone(a), id: newId('aud'), clipId: right.id, in: src, start: a.start + len, duration: a.duration - len, fadeIn: 0 });
             a.duration = len; a.fadeOut = 0;
           }
@@ -284,10 +284,11 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         // Satu pandangan tetap berlaku untuk kedua sisi; menambah titik akan membuatnya dianggap kamera yang bergerak.
         if (c.camera.length > 1) {
           if (turns(c)) right.take = c.take ??= newId('take');
-          // Kunci pandangan tepat di titik potong supaya kedua sisi tetap bersambung.
-          const at: CameraKeyframe = { ...cameraAt(c.camera, src), t: src, ease: 'smooth' };
-          right.camera = cleanKeys([at, ...c.camera.filter((k) => k.t > src + KEY_EPS / 2)]);
-          c.camera = cleanKeys([...c.camera.filter((k) => k.t < src - KEY_EPS / 2), at]);
+          const keys = c.camera, i = keys.findLastIndex((k) => k.t <= src);
+          // Lengkung kamera di sebuah titik ditentukan titik-titik di sekitarnya, jadi tiap sisi membawa tetangganya walaupun di luar potongannya.
+          // Titik baru tepat di potongan akan membuat kameranya berhenti di sana lalu mulai lagi.
+          if (i >= 0 && i < keys.length - 1) { c.camera = keys.slice(0, i + 3); right.camera = structuredClone(keys.slice(Math.max(0, i - 1))); }
+          else { const still: CameraKeyframe = { ...cameraAt(keys, src), t: src, ease: 'smooth' }; if (i < 0) c.camera = [still]; else right.camera = [still]; }
         }
         c.out = src;
         home.set(right.id, home.get(c.id) ?? c.id);
@@ -311,6 +312,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         const joints = jointsOf(layout, layout.map((x) => x.start), (id) => { const x = media(id); return x && { duration: x.duration, hasAudio: x.hasAudio ?? true }; });
         const start = Math.max(0, joints[i]?.from ?? at.start), end = joints[i + 1]?.to ?? at.end;
         // Geseran yang melebihi isi rekaman selama ini tertahan di batasnya. Sesudah dipisah batas itu hilang, jadi dicatat dulu supaya klip sebelahnya tidak ikut terpotong.
+        if (end - start < 0.05) throw new OpError('Suara klip ini terlalu pendek untuk dipisahkan');
         for (const k of [i, i + 1]) { const j = joints[k], x = layout[k]; if (j && x && x.clip.audioCut) x.clip.audioCut = Math.min(Math.max(x.clip.audioCut, j.min - x.start), j.max - x.start); }
         p.audio.push(AudioItem.parse({
           id: o.newId ?? newId('aud'), kind: 'clip', mediaId: c.mediaId, clipId: c.id, start, in: Math.max(0, toSourceTime(at, start)), duration: end - start,

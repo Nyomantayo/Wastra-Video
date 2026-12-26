@@ -116,8 +116,10 @@ export function splitAtPlayhead() {
 /** Titik gerak setelah awal overlay dimajukan `cut` detik. */
 export function shiftPoses(o: Pick<Overlay, 'keys' | 'x' | 'y' | 'rotation' | 'opacity'>, cut: number): OverlayKey[] {
   if (!o.keys.length) return [];
-  const first = o.keys.findLast((k) => k.t <= cut);
-  return [...(cut > 0 && first ? [{ ...overlayPose(o, cut), t: 0, ease: first.ease }] : []), ...o.keys.filter((k) => k.t > cut).map((k) => ({ ...k, t: k.t - cut }))];
+  const i = o.keys.findLastIndex((k) => k.t <= cut);
+  if (cut > 0 && i === o.keys.length - 1) return [{ ...overlayPose(o, cut), t: 0, ease: o.keys[i]!.ease }];
+  // Dua titik sebelum potongan tetap dibawa: tanpa itu gerakannya berhenti sebentar di titik potong.
+  return (cut > 0 ? o.keys.slice(Math.max(0, i - 1)) : o.keys).map((k) => ({ ...k, t: k.t - cut }));
 }
 
 export function removeSelection() {
