@@ -11,6 +11,7 @@ import { clamp, DEG, mul, transpose, type Mat3 } from '../../../shared/math.ts';
 import { maskBlock } from '../../../shared/mask.ts';
 import { ColorPlus, Grade, type CameraKeyframe, type Censor, type Clip, type ImageOverlay, type Mask, type Media, type Optics, type Overlay, type Project, type Steady, type VideoOverlay } from '../../../shared/project.ts';
 import { clipsAt, frontAt, fronts, layoutClips, overlayState, projectDuration, speedAt, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
+import { exactRate, onFrames, type FramedClip } from '../../../shared/sound.ts';
 import { warpOf } from '../../../shared/warp.ts';
 import { onAir, videoHidden } from '../../../shared/tracks.ts';
 import { getMedia } from '../state/app.ts';
@@ -31,6 +32,8 @@ type Shot = Pick<Clip, 'mediaId' | 'stabilization' | 'grade'> & { stepDamping?: 
 /** Satu video yang harus siap saat ini; id = id klip atau id overlay. */
 interface Need { id: string; media: Media; src: number; speed: number; waiting: boolean }
 const playable = (mediaId: string) => { const m = getMedia(mediaId); return m && m.kind !== 'image' && m.status === 'ready' ? m : null; };
+/** Detik di tengah frame terakhir rekaman; lewat dari ini tidak ada gambar yang bisa ditampilkan. */
+const lastOf = (m: Media) => m.duration - Math.min(0.02, 0.5 / (m.fps || 30));
 
 /** Dari arah pandang penonton ke arah layar datar yang menghadap yaw, pitch. */
 const boardRotation = (l: Look, yaw: number, pitch: number): Mat3 => mul(transpose(viewRotation({ yaw, pitch, roll: 0 }, 'off', null, 0, 1)), viewRotation({ yaw: l.yaw, pitch: l.pitch, roll: 0 }, 'off', null, 0, 1));
@@ -47,6 +50,8 @@ class Player {
   /** proyek seperti yang terlihat dan terdengar: trek yang dibisukan atau disembunyikan sudah dilepas */
   project: Project | null = null;
   layout: PlacedClip[] = [];
+  /** susunan yang sama pada frame bulat, seperti hasil ekspornya */
+  private grid: FramedClip[] = [];
   duration = 0;
   /** kotak overlay yang sedang terlihat, piksel kanvas overlay */
   boxes = new Map<string, Box>();
@@ -123,6 +128,7 @@ class Player {
     this.overlayCtx = this.minimap = null;
     this.project = null;
     this.layout = [];
+    this.grid = [];
     this.time = 0;
     this.look = null;
     usePlayback.setState({ playing: false, time: 0, buffering: false, failed: false, rate: 1 });
@@ -137,6 +143,7 @@ class Player {
   setProject(p: Project | null) {
     this.project = p && onAir(p);
     this.layout = p ? layoutClips(p.clips) : [];
+    this.grid = p ? onFrames(this.layout, p.canvas.fps) : [];
     this.fronts = fronts(p?.clips ?? []);
     this.duration = p ? projectDuration(p) : 0;
     if (this.time > this.duration) this.seek(this.duration);
@@ -270,24 +277,26 @@ class Player {
 
   /** Daftar video yang dibutuhkan pada waktu t, terpenting lebih dulu. */
   private needs(t: number): { list: Need[]; twins: Map<string, string> } {
-    const project = this.project!, { from, to } = clipsAt(this.layout, t);
+    const project = this.project!, { from, to } = clipsAt(this.grid, t), fps = exactRate(project.canvas.fps);
     const list: Need[] = [], twins = new Map<string, string>();
     for (const p of [to, from]) {
       const media = p && playable(p.clip.mediaId);
       if (!p || !media) continue;
-      const src = clamp(toSourceTime(p, t), p.clip.in, Math.max(p.clip.in, Math.min(p.clip.out, media.duration) - 0.02));
+      // Klip sambungan boleh melewati titik potongnya kurang dari satu frame, karena isinya memang menyambung; klip lain ditahan di batasnya.
+      const low = Math.min(p.clip.in, toSourceTime(p, p.first / fps)), high = Math.max(p.clip.out - 0.001, toSourceTime(p, (p.last - 1) / fps));
+      const src = clamp(toSourceTime(p, t), Math.max(0, low), Math.max(0, low, Math.min(high, lastOf(media))));
       list.push({ id: p.clip.id, media, src, speed: speedAt(p.clip, src), waiting: false });
     }
     for (const o of project.overlays) {
       const media = o.type === 'video' && playable(o.mediaId), local = t - o.start;
       if (o.type !== 'video' || !media || local >= o.duration || local < (this.playing ? -PRELOAD_SECONDS / 2 : 0)) continue;
-      const src = clamp(o.in + Math.max(0, local) * o.speed, 0, Math.max(0, media.duration - 0.02));
+      const src = clamp(o.in + Math.max(0, local) * o.speed, 0, Math.max(0, lastOf(media)));
       // Sudut lain dari rekaman dan detik yang sama cukup memakai satu elemen video.
       const twin = list.find((n) => n.media.id === media.id && Math.abs(n.src - src) < 0.03 && Math.abs(n.speed - o.speed) < 0.01);
       if (twin) twins.set(o.id, twin.id);
       else list.push({ id: o.id, media, src, speed: o.speed, waiting: local < 0 });
     }
-    const next = this.playing && this.rate > 0 && to && to.end - t < PRELOAD_SECONDS ? this.layout[to.index + 1] : undefined;
+    const next = this.playing && this.rate > 0 && to && to.end - t < PRELOAD_SECONDS ? this.grid[to.index + 1] : undefined;
     if (next && next !== from) {
       // Potongan yang bersambung diteruskan elemen yang sama, jadi tidak perlu disiapkan.
       const a = to!.clip, b = next.clip, contiguous = a.mediaId === b.mediaId && next.transition === 0 && Math.abs(speedAt(b, b.in) - speedAt(a, a.out)) < 0.01 && Math.abs(b.in - a.out) < 0.05;
@@ -370,7 +379,7 @@ class Player {
     const { canvas } = this.project!, bg = canvas.background, { look } = this, is360 = !!getMedia(p.clip.mediaId)?.is360, clip = look ? this.seen(p.clip, look, is360, toSourceTime(p, t)) : p.clip;
     return {
       wall: look && !is360 ? { rot: boardRotation(look, 0, 0), fov: look.fov } : null,
-      ...this.content(clip.id, clip, toSourceTime(p, t)), clip, since: Math.max(0, t - p.start), frame: Math.max(0, Math.floor((t - p.start) * canvas.fps + 0.001)), size: getMedia(clip.mediaId) ?? { is360: false, width: 16, height: 9 },
+      ...this.content(clip.id, clip, toSourceTime(p, t)), clip, since: Math.max(0, t - (p.origin ?? p.start)), frame: Math.max(0, Math.floor((t - (p.origin ?? p.start)) * exactRate(canvas.fps) + 0.001)), size: getMedia(clip.mediaId) ?? { is360: false, width: 16, height: 9 },
       under: bg.type === 'color' ? bg.color : '#000000', background: bg, backgroundPicture: bg.type === 'image' ? this.assets!.image(bg.mediaId) : null, canvasWidth: canvas.width, blurBase: 8 / Math.min(canvas.width, canvas.height),
     };
   }
@@ -386,7 +395,7 @@ class Player {
     const groups: { yaw: number; pitch: number; pinned: boolean; items: Overlay[] }[] = [];
     for (const o of project.overlays) {
       if (!overlayState(o, t).visible) continue;
-      const at = o.anchor && anchorAt(o, this.layout, shown), last = groups.at(-1);
+      const at = o.anchor && anchorAt(o, this.grid, shown), last = groups.at(-1);
       if (o.anchor && !at) continue;
       if (at) groups.push({ yaw: at.yaw - this.frontOf(at.clip, at.src), pitch: at.pitch, pinned: true, items: [loose(o)] });
       else if (last && !last.pinned) last.items.push(o);
@@ -396,7 +405,7 @@ class Player {
     if (said && groups.at(-1)?.pinned !== false) groups.push({ yaw: 0, pitch: 0, pinned: false, items: [] });
     return groups.map((g, i) => {
       const captions = said && i === groups.length - 1 ? project.captions : { ...project.captions, visible: false };
-      drawOverlays(ctx, { ...project, overlays: g.items, captions }, t, { assets: this.assets!, inset: this.inset, tint: this.tint, layout: this.layout, shown, editing: NOBODY });
+      drawOverlays(ctx, { ...project, overlays: g.items, captions }, t, { assets: this.assets!, inset: this.inset, tint: this.tint, layout: this.grid, shown, editing: NOBODY });
       return { tex: renderer.upload(i, ctx.canvas), rot: boardRotation(l, g.yaw, g.pitch) };
     });
   }
@@ -414,7 +423,7 @@ class Player {
     const { renderer, project, overlayCtx } = this;
     if (!renderer || !project || !overlayCtx || !this.assets) return;
     this.dirty = false;
-    const t = this.peekTime ?? this.time, { from, to, mix } = clipsAt(this.layout, t);
+    const t = this.peekTime ?? this.time, { from, to, mix } = clipsAt(this.grid, t);
     if (this.minimap && to && (!this.playing || now - this.minimapAt > 160 || force)) this.drawMinimap(to, now);
     // Jangkar mengikuti frame yang tampil supaya tidak tertinggal dari gambarnya.
     const slot = to && this.sources.get(to.clip.id), shown = this.playing && to && slot && slot.frameTime >= 0 ? toTimelineTime(to, slot.frameTime) : t;
@@ -424,7 +433,7 @@ class Player {
       const mixed = needsBase(project.overlays, t), scenes = () => renderer.draw(from ? this.sceneFor(from, t) : null, to ? this.sceneFor(to, t) : null, mix, [], undefined);
       // Mode campuran memerlukan warna di bawahnya: gambar klipnya disalin dulu, baru dipakai lagi oleh video kecil.
       if (mixed) { scenes(); const c = (this.baseCtx ??= document.createElement('canvas').getContext('2d')!), { width, height } = renderer.canvas; if (c.canvas.width !== width || c.canvas.height !== height) { c.canvas.width = width; c.canvas.height = height; } c.drawImage(renderer.canvas, 0, 0); }
-      this.boxes = drawOverlays(overlayCtx, project, t, { assets: this.assets, inset: this.inset, tint: this.tint, layout: this.layout, shown, editing: this.playing ? NOBODY : this.editing, base: mixed ? this.baseCtx!.canvas : null });
+      this.boxes = drawOverlays(overlayCtx, project, t, { assets: this.assets, inset: this.inset, tint: this.tint, layout: this.grid, shown, editing: this.playing ? NOBODY : this.editing, base: mixed ? this.baseCtx!.canvas : null });
     }
     // Video kecil memakai kanvas utama sebagai tempat menggambar, jadi semua layar disiapkan sebelum frame utama.
     const boards = look ? this.boards(look, t, shown) : [];
@@ -443,7 +452,7 @@ class Player {
 
   /** Cuplikan kecil frame sekarang dengan beberapa setelan warna; false bila klipnya sedang tidak tampil. `layer` = contoh untuk warna seluruh video ('master') atau satu grup. */
   swatches(clipId: string, items: { ctx: CanvasRenderingContext2D; grade: Grade; color: ColorPlus }[], layer?: string): boolean {
-    const { from, to } = clipsAt(this.layout, this.time), p = [to, from].find((x) => x?.clip.id === clipId), { renderer } = this;
+    const { from, to } = clipsAt(this.grid, this.time), p = [to, from].find((x) => x?.clip.id === clipId), { renderer } = this;
     const scene = p && renderer && this.assets ? this.sceneFor(p, this.time) : null;
     if (!renderer || !p || !scene?.picture) return false;
     const media = getMedia(p.clip.mediaId), { showMask } = this;

@@ -48,7 +48,7 @@ export interface SoundPlan { sounds: Sound[]; duration: number; duck: Duck | nul
 
 /** Klip ini masih terdengar, langsung atau lewat suaranya yang dipisahkan. */
 export const hasSound = (c: Pick<Clip, 'id' | 'volume'>, audio: readonly Pick<AudioItem, 'clipId' | 'volume'>[] = []) => c.volume > 0 || audio.some((a) => a.clipId === c.id && a.volume > 0);
-const frameRate = (fps: number) => (fps === 29.97 ? 30000 / 1001 : fps === 59.94 ? 60000 / 1001 : fps);
+export const exactRate = (fps: number) => (fps === 29.97 ? 30000 / 1001 : fps === 59.94 ? 60000 / 1001 : fps);
 export const FIRST_TRACK = [1];
 export const mixOf = (mix: readonly number[]) => (mix.length ? [...mix] : FIRST_TRACK);
 const silent = (mix: readonly number[]) => mix.length > 0 && mix.every((v) => v <= 0);
@@ -147,9 +147,28 @@ const continues = (a: PlacedClip, b: PlacedClip) => b.transition === 0 && a.clip
  * kecuali pada potongan yang bersambung: di sana suara diteruskan tanpa lompatan.
  */
 export function clipStarts(layout: readonly PlacedClip[], fps: number): number[] {
-  const rate = frameRate(fps), out: number[] = [];
+  const rate = exactRate(fps), out: number[] = [];
   layout.forEach((p, i) => { const prev = layout[i - 1]; out.push(prev && continues(prev, p) ? p.start + out[i - 1]! - prev.start : Math.round(p.start * rate) / rate); });
   return out;
+}
+
+export interface FramedClip extends PlacedClip {
+  origin: number;
+  /** frame hasil pertama dan sesudah terakhir */
+  first: number;
+  last: number;
+}
+/**
+ * Susunan klip seperti yang dirender ekspor: tiap klip mulai dan berakhir di frame bulat, dan isinya dihitung dari titik yang sama
+ * dengan suaranya. Pratinjau memakai susunan ini juga, jadi pada waktu yang sama keduanya memperlihatkan frame sumber yang sama.
+ * `start` tidak pernah dimundurkan: klip yang dipilih langsung terlihat walau mulainya di antara dua frame.
+ */
+export function onFrames(layout: readonly PlacedClip[], fps: number): FramedClip[] {
+  const rate = exactRate(fps), starts = clipStarts(layout, fps), edge = (t: number) => Math.round(t * rate);
+  return layout.map((p, i) => {
+    const first = edge(p.start), last = edge(p.end), prev = layout[i - 1], lap = prev && p.transition > 0 ? Math.max(0, edge(prev.end) - first) : 0;
+    return { ...p, start: Math.min(p.start, first / rate), end: Math.max(p.end, last / rate), transition: lap / rate, origin: starts[i]!, first, last };
+  });
 }
 
 export interface Joint { /** saat suara lama mulai hilang dan suara baru mulai muncul */ from: number; to: number; /** sejauh mana titik ini masih bisa digeser */ min: number; max: number }
@@ -236,7 +255,7 @@ function itemSounds(p: Project, media: SoundLookup, layout: readonly PlacedClip[
 
 /** Semua bunyi di proyek ini. `speech` hanya dipakai bila ducking mengikuti ucapan. */
 export function soundsOf(p: Project, media: SoundLookup, speech: SpeechLookup = () => null): SoundPlan {
-  const layout = layoutClips(p.clips), starts = clipStarts(layout, p.canvas.fps), rate = frameRate(p.canvas.fps), duration = projectDuration(p), sounds = clipSounds(p, media, layout, starts);
+  const layout = layoutClips(p.clips), starts = clipStarts(layout, p.canvas.fps), rate = exactRate(p.canvas.fps), duration = projectDuration(p), sounds = clipSounds(p, media, layout, starts);
   for (const o of p.overlays) {
     if (o.type !== 'video' || o.volume <= 0 || silent(o.audioMix)) continue;
     const m = media(o.mediaId), start = Math.round(o.start * rate) / rate, to = start + o.duration;

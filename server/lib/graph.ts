@@ -9,6 +9,7 @@ import { anchorAt, anchorPoint, censorBlock, censorsFor, clipBox, flatLook } fro
 import { maskBlock } from '../../shared/mask.ts';
 import { clipDuration, frontAt, fronts, layoutClips, overlayState, projectDuration, sourceAt } from '../../shared/timeline.ts';
 import { DEG, IDENTITY } from '../../shared/math.ts';
+import { onFrames } from '../../shared/sound.ts';
 import { seamAt } from './calibrate.ts';
 import { imageTable, tonePlain, toneRow, toneTables, type ToneSetup } from './grading.ts';
 import { findMedia } from './store.ts';
@@ -53,12 +54,12 @@ function yuv(hex: string): [number, number, number] {
   return [(16 + 219 * y) / 255, (128 + (224 * (b - y)) / 1.8556) / 255, (128 + (224 * (r - y)) / 1.5748) / 255];
 }
 /**
- * Waktu output (mikrodetik) untuk frame sumber ke-n setelah f0. Kurva kecepatan didekati garis patah;
+ * Waktu output (mikrodetik, belum dibulatkan) untuk frame sumber ke-n setelah f0. Kurva kecepatan didekati garis patah;
  * filter setpts dan perhitungan rotasi memakai angka yang sama persis, jadi gambar dan stabilisasi tidak pernah selisih.
  */
 export function retime(clip: Clip, srcFps: number, f0: number, seconds: number): { expr: string; at: (n: number) => number } {
   const keys = clip.speedCurve;
-  if (!keys.length) { const c = Number((1e6 / (srcFps * clip.speed)).toFixed(6)); return { expr: `N*${c}`, at: (n) => Math.trunc(n * c) }; }
+  if (!keys.length) { const c = Number((1e6 / (srcFps * clip.speed)).toFixed(6)); return { expr: `N*${c}`, at: (n) => n * c }; }
   const last = Math.ceil(sourceAt({ ...clip, in: f0 / srcFps }, seconds) * srcFps) - f0 + 2;
   const marks = new Set([0, last]), inner = keys.map((k) => k.t * srcFps - f0).filter((n) => n > 0 && n < last), edges = [0, ...inner, last];
   const steps = Math.max(2, Math.min(24, Math.floor(240 / edges.length)));
@@ -72,9 +73,13 @@ export function retime(clip: Clip, srcFps: number, f0: number, seconds: number):
   }
   return {
     expr: bends.map((b) => (b.n ? `max(0,N-${b.n})*${b.d}` : `N*${b.d}`)).join('+').replace(/\+-/g, '+-'),
-    at: (x) => Math.trunc(bends.reduce((s, b) => s + (b.n ? Math.max(0, x - b.n) : x) * b.d, 0)),
+    at: (x) => bends.reduce((s, b) => s + (b.n ? Math.max(0, x - b.n) : x) * b.d, 0),
   };
 }
+/** Frame sumber yang mulai paling lambat sekian mikrodetik setelah frame hasil dianggap sudah tampil; menutup selisih pembulatan angka. */
+const EDGE = 200;
+/** Frame hasil pertama yang memperlihatkan gambar berwaktu `us`, seperti filter `fps=...:round=up`: gambar tampil sejak waktunya tiba, tidak lebih awal. */
+export const shownFrom = (us: number, fps: number) => Math.ceil((Math.trunc(us) * fps) / 1e6 - 1e-8);
 
 const rgb = (hex: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
 interface LayerState { alpha: number; x: number; y: number; width: number; height: number; radius: number; border: number; color: [number, number, number]; soft?: number; turn?: number; yaw?: number; pitch?: number; blur?: number; from?: number; to?: number; flip?: [boolean, boolean]; blend?: number; out?: number }
@@ -129,19 +134,21 @@ export class Graph {
 
   /**
    * Gambar satu klip seukuran bw x bh tanpa latar, sebagai aliran nv12 di GPU.
-   * `first` = nomor frame output pertama sejak awal klip (negatif = klip belum mulai, frame pertamanya ditahan).
+   * `first` = nomor frame output pertama sejak awal klip, boleh pecahan (-1 ke bawah = klip belum mulai, frame pertamanya ditahan).
    */
   private picture(clip: Clip, media: Media, bw: number, bh: number, first: number, crop: [number, number], o: { pano: boolean; draft: boolean; shifts: number[]; under?: string; front?: number; /** langsung sampai warna akhir; hasilnya untuk unpack() */ tone?: Tone; /** masih akan diolah lagi: simpan 16-bit */ more?: boolean; /** diisi pandangan tiap gambar */ views?: ((j: number) => FrameParams)[] }): string[] {
     const tech = techOf(media), motion = motionOf(media), { pano, draft } = o, still = media.kind === 'image';
     const srcFps = still ? this.fps : exactFps(media.fps), dual = media.kind === 'insv' && !draft, n = o.shifts.length, format = still || ((tech.depth ?? 8) > 8 && !draft) ? 'p010le' : 'nv12';
-    const lead = Math.max(0, -first), begin = Math.max(0, first);
+    const lead = first <= -1 ? -first : 0, begin = lead ? 0 : first;
 
     // ---- pemetaan frame output -> frame sumber ----
-    const f0 = still ? 0 : Math.min(media.frames - 1, Math.max(0, Math.floor(sourceAt(clip, begin / this.fps) * srcFps + 1e-6)));
+    const src0 = sourceAt(clip, begin / this.fps), f0 = still ? 0 : Math.min(media.frames - 1, Math.max(0, Math.floor(src0 * srcFps + 1e-6))), s0 = f0 / srcFps;
     const time = retime(clip, srcFps, f0, (this.count - lead) / this.fps + 1);
 
-    /** mikrodetik yang ditambahkan ke waktu output: jeda sebelum mulai dikurangi geseran buram gerak */
-    const offset = (k: number) => Math.round((lead / this.fps - o.shifts[k]!) * 1e6);
+    /** detik timeline sejak frame f0 mulai tampil; tanpa ini klip yang mulai di tengah sebuah frame sumber terlambat sampai satu frame */
+    const past = still ? 0 : src0 >= s0 ? clipDuration({ ...clip, in: s0, out: src0 }) : -clipDuration({ ...clip, in: src0, out: s0 });
+    /** mikrodetik yang ditambahkan ke waktu output: jeda sebelum mulai dikurangi bagian frame pertama yang sudah lewat dan geseran buram gerak */
+    const offset = (k: number) => Math.round((lead / this.fps - past - o.shifts[k]!) * 1e6) - EDGE;
 
     // ---- input ----
     // Batasi pembacaan: tanpa ini FFmpeg bisa mendekode sisa rekaman 8K yang tidak dipakai.
@@ -168,7 +175,7 @@ export class Graph {
         this.fan(l, n).forEach((x, k) => {
           const t = this.label('tim');
           // start_time=0 menahan frame pertama bila videonya baru mulai di tengah potongan.
-          this.add(`[${x}]setpts='${time.expr}+${offset(k)}',fps=${this.rate}:round=near:start_time=0[${t}]`);
+          this.add(`[${x}]setpts='${time.expr}+${offset(k)}',fps=${this.rate}:round=up:start_time=0[${t}]`);
           streams[k]!.push(t);
         });
       }
@@ -185,7 +192,7 @@ export class Graph {
       const shift = o.shifts[k]!;
       let cursor = 0;
       const sourceFrame = (j: number) => {
-        while (Math.round(((time.at(cursor + 1) + offset(k)) * this.fps) / 1e6) <= j) cursor++;
+        while (shownFrom(time.at(cursor + 1) + offset(k), this.fps) <= j) cursor++;
         return Math.min(media.frames - 1, f0 + cursor);
       };
       const view = (jj: number): FrameParams => {
@@ -353,8 +360,8 @@ export class Graph {
   }
   private effects(frame: string, fx: Fx, w: number, h: number, first: number, pano: boolean): string {
     this.rows.push((out, f, row, rows, j) => {
-      const n = first + j;
-      writeRow(out, f, row, rows, [pano ? 1 : 0, w / h, fx.blur, fx.glow, fx.split, fx.grain, fx.glitch, fx.shake, Math.max(0, n / this.fps), Math.max(0, n)]);
+      const n = Math.max(0, first + j);
+      writeRow(out, f, row, rows, [pano ? 1 : 0, w / h, fx.blur, fx.glow, fx.split, fx.grain, fx.glitch, fx.shake, n / this.fps, Math.floor(n + 0.001)]);
     });
     const o = this.label('efk');
     this.add(`[${frame}][par${this.rows.length - 1}]program_opencl=source=server/kernel/effects.cl:kernel=fx:inputs=2:size=${w}x${h}[${o}]`);
@@ -390,7 +397,7 @@ export class Graph {
 
   /** Teks, bentuk, gambar, video kecil, dan teks otomatis di atas video. `t0` = waktu timeline frame pertama potongan ini. */
   async overlays(base: string, project: Pick<Project, 'overlays' | 'captions' | 'clips'> & Partial<Pick<Project, 'audio' | 'master'>>, t0: number, opt: LayerOptions): Promise<string> {
-    const t1 = t0 + this.count / this.fps, pano = opt.mode === '360', layout = layoutClips(project.clips), front = fronts(project.clips), total = projectDuration({ audio: [], ...project });
+    const t1 = t0 + this.count / this.fps, pano = opt.mode === '360', layout = onFrames(layoutClips(project.clips), this.fps), front = fronts(project.clips), total = projectDuration({ audio: [], ...project });
     // Pada hasil 360, lapisan berada di layar selebar 100 derajat tepat di depan penonton.
     const vw = pano ? even(this.width * (PANO_SCREEN / 360) * 1.25) : this.width, vh = pano ? even((vw * 9) / 16) : this.height, view = { pano, vw, vh, t0 };
     const shown = project.overlays.filter((o) => o.start < t1 - 0.5 / this.fps && o.start + o.duration > t0 + 0.5 / this.fps);
@@ -413,7 +420,7 @@ export class Graph {
         };
         // Bingkai kecil tidak butuh detail 8K: proxy panorama sudah lebih rapat dari layarnya, dan jauh lebih ringan.
         const wide = Math.min(...(o.camera.length ? o.camera : [cameraAt([], 0)]).map((k) => projectionRadius(k.fov, k.lens))), small = (Math.max(width, height) / 2 / wide) * 1.15 < PROXY_DENSITY;
-        const fine = Math.min(top, 1920 / Math.max(width, height)), bw = even(width * Math.max(1, fine)), bh = even(height * Math.max(1, fine)), first = Math.round(local * this.fps);
+        const fine = Math.min(top, 1920 / Math.max(width, height)), bw = even(width * Math.max(1, fine)), bh = even(height * Math.max(1, fine)), first = local * this.fps;
         const crop = clipBox({ scale: 1, fit: 'cover' }, m, bw, bh).crop, how = { pano: false, draft: m.kind === 'insv' && (!!opt.draft || small), shifts: [0] }, toning = toningOf(project, { color: o.tone }, m, true);
         let inputs = tonePlain(toning) ? this.picture(clip, m, bw, bh, first, crop, how) : [this.up(this.nv12(this.colored(clip, m, bw, bh, first, crop, toning, how)))];
         if (o.chroma) parts.push({ kernel: 'compose_sprite', ...box, flip, inputs: this.keyed(inputs[0]!, o.chroma, mix) });

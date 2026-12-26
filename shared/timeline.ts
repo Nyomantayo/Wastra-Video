@@ -58,6 +58,8 @@ export interface PlacedClip {
   end: number;
   /** durasi transisi masuk yang benar-benar terpakai */
   transition: number;
+  /** titik nol isinya bila berbeda dari `start`, lihat onFrames() di sound.ts */
+  origin?: number;
 }
 
 export function layoutClips(clips: readonly Clip[]): PlacedClip[] {
@@ -96,15 +98,16 @@ export const frontAt = (c: Pick<Clip, 'turnFront' | 'camera'>, base: number, src
 /** Kamera klip ini menoleh, jadi arah pembuka potongan-potongannya akan berbeda. */
 export const turns = (c: Pick<Clip, 'camera'>) => c.camera.some((k) => Math.abs(wrapDeg(k.yaw - c.camera[0]!.yaw)) > 0.1);
 /** Waktu timeline -> waktu media sumber untuk klip tertentu. */
-export const toSourceTime = (p: PlacedClip, t: number) => sourceAt(p.clip, t - p.start);
-export const toTimelineTime = (p: PlacedClip, src: number) => p.start + (src >= p.clip.in ? elapsed(p.clip, p.clip.in, src) : -elapsed(p.clip, src, p.clip.in));
+export const toSourceTime = (p: PlacedClip, t: number) => sourceAt(p.clip, t - (p.origin ?? p.start));
+export const toTimelineTime = (p: PlacedClip, src: number) => (p.origin ?? p.start) + (src >= p.clip.in ? elapsed(p.clip, p.clip.in, src) : -elapsed(p.clip, src, p.clip.in));
 
 /** Klip yang tampil pada waktu t: [klip] atau [klip lama, klip baru] saat transisi, beserta kemajuannya 0..1. */
-export function clipsAt(layout: readonly PlacedClip[], t: number): { from: PlacedClip | null; to: PlacedClip | null; mix: number } {
+export function clipsAt<P extends PlacedClip>(layout: readonly P[], t: number): { from: P | null; to: P | null; mix: number } {
   for (let i = layout.length - 1; i >= 0; i--) {
     const p = layout[i]!;
     if (t >= p.start && (t < p.end || i === layout.length - 1)) {
-      if (p.transition > 0 && t < p.start + p.transition && i > 0) return { from: layout[i - 1]!, to: p, mix: (t - p.start) / p.transition };
+      const at = p.origin ?? p.start;
+      if (p.transition > 0 && t < at + p.transition && i > 0) return { from: layout[i - 1]!, to: p, mix: Math.max(0, (t - at) / p.transition) };
       return { from: null, to: p, mix: 1 };
     }
   }

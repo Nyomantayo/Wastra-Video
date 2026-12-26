@@ -5,6 +5,7 @@ import { basename, join } from 'node:path';
 import { Clip, mediaOf, type Job, type Media, type Project, type Range } from '../shared/project.ts';
 import { censorsFor } from '../shared/layers.ts';
 import { fronts, layoutClips, projectDuration, type PlacedClip } from '../shared/timeline.ts';
+import { onFrames } from '../shared/sound.ts';
 import { onAir, videoHidden } from '../shared/tracks.ts';
 import { ROOT, DIR, DISK_RESERVE, freeBytes, RENDER_VERSION } from './lib/paths.ts';
 import { UserError } from './lib/errors.ts';
@@ -19,20 +20,20 @@ import { audioTracksOf } from './media.ts';
 import { markSpherical } from './lib/spherical.ts';
 import { renderAudio } from './lib/audio.ts';
 
-interface Piece { from: number; count: number; a: PlacedClip | null; b: PlacedClip; aFirst: number; bFirst: number; /** arah depan a dan b pada hasil 360 */ front: [number, number]; /** hanya sebagian yang dipakai: frame yang dilewati dan yang diambil */ part?: [number, number] }
+interface Piece { from: number; count: number; a: PlacedClip | null; b: PlacedClip; /** frame sejak titik nol isi klip a dan b; pecahan pada klip sambungan */ aFirst: number; bFirst: number; /** arah depan a dan b pada hasil 360 */ front: [number, number]; /** hanya sebagian yang dipakai: frame yang dilewati dan yang diambil */ part?: [number, number] }
 
 /**
  * Potong timeline menjadi badan klip dan transisi, dalam frame bulat. Badan klip yang panjang dibagi per 20 detik:
  * mengubah satu teks hanya merender ulang bagiannya, dan ekspor yang terputus melanjutkan dari potongan terakhir.
  */
 export function pieces(project: Project): { list: Piece[]; frames: number } {
-  const fps = exactFps(project.canvas.fps), list: Piece[] = [], layout = layoutClips(project.clips), yaw = fronts(project.clips);
-  const s = layout.map((p) => Math.round(p.start * fps)), e = layout.map((p) => Math.round(p.end * fps));
+  const fps = exactFps(project.canvas.fps), list: Piece[] = [], layout = onFrames(layoutClips(project.clips), project.canvas.fps), yaw = fronts(project.clips);
+  const s = layout.map((p) => p.first), e = layout.map((p) => p.last), since = (k: number, f: number) => +(f - layout[k]!.origin * fps).toFixed(4);
   const small = [...new Set(project.overlays.flatMap((o) => (o.type === 'video' ? [Math.round(o.start * fps), Math.ceil((o.start + o.duration) * fps - 1e-6)] : [])))].sort((x, y) => x - y);
   layout.forEach((p, k) => {
     const front: Piece['front'] = [yaw.get(layout[k - 1]?.clip.id ?? '') ?? 0, yaw.get(p.clip.id)!];
     const prev = layout[k - 1], lap = prev ? Math.max(0, e[k - 1]! - s[k]!) : 0;
-    if (prev && lap > 0) list.push({ from: s[k]!, count: lap, a: prev, b: p, aFirst: s[k]! - s[k - 1]!, bFirst: 0, front });
+    if (prev && lap > 0) list.push({ from: s[k]!, count: lap, a: prev, b: p, aFirst: since(k - 1, s[k]!), bFirst: since(k, s[k]!), front });
     const from = s[k]! + lap, to = k + 1 < layout.length ? Math.max(from, Math.min(s[k + 1]!, e[k]!)) : e[k]!;
     // Pengurang bintik melihat frame sebelumnya, jadi klip itu dibiarkan utuh supaya tidak berkedip di sambungan.
     const step = p.clip.denoise > 0 ? Infinity : Math.round(20 * fps);
@@ -40,7 +41,7 @@ export function pieces(project: Project): { list: Piece[]; frames: number } {
     const cuts = p.clip.denoise > 0 ? [] : small.filter((f) => f > from && f < to);
     for (const [i, f0] of [from, ...cuts].entries()) {
       const end = cuts[i] ?? to;
-      for (let f = f0; f < end; f += step) list.push({ from: f, count: Math.min(step, end - f), a: null, b: p, aFirst: 0, bFirst: f - s[k]!, front });
+      for (let f = f0; f < end; f += step) list.push({ from: f, count: Math.min(step, end - f), a: null, b: p, aFirst: 0, bFirst: since(k, f), front });
     }
   });
   return { list, frames: e.at(-1) ?? 0 };
@@ -60,7 +61,7 @@ export function partOf(list: readonly Piece[], f0: number, f1: number): Piece[] 
     // Transisi bergantung pada panjang utuhnya: dirender penuh, lalu diambil bagiannya.
     if (x.a) return [{ ...x, part: [skip, b - a] }];
     const lead = x.b.clip.denoise > 0 ? Math.min(skip, DENOISE_LEAD) : 0;
-    return [{ ...x, from: a - lead, count: b - a + lead, bFirst: x.bFirst + skip - lead, ...(lead ? { part: [lead, b - a] as [number, number] } : {}) }];
+    return [{ ...x, from: a - lead, count: b - a + lead, bFirst: +(x.bFirst + skip - lead).toFixed(4), ...(lead ? { part: [lead, b - a] as [number, number] } : {}) }];
   });
 }
 const kept = (x: Piece) => x.part?.[1] ?? x.count;
