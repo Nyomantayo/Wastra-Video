@@ -4,6 +4,7 @@ import type { MouseEvent } from 'react';
 import type { TrackId } from '../../../shared/project.ts';
 import { TRACK_LABEL, trackOf } from '../../../shared/tracks.ts';
 import { player } from '../engine/player.ts';
+import { openMediaDialog } from '../features/media/state.ts';
 import { breakGroup, makeGroup, pickedOverlays, wholeGroup } from '../features/titles/groups.ts';
 import { isEmptySlot } from '../../../shared/slot.ts';
 import { pickFor } from '../features/contoh/slots.ts';
@@ -58,6 +59,7 @@ export function clipMenu(): MenuItem[] {
     ...soundItem(), ...partItem(),
     ...(one ? [{ label: isEmptySlot(p.clips[index]!) ? 'Pilih rekaman' : 'Ganti rekaman', icon: Replace, run: () => void pickFor(one.id) }] : []),
     ...(index > 0 ? [{ label: 'Atur transisi masuk', icon: Blend, run: () => select({ kind: 'transition', id: one!.id }) }] : []),
+    ...(one ? [{ label: 'Ganti rekamannya', icon: Replace, run: () => openMediaDialog({ kind: 'replace', id: p.clips[index]!.mediaId, clipId: one.id }) }] : []),
     ...(one ? [{ label: 'Pilih beserta isinya', icon: SquareDashedMousePointer, run: () => selectAttached(one.id) }] : []),
     { label: 'Tandai bagian ini', icon: Rows3, keys: keyText('markClip'), run: markClip },
     'line',

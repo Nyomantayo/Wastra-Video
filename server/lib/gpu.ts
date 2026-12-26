@@ -80,7 +80,7 @@ const canEncode = (args: string[], width: number, height: number, fps: number): 
   tried.set(key, known);
   return known;
 };
-async function hardware(codec: 'h264' | 'hevc', width: number, height: number, fps: number, gop: number, r: Rate): Promise<string[] | null> {
+export async function hardware(codec: 'h264' | 'hevc', width: number, height: number, fps: number, gop: number, r: Rate): Promise<string[] | null> {
   const { encoder } = await gpu();
   if (encoder === 'cpu' || Math.min(width, height) < TINY) return null;
   for (const set of HARDWARE[encoder](codec, r)) { const args = [...set, ...tail(encoder, gop, codec === 'hevc', r.deep)]; if (await canEncode(args, width, height, fps)) return args; }

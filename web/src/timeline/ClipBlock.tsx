@@ -1,4 +1,4 @@
-import { Diamond, Lock, Plus, Trash2, VolumeX } from 'lucide-react';
+import { Diamond, Lock, Plus, Trash2, TriangleAlert, VolumeX } from 'lucide-react';
 import { memo, useMemo, type PointerEvent } from 'react';
 import { clamp } from '../../../shared/math.ts';
 import type { Clip, Media } from '../../../shared/project.ts';
@@ -9,6 +9,7 @@ import { isEmptySlot } from '../../../shared/slot.ts';
 import { pickFor } from '../features/contoh/slots.ts';
 import { putOps } from '../features/audio/sound.ts';
 import { VolumeLine } from '../features/audio/VolumeLine.tsx';
+import { openMediaDialog } from '../features/media/state.ts';
 import { removeSelection } from '../lib/actions.ts';
 import { keyText } from '../lib/keymap.ts';
 import { getMedia, useMedia } from '../state/app.ts';
@@ -100,10 +101,11 @@ export const ClipBlock = memo(function ClipBlock({ p, zoom, view, height, locked
 
   const tiny = width < TINY;
   return (
-    <div className={cx('clip', selected && 'on', tiny && 'tiny', locked && 'locked', vacant && 'vacant', over && 'over')} style={{ left, width, height }} data-id={clip.id} title={tiny ? clip.name || `Scene ${p.index + 1}` : vacant ? clip.slot?.hint : undefined} onDoubleClick={vacant ? () => void pickFor(clip.id) : undefined} onPointerDown={down} onContextMenu={(e) => blockMenu(e, 'clip', clip.id)}>
+    <div className={cx('clip', selected && 'on', (!media || media.missing) && !vacant && 'missing', tiny && 'tiny', locked && 'locked', vacant && 'vacant', over && 'over')} style={{ left, width, height }} data-id={clip.id} title={tiny ? clip.name || `Scene ${p.index + 1}` : vacant ? clip.slot?.hint : undefined} onDoubleClick={vacant ? () => void pickFor(clip.id) : undefined} onPointerDown={down} onContextMenu={(e) => blockMenu(e, 'clip', clip.id)}>
       {!tiny && <>
         {vacant ? <div className="clip-pic"><Plus aria-hidden /></div> : <Picture p={p} media={media} zoom={zoom} width={width} left={left} view={view} height={height - NAME_H} active={selected && !locked} />}
         <div className="clip-name"><span className="ellipsis">{clip.name || `Scene ${p.index + 1}`}</span>{clip.speedCurve?.length ? <em>kecepatan berubah</em> : clip.speed !== 1 && <em className="num">{String(clip.speed).replace('.', ',')}×</em>}{media?.hasAudio && clip.volume === 0 && !parted && <VolumeX size={11} />}{locked && <Lock size={10} />}</div>
+        {(!media || media.missing) && <button type="button" className="lost" data-tip="File rekamannya tidak ada di tempatnya. Klik untuk mencarinya." onPointerDown={(e) => e.stopPropagation()} onClick={() => openMediaDialog(media ? { kind: 'find', id: media.id } : { kind: 'replace', id: clip.mediaId, clipId: clip.id })}><TriangleAlert size={13} />{width > 90 && <span className="ellipsis">File hilang</span>}</button>}
         {clip.camera.length > 1 && width > 56 && <Keys p={p} zoom={zoom} locked={locked} />}
         {!locked && <><i className="trim l" onPointerDown={trim('left')} /><i className="trim r" onPointerDown={trim('right')} /></>}
       </>}

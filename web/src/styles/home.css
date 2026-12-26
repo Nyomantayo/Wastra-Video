@@ -82,3 +82,4 @@ button.source:hover { background: var(--raised); }
 .option .grow + .hint { flex: none; align-self: center; }
 .rec-start { margin-bottom: 30px; }
 .rec-lost { margin-top: 12px; }
+.more-projects { margin-top: 14px; }

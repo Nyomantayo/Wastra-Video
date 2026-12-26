@@ -22,6 +22,8 @@ export class FakeEditor {
   ].map((m) => [m.id, m]));
   projects = new Map<string, { project: Project; undo: Project[]; redo: Project[] }>();
   jobs: Job[] = [];
+  queue: { paused: boolean; order: string[] } = { paused: false, order: [] };
+  versions: Record<string, unknown>[] = [];
   ttsReady = true;
   /** orang yang "terlihat" berjalan dari yaw 160 melewati belakang ke -170 */
   lost: [number, number] | null = null;
@@ -121,6 +123,11 @@ export class FakeEditor {
       case 'POST projects/undo': case 'POST projects/redo': { const { e, out } = this.view(p[1]!), dir = p[2] as 'undo' | 'redo', to = e[dir].pop(); if (!to) throw Object.assign(new Error(`Tidak ada yang bisa di-${dir}`), { status: 409 }); e[dir === 'undo' ? 'redo' : 'undo'].push(e.project); e.project = to; return out(); }
       case 'POST media/derive': { const from = this.media.get(p[1]!)!, m = media({ id: `med_${body.kind}`, kind: 'video', is360: from.is360, duration: (body.end - body.start) * (body.factor ?? 1), derived: { from: from.id, kind: body.kind, start: body.start, end: body.end, factor: body.factor ?? 1 } }); this.media.set(m.id, m); return analyzed({ mediaId: m.id }); }
       case 'POST projects/export': return job('export', 'Ekspor');
+      case 'GET queue': return this.queue;
+      case 'POST queue': return Object.assign(this.queue, body);
+      case 'POST projects/versions': this.versions.unshift({ id: `v${this.versions.length + 1}`, at: '2026-01-02T03:04:05Z', kind: 'named', name: body.name, rev: 1, duration: 3, clips: 1, size: 100, shots: [] }); return this.versions;
+      case 'GET projects/versions': return this.versions;
+      case 'POST projects/versions/v1/restore': { if (body.as !== 'copy') return this.view(p[1]!).out(); const project = { ...structuredClone(this.view(p[1]!).e.project), id: newId('prj') }; this.projects.set(project.id, { project, undo: [], redo: [] }); return this.view(project.id).out(); }
       case 'POST convert': return job('convert', body.format);
       case 'GET jobs': for (const j of this.jobs) if (j.status === 'running') { j.progress += j.type === 'analyze' ? (this.slow ? 0 : 1) : 0.35; if (j.progress >= 1) Object.assign(j, { status: 'done', progress: 1, output: j.type === 'analyze' ? undefined : { file: 'a.mp4', path: 'C:\\hasil\\a.mp4', url: '/api/exports/a.mp4', size: 5e6 } }); } return this.jobs;
       case 'POST jobs/cancel': { const j = this.jobs.find((x) => x.id === p[1])!; j.status = 'cancelled'; return j; }

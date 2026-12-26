@@ -262,6 +262,37 @@ test('trek, lapisan, dan ekspor sebagian', async () => {
   assert.equal(p().range, null);
 });
 
+test('ekspor: format lain, batas ukuran, per bab, hasil pemeriksaan, dan antrean', async () => {
+  const { id } = await fresh([{ media_id: 'med_360', in: 2, out: 4 }]), sent = () => fake.log.findLast((x) => x.url.endsWith('/export'))!.body;
+  await ok('export_project', { project_id: id, max_mb: 16, size: 720, wait_seconds: 0 });
+  assert.deepEqual(sent(), { quality: 'high', scale: 1, size: 720, targetBytes: 16e6 });
+  await ok('export_project', { project_id: id, format: 'mp3', split: 'chapters', wait_seconds: 0 });
+  assert.deepEqual(sent(), { quality: 'high', scale: 1, format: 'mp3', split: 'chapters' });
+  await ok('export_project', { project_id: id, format: 'png', still_at: 0, wait_seconds: 0 });
+  assert.equal(sent().t, 0);
+  assert.match((await call('export_project', { project_id: id, still_at: 1 })).text, /png or jpg/);
+  assert.match((await call('export_project', { project_id: id, format: 'gif', max_mb: 5 })).text, /only works with format mp4/);
+  const file = (n: string) => ({ file: n, path: `C:\\hasil\\${n}`, url: `/api/exports/${n}`, size: 5e6 });
+  fake.jobs.unshift({ id: 'job_bab', type: 'export', title: 'Per bab', status: 'done', progress: 1, message: '', createdAt: '', output: file('1.mp4'), outputs: [file('1.mp4'), file('2.mp4')], result: { loudness: { lufs: -14 }, checks: [{ ok: true, text: 'Durasi sesuai' }, { ok: false, text: 'Gambar hitam 3 detik' }] } } as never);
+  const r = await ok('check_jobs', { id: 'job_bab' });
+  assert.match(r.text, /1\.mp4.*2\.mp4.*-14 LUFS\n! Gambar hitam 3 detik/); assert.equal(r.data.output_paths.length, 2); assert.equal(r.data.checks.length, 2);
+  assert.equal((await ok('cancel_job', { action: 'pause_queue' })).data.queue_paused, true);
+  assert.match((await ok('check_jobs')).text, /queue is PAUSED/);
+  assert.equal((await ok('cancel_job', { action: 'resume_queue' })).data.queue_paused, false);
+  assert.match((await ok('cancel_job', { action: 'do_first', job_id: 'job_x' })).text, /job_x/);
+  assert.match((await call('cancel_job', {})).text, /needs "job_id"/);
+});
+
+test('versi: menyimpan, melihat, dan membuka kembali', async () => {
+  const { id } = await fresh([{ media_id: 'med_360', in: 2, out: 4 }]);
+  assert.match((await call('undo_redo', { project_id: id, action: 'save_version' })).text, /needs "name"/);
+  assert.match((await ok('undo_redo', { project_id: id, action: 'save_version', name: 'sebelum dipotong' })).text, /v1 .*"sebelum dipotong"/);
+  assert.equal((await ok('undo_redo', { project_id: id, action: 'list_versions' })).data.versions.length, 1);
+  const copy = await ok('undo_redo', { project_id: id, action: 'restore_version', version_id: 'v1' });
+  assert.match(copy.text, /new project/); assert.notEqual(copy.data.project_id, id);
+  assert.equal((await ok('undo_redo', { project_id: id, action: 'restore_version', version_id: 'v1', restore_as: 'replace' })).data.project_id, id);
+});
+
 test('ekspor, konversi, dan status pekerjaan', async () => {
   const { id } = await fresh([{ media_id: 'med_360', in: 2, out: 4 }]);
   const quick = await ok('export_project', { project_id: id, wait_seconds: 0 });

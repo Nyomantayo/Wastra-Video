@@ -26,7 +26,7 @@ const VIDEO = ['.insv', '.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'], IMAGE 
 export const SUPPORTED = [...VIDEO, ...IMAGE, ...AUDIO];
 export const THUMB = { cols: 10, tileW: 192, tileH: 108, max: 60 };
 
-const kindOfName = (name: string): MediaKind => {
+export const kindOfName = (name: string): MediaKind => {
   const e = extname(name).toLowerCase();
   return e === '.insv' ? 'insv' : IMAGE.includes(e) ? 'image' : AUDIO.includes(e) ? 'audio' : 'video';
 };
@@ -58,10 +58,12 @@ export function squareUp(v: any, width: number, height: number): { deinterlace: 
 const same = (a: string, b: string) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
 /** File yang ikut pindah bersama tempat penyimpanan tetap memakai id lamanya. */
 const movedId = (path: string, size: number) => (insideWorkspace(path) ? listMedia().find((m) => m.size === size && same(m.path, path))?.id : undefined);
+/** Rekaman yang hilang dari tempat lamanya lalu ditambahkan lagi dari tempat baru: media lamanya yang dipakai, jadi klip yang sudah ada ikut pulih. */
+const lostId = (path: string, size: number) => listMedia().find((m) => m.size === size && m.status === 'ready' && basename(m.path).toLowerCase() === basename(path).toLowerCase() && !same(m.path, path) && !existsSync(m.path))?.id;
 
-async function identify(path: string, name: string, extra: Partial<Media>, force: boolean, fixed?: string): Promise<Prepared> {
+export async function identify(path: string, name: string, extra: Partial<Media>, force: boolean, fixed?: string): Promise<Prepared> {
   const st = statSync(path);
-  const id = fixed ?? movedId(path, st.size) ?? `med_${createHash('sha1').update(`${resolve(path).toLowerCase()}|${st.size}|${Math.round(st.mtimeMs)}`).digest('hex').slice(0, 12)}`;
+  const id = fixed ?? movedId(path, st.size) ?? lostId(path, st.size) ?? `med_${createHash('sha1').update(`${resolve(path).toLowerCase()}|${st.size}|${Math.round(st.mtimeMs)}`).digest('hex').slice(0, 12)}`;
   const old = findMedia(id);
   if (old && old.status !== 'error' && !force) return { media: old, prepare: async () => {} };
 
@@ -102,7 +104,8 @@ async function identify(path: string, name: string, extra: Partial<Media>, force
   const media: Media = {
     id, name, kind, is360: kind === 'insv' || kind === 'equirect' || (kind === 'image' && width >= 3000 && width === height * 2), path, size: st.size,
     duration: fps ? frames / fps : kind === 'image' ? 0 : seconds, width, height, fps, frames,
-    hasAudio: !!audio && kind !== 'image', hasMotion: false, camera: '', createdAt: new Date().toISOString(), status: 'processing', progress: 0, ...(old?.derived && { derived: old.derived, is360: old.is360 }), ...extra,
+    hasAudio: !!audio && kind !== 'image', hasMotion: false, camera: '', createdAt: new Date().toISOString(), status: 'processing', progress: 0, ...(old?.derived && { derived: old.derived, is360: old.is360 }),
+    ...(old?.folder && { folder: old.folder }), ...(old?.favorite && { favorite: true }), ...(old?.mark && { mark: old.mark }), ...extra,
   };
   const at = media.derived ? undefined : recordedAt(info);
   if (v && kind !== 'image' && at !== undefined) media.recordedAt = at;
@@ -235,14 +238,17 @@ function inheritMotion(m: Media): void {
 
 let chain: Promise<void> = Promise.resolve();
 /** Daftarkan file; penyiapan berjalan berurutan di latar belakang. `wait` menunggu sampai siap. */
-export async function importFile(path: string, o: { name?: string; transcript?: string; is360?: boolean; derived?: Derived; wait?: boolean; force?: boolean; id?: string } = {}): Promise<Media> {
+export async function importFile(path: string, o: { name?: string; folder?: string; transcript?: string; is360?: boolean; derived?: Derived; wait?: boolean; force?: boolean; id?: string } = {}): Promise<Media> {
   if (!existsSync(path) || !statSync(path).isFile()) throw new UserError(`File tidak ditemukan: ${path}`, 404);
   const name = o.name ?? basename(path), ext = extname(path).toLowerCase();
   if (ext === '.lrv') throw new UserError('File .lrv hanya pratinjau kecil dari kamera. Impor file .insv dengan nama yang sama untuk kualitas penuh.');
   if (ext === '.insp') throw new UserError('Foto .insp belum bisa dibuka langsung. Ekspor dulu ke JPG 360 lewat aplikasi Insta360, lalu masukkan JPG-nya.');
   if (!SUPPORTED.includes(ext)) throw new UserError(`Format ${ext || '(tanpa ekstensi)'} belum didukung. Yang bisa: ${SUPPORTED.join(' ')}`);
-  const { media, prepare: run } = await identify(path, name, { ...(o.transcript && { transcript: o.transcript }), ...(o.is360 !== undefined && { is360: o.is360 }), ...(o.derived && { derived: o.derived }) }, !!o.force, o.id);
-  if (media.status !== 'processing' || findMedia(media.id) === media) return media;
+  const { media, prepare: run } = await identify(path, name, { ...(o.transcript && { transcript: o.transcript }), ...(o.folder && { folder: o.folder }), ...(o.is360 !== undefined && { is360: o.is360 }), ...(o.derived && { derived: o.derived }) }, !!o.force, o.id);
+  if (media.status !== 'processing' || findMedia(media.id) === media) {
+    if (!same(media.path, path) && !existsSync(media.path)) { media.path = path; delete media.missing; saveMedia(media); }
+    return media;
+  }
   const before = findMedia(media.id);
   saveMedia(media);
   const task = async () => {

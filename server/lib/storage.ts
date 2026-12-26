@@ -11,7 +11,7 @@ import { UserError } from './errors.ts';
 import { publish } from './events.ts';
 import { rescanFonts } from './fonts.ts';
 import { listJobs, working } from './jobs.ts';
-import { APP_DIR, DEFAULT_WORKSPACE, DISK_RESERVE, LOCKED, makeFolders, readSettings, setWorkspace, WORKSPACE, workspaceReady, writeSettings, type OldCopy } from './paths.ts';
+import { APP_DIR, DEFAULT_WORKSPACE, DISK_RESERVE, LOCKED, makeFolders, readSettings, RENDER_LEFTOVER, setWorkspace, WORKSPACE, workspaceReady, writeSettings, type OldCopy } from './paths.ts';
 import { listMedia, loadStore, projectSummaries, writeMedia } from './store.ts';
 
 const FOLDER = 'Wastra Video', CACHE = 'render-cache';
@@ -222,8 +222,8 @@ export function removeOld(path: unknown): { freed: number; kept: number } {
   // Potongan render tidak ikut disalin karena bisa dibuat ulang.
   const cache = (sub: string, name: RegExp) => { const d = join(old.path, sub); if (existsSync(d)) { folders.add(d); for (const f of readdirSync(d)) if (name.test(f)) drop(join(sub, f), () => true); } };
   cache(join(CACHE, 'img'), /^[0-9a-f]{20}\.(png|txt|cube)(\.tmp)?$/);
-  cache(CACHE, /^([0-9a-f]{24}\.mp4(\.part\.mp4)?|prj_[a-z0-9]+\.(audio\.m4a|concat\.txt|mix\.\w+))$/);
-  for (const n of existsSync(old.path) ? readdirSync(old.path) : []) if (['uploads', 'inbox', 'media', 'projects', 'trash', 'exports', 'fonts', 'luts', 'styles', 'recordings', 'templates', 'project-examples'].includes(n)) folders.add(join(old.path, n));
+  cache(CACHE, RENDER_LEFTOVER);
+  for (const n of existsSync(old.path) ? readdirSync(old.path) : []) if (['uploads', 'inbox', 'media', 'projects', 'trash', 'exports', 'fonts', 'luts', 'styles', 'recordings', 'versions', 'templates', 'project-examples'].includes(n)) folders.add(join(old.path, n));
   for (const d of [...folders].sort((a, b) => b.length - a.length)) try { rmdirSync(d); } catch { /* masih berisi file yang bukan bagian dari salinan */ }
   writeSettings({ ...s, old: s.old!.filter((o) => o !== old) });
   announce();

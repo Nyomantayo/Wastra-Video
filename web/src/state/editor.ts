@@ -176,6 +176,16 @@ export function commitDraft() {
 export const hasDraft = () => draft !== null;
 /** Semua perubahan sudah sampai di server, jadi server melihat proyek yang sama dengan layar. */
 export const settled = () => !draft && !queue.length && !sending;
+/** Menunggu sampai perubahan terakhir tersimpan, sebelum meminta server mengolah isi proyek. */
+export async function flush(): Promise<void> {
+  commitDraft();
+  for (let i = 0; i < 200 && !settled(); i++) await new Promise((r) => setTimeout(r, 25));
+}
+/** Pakai keadaan proyek dari jawaban server di luar antrean ops, mis. sesudah versi lama dikembalikan. */
+export function adopt(state: ProjectState): void {
+  accept(state);
+  rebase();
+}
 
 export function undo() {
   if (!useEditor.getState().canUndo && !queue.length) return;

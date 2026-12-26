@@ -1,5 +1,6 @@
 import { Bot, HardDrive, MonitorCheck } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
+import { QueueButton } from '../features/export/Chip.tsx';
 import { bytes } from '../lib/format.ts';
 import { useApp } from '../state/app.ts';
 import { setUi } from '../state/ui.ts';
@@ -14,6 +15,7 @@ export function TopBar({ children }: { children?: ReactNode }) {
     <header className="home-bar">
       {children ?? <span className="brand"><Logo />Wastra Video</span>}
       <span className="grow" />
+      <QueueButton />
       <Button tone="ghost" icon={Bot} onClick={() => setUi({ dialog: 'agent' })}>AI agent</Button>
       <Button tone="ghost" icon={MonitorCheck} onClick={() => setUi({ dialog: 'setup' })}>Komputer & fitur</Button>
       <Button tone="ghost" icon={HardDrive} onClick={() => setUi({ dialog: 'storage' })}>{free ? `Sisa ${bytes(free)}` : 'Penyimpanan'}</Button>

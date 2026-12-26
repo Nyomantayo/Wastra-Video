@@ -23,7 +23,7 @@ import { uploadAll } from '../state/uploads.ts';
 import { Timeline } from '../timeline/Timeline.tsx';
 import { Button, Empty, Spinner } from '../ui/kit.tsx';
 import { EditorBar } from './EditorBar.tsx';
-import { ExportDialog } from './ExportDialog.tsx';
+import { ExportDialog } from '../features/export/ExportDialog.tsx';
 import { ShortcutsDialog } from './ShortcutsDialog.tsx';
 import { Splitter } from './Splitter.tsx';
 

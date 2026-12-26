@@ -3,7 +3,8 @@ import { useFont } from './fonts.ts';
 import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { applyOps, createProject, newId, OpError, type OpInput } from '../../shared/ops.ts';
-import { CANVAS_PRESETS, mediaOf, Project, type CanvasPreset, type Media } from '../../shared/project.ts';
+import { CANVAS_PRESETS, Project, type CanvasPreset, type Media } from '../../shared/project.ts';
+import { mediaIds } from '../../shared/replace.ts';
 import { emptySlots, isEmptySlot } from '../../shared/slot.ts';
 import { projectDuration } from '../../shared/timeline.ts';
 import { UserError } from './errors.ts';
@@ -11,7 +12,7 @@ import { publish } from './events.ts';
 import { DIR, WORKSPACE, workspaceReady } from './paths.ts';
 
 /** Tulis lewat file sementara lalu rename, supaya listrik mati di tengah jalan tidak merusak proyek. */
-function writeJson(file: string, data: unknown): void {
+export function writeJson(file: string, data: unknown): void {
   writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 1));
   renameSync(`${file}.tmp`, file);
 }
@@ -24,7 +25,7 @@ export function insideWorkspace(path: string): string | null {
   return !r || r === '..' || r.startsWith(`..${sep}`) || isAbsolute(r) ? null : r;
 }
 /** File di dalam tempat penyimpanan dicatat relatif, supaya foldernya bisa dipindah ke drive lain. */
-export const writeMedia = () => writeJson(join(WORKSPACE, 'media.json'), [...media.values()].map((m) => ({ ...m, path: insideWorkspace(m.path)?.replaceAll('\\', '/') ?? m.path })));
+export const writeMedia = () => writeJson(join(WORKSPACE, 'media.json'), [...media.values()].map(({ missing: _gone, ...m }) => ({ ...m, path: insideWorkspace(m.path)?.replaceAll('\\', '/') ?? m.path })));
 
 export const listMedia = () => [...media.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 export const findMedia = (id: string) => media.get(id);
@@ -41,7 +42,7 @@ export function saveMedia(m: Media, persist = true): Media {
 }
 export function removeMedia(id: string): void {
   getMedia(id);
-  const used = listProjects().filter((p) => p.clips.some((c) => c.mediaId === id || c.audioFrom?.mediaId === id) || p.audio.some((a) => a.mediaId === id) || p.overlays.some((o) => mediaOf(o) === id));
+  const used = listProjects().filter((p) => mediaIds(p).includes(id));
   if (used.length) throw new UserError(`Media masih dipakai di proyek: ${used.map((p) => p.name).join(', ')}`, 409);
   media.delete(id);
   writeMedia();
@@ -77,7 +78,7 @@ export function loadStore(): void {
   const file = join(WORKSPACE, 'media.json'), list = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Media[]) : [];
   media.clear();
   projects.clear();
-  for (const m of list) media.set(m.id, { ...m, path: resolve(WORKSPACE, m.path) });
+  for (const { missing: _gone, ...m } of list) media.set(m.id, { ...m, path: resolve(WORKSPACE, m.path) });
   for (const f of readdirSync(DIR.projects)) {
     if (!f.endsWith('.json')) continue;
     try {
@@ -105,16 +106,18 @@ export const projectSummaries = () => listProjects().sort((a, b) => b.updatedAt.
   width: p.canvas.width, height: p.canvas.height, coverMediaId: p.clips.find((c) => !isEmptySlot(c))?.mediaId ?? null, empty: emptySlots(p).length,
 }));
 export const getProject = (id: string) => view(entry(id));
+export const findProject = (id: string) => projects.get(id)?.project;
 
-/** Dipanggil setiap proyek berubah, mis. untuk menyiapkan data yang dibutuhkan pengaturan barunya. */
-export const onProjectChange: ((p: Project) => void)[] = [];
+/** Dipanggil setiap proyek berubah, mis. untuk menyiapkan data yang dibutuhkan pengaturan barunya. `before` = isinya tepat sebelum perubahan ini. */
+export const onProjectChange: ((p: Project, before: Project) => void)[] = [];
 function commit(e: Entry, next: Project, origin?: string): ProjectView {
-  e.project = { ...next, rev: e.project.rev + 1, updatedAt: new Date().toISOString() };
+  const before = e.project;
+  e.project = { ...next, rev: before.rev + 1, updatedAt: new Date().toISOString() };
   writeJson(join(DIR.projects, `${e.project.id}.json`), e.project);
   const v = view(e);
   publish('project', { ...v, origin: origin ?? null });
   publish('projects', projectSummaries());
-  for (const fn of onProjectChange) fn(e.project);
+  for (const fn of onProjectChange) fn(e.project, before);
   return v;
 }
 export function addProject(name: string, preset?: string): ProjectView {
@@ -124,17 +127,22 @@ export function addProject(name: string, preset?: string): ProjectView {
   projects.set(e.project.id, e);
   return commit(e, e.project);
 }
-export function duplicateProject(id: string): ProjectView {
-  const src = entry(id).project;
-  const e: Entry = { project: { ...structuredClone(src), id: newId('prj'), name: `${src.name} (salinan)`, rev: 0, createdAt: new Date().toISOString() }, undo: [], redo: [] };
+/** Tambahkan isi proyek yang sudah jadi sebagai proyek baru dengan id sendiri. */
+export function insertProject(src: Project, name: string): ProjectView {
+  const e: Entry = { project: { ...structuredClone(src), id: newId('prj'), name: name.slice(0, 200), rev: 0, createdAt: new Date().toISOString() }, undo: [], redo: [] };
   projects.set(e.project.id, e);
   return commit(e, e.project);
 }
+export const duplicateProject = (id: string): ProjectView => { const src = entry(id).project; return insertProject(src, `${src.name} (salinan)`); };
 /** Memasukkan proyek utuh dari luar daftar (mis. contoh buatan pemakai) sebagai proyek baru. */
-export function adoptProject(p: Project): ProjectView {
-  const e: Entry = { project: { ...structuredClone(p), id: newId('prj'), rev: 0, createdAt: new Date().toISOString() }, undo: [], redo: [] };
-  projects.set(e.project.id, e);
-  return commit(e, e.project);
+export const adoptProject = (p: Project): ProjectView => insertProject(p, p.name);
+/** Ganti seluruh isi proyek dengan isi lain, sebagai satu langkah yang bisa diurungkan. */
+export function replaceProject(id: string, content: Project, origin?: string): ProjectView {
+  const e = entry(id), { name, createdAt } = e.project;
+  e.undo.push(e.project);
+  if (e.undo.length > UNDO_LIMIT) e.undo.shift();
+  e.redo = [];
+  return commit(e, { ...structuredClone(content), id, name, createdAt }, origin);
 }
 export function editProject(id: string, ops: OpInput[], origin?: string): ProjectView {
   const e = entry(id);

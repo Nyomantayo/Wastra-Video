@@ -572,6 +572,12 @@ export class Graph {
     this.add(`[${out}]scale=in_color_matrix=bt709:in_range=tv:out_color_matrix=bt601:out_range=pc:flags=accurate_rnd+full_chroma_int,format=${px}[${l}]`);
     return this.build(l, ['-pix_fmt', px, '-color_range', 'pc', '-c:v', 'mjpeg', '-q:v', String(quality), '-f', 'image2pipe', 'pipe:1']);
   }
+  /** Satu frame sebagai PNG, tanpa kompresi yang merusak. */
+  png(out: string): ReturnType<Graph['build']> {
+    const l = this.label('png');
+    this.add(`[${out}]scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=rgb24[${l}]`);
+    return this.build(l, ['-c:v', 'png', '-f', 'image2pipe', 'pipe:1']);
+  }
   /** Argumen FFmpeg lengkap + aliran parameter untuk stdin. */
   build(out: string, encode: string[]): { args: string[]; input: Iterable<Uint8Array> | undefined; pipes: Iterable<Uint8Array>[] } {
     const filters = [...this.filters], inputs = [...this.inputs], n = this.rows.length;

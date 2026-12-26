@@ -43,7 +43,7 @@ export function addClip(media: Media, index?: number) {
   if (media.kind === 'audio') { addAudio(media, 'music'); return; }
   if (index === undefined && fillNext(media)) return;
   const id = newId('clip'), at = index ?? p.clips.length;
-  const ok = commit([{ op: 'clip.add', index: at, clip: { id, mediaId: media.id, in: 0, out: media.kind === 'image' ? IMAGE_SECONDS : media.duration } }]);
+  const ok = commit([{ op: 'clip.add', index: at, clip: { id, mediaId: media.id, ...(media.kind === 'image' ? { in: 0, out: IMAGE_SECONDS } : { in: media.mark?.from ?? 0, out: Math.min(media.mark?.to ?? Infinity, media.duration) }) } }]);
   if (!ok) return;
   select({ kind: 'clip', id });
   const placed = player.layout.find((x) => x.clip.id === id);

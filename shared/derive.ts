@@ -38,6 +38,11 @@ export function remapSound(a: AudioItem, to: Source, m: Remap): AudioItem {
   return { ...a, mediaId: to.id, in: Math.max(0, from), volumeKeys: volumes(a.volumeKeys, m), speedCurve: move(a.speedCurve, m, (t) => ({ speed: speedAt(a, t) })) };
 }
 
+/** Area yang berlaku pada rentang waktu rekaman: sensor dan warna sebagian. */
+function area<T extends Pick<Censor, 'from' | 'to' | 'keys'>>(x: T, m: Remap): T {
+  const from = x.from === null ? null : Math.max(0, tidy(m.at(x.from))), end = x.to === null ? null : Math.max(0, tidy(m.at(x.to)));
+  return { ...x, ...(m.flip ? { from: end, to: from } : { from, to: end }), keys: spots(x.keys, m) };
+}
 export function remapClip(c: Clip, to: Source, m: Remap): Clip {
   const a = m.at(m.flip ? c.out : c.in), b = m.at(m.flip ? c.in : c.out);
   const camera = move(c.camera, m, (t) => cameraAt(c.camera, t));
@@ -49,7 +54,8 @@ export function remapClip(c: Clip, to: Source, m: Remap): Clip {
     // Rekaman mikrofon terpisah hanya cocok dengan gambar yang berjalan maju.
     audioFrom: c.audioFrom && !m.flip ? { ...c.audioFrom, offset: tidy(c.audioFrom.offset - m.at(0) * c.audioFrom.rate) } : null,
     speedCurve: move(c.speedCurve, m, (t) => ({ speed: speedAt(c, t) })),
-    censors: c.censors.map((x) => { const from = x.from === null ? null : Math.max(0, tidy(m.at(x.from))), end = x.to === null ? null : Math.max(0, tidy(m.at(x.to))); return { ...x, ...(m.flip ? { from: end, to: from } : { from, to: end }), keys: spots(x.keys, m) }; }),
+    censors: c.censors.map((x) => area(x, m)),
+    masks: c.masks.map((x) => area(x, m)),
   };
 }
 export const remapKeys = spots;

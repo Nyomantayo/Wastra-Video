@@ -63,6 +63,8 @@ export function writeSettings(s: Settings): void {
 
 const INSIDE = {
   uploads: 'uploads', inbox: 'inbox', media: 'media', projects: 'projects', trash: 'trash', exports: 'exports', render: 'render-cache',
+  /** riwayat proyek: satu folder per proyek */
+  versions: 'versions',
   /** font tambahan milik pengguna */
   myFonts: 'fonts',
   /** file LUT (.cube) milik pengguna */
@@ -85,6 +87,8 @@ export function makeFolders(): void {
   for (const name of Object.values(INSIDE)) mkdirSync(join(WORKSPACE, name), { recursive: true });
   mkdirSync(join(DIR.render, 'img'), { recursive: true });
 }
+/** File sementara buatan ekspor di folder render: potongan video, campuran suara, daftar sambungan, catatan dua lintasan, palet GIF, dan contoh perkiraan. */
+export const RENDER_LEFTOVER = /^([0-9a-f]{24}\.(mp4|mov)(\.part\.(mp4|mov))?|prj_[a-z0-9]+\.[\w.-]+|[0-9a-f]{40}\.contoh[\w.-]*)$/;
 /** false = drive-nya sedang tidak tersambung, atau foldernya dipindah/dihapus. */
 export const workspaceReady = () => existsSync(WORKSPACE);
 

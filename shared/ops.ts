@@ -9,7 +9,9 @@ import { jointsOf } from './sound.ts';
 import { remap, remapClip, remapKeys, remapSound, volumes } from './derive.ts';
 import { groupOf, recolor, retimeGroup, scaleOverlay, shiftOverlay } from './groups.ts';
 import { wrapDeg } from './math.ts';
+import { cantReplace, replaceClip, replaceMedia } from './replace.ts';
 import { ripple } from './ripple.ts';
+import { isEmptySlot } from './slot.ts';
 import { clipDuration, layoutClips, sourceAt, toSourceTime, toTimelineTime, turns, type PlacedClip } from './timeline.ts';
 import { reorderOverlays, TRACK_LABEL } from './tracks.ts';
 
@@ -71,7 +73,8 @@ export const Op = z.discriminatedUnion('op', [
   z.object({ op: z.literal('clip.detachAudio'), id: Id, newId: Id.optional() }).describe('suara klip menjadi item audio sendiri (kind clip) yang bisa digeser dan dipotong; klipnya jadi bisu'),
   z.object({ op: z.literal('clip.attachAudio'), id: Id }).describe('kebalikan clip.detachAudio'),
   z.object({ op: z.literal('clip.source'), id: Id, mediaId: Id }).describe('pindahkan klip ke media turunannya (gerak lambat halus, putar mundur) atau kembali ke asalnya; potongan, kamera, dan sensornya ikut dipetakan'),
-  z.object({ op: z.literal('clip.replace'), id: Id, mediaId: Id, in: z.number().min(0).optional().describe('mulai dari detik ke berapa; bawaan: melewati detik pertama yang biasanya masih goyang'), seconds: z.number().min(0.1).max(36000).optional().describe('panjang baru di timeline; bawaan: panjang klip sekarang'), ripple: Ripple }).describe('ganti rekaman sebuah klip, atau isi bagian kosong dari template. Urutan, panjang, transisi, warna, dan teks di atasnya tetap; bila rekamannya lebih pendek, klipnya ikut memendek'),
+  z.object({ op: z.literal('clip.replace'), id: Id, mediaId: Id, in: z.number().min(0).optional().describe('mulai dari detik ke berapa di rekaman baru; bawaan: detik yang sama dengan sebelumnya (bagian kosong: melewati detik pertama yang biasanya masih goyang)'), seconds: z.number().min(0.1).max(36000).optional().describe('panjang baru di timeline; bawaan: panjang klip sekarang'), ripple: Ripple }).describe('ganti rekaman satu klip, atau isi bagian kosong dari template. Urutan, panjang, transisi, warna, dan teksnya tetap; bila rekamannya lebih pendek, klipnya ikut memendek'),
+  z.object({ op: z.literal('media.replace'), from: Id, to: Id, ripple: Ripple }).describe('ganti satu media dengan media lain di semua tempat pemakaiannya'),
   z.object({ op: z.literal('camera.set'), id: Id, key: CameraKeyframe }).describe('tambah/timpa satu keyframe (dianggap sama bila selisih < 0,04 dtk)'),
   z.object({ op: z.literal('camera.remove'), id: Id, t: z.number() }),
   z.object({ op: z.literal('overlay.add'), overlay: z.discriminatedUnion('type', [TextOverlay.partial({ id: true }), ImageOverlay.partial({ id: true }), VideoOverlay.partial({ id: true }), ShapeOverlay.partial({ id: true })]) }),
@@ -115,7 +118,7 @@ const cleanKeys = (keys: CameraKeyframe[]) => [...keys].sort((a, b) => a.t - b.t
 /** Dua titik volume di tempat yang sama akan membuat garisnya melompat. */
 const cleanVolume = (keys: readonly VolumeKey[]) => [...keys].sort((a, b) => a.t - b.t).filter((k, i, all) => i === all.length - 1 || all[i + 1]!.t - k.t >= 0.001);
 
-type MediaLookup = (id: string) => (Pick<Media, 'kind' | 'duration' | 'is360' | 'status'> & Partial<Pick<Media, 'hasAudio' | 'derived'>>) | undefined;
+type MediaLookup = (id: string) => (Pick<Media, 'kind' | 'duration' | 'is360' | 'status'> & Partial<Pick<Media, 'hasAudio' | 'derived' | 'audioTracks'>>) | undefined;
 
 /** Suara yang dipisahkan ikut bergeser, melambat, dan terbelah bersama klip asalnya; jaraknya terhadap gambar tetap. */
 function followClips(p: Project, before: readonly PlacedClip[]): void {
@@ -150,6 +153,8 @@ function replaceFrom(m: { kind: Media['kind']; duration: number }, need: number,
 function trackFor(p: Project, o: Op): TrackId | null {
   const [what, how] = o.op.split('.') as [string, string];
   if (what === 'clip' || what === 'camera') return 'video';
+  // Mengganti rekaman menyentuh semua trek; trek utama yang terkunci cukup untuk menahannya.
+  if (o.op === 'media.replace') return 'video';
   if (what === 'overlay' || what === 'group') return 'overlay';
   if (o.op === 'audio.add') return o.item.kind;
   if (o.op === 'audio.update' || o.op === 'audio.remove') return p.audio.find((a) => a.id === o.id)?.kind ?? null;
@@ -216,13 +221,13 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
   const open = (track: TrackId | null) => { if (track && p.tracks[track]?.locked) throw new OpError(`Trek ${TRACK_LABEL[track]} terkunci. Buka gemboknya di kepala trek itu dulu, lalu ulangi.`); };
   /** Proyek awal sebagai acuan geseran. Klip yang rekamannya diganti dianggap sudah memakai rekaman baru sejak awal, karena waktu sumbernya tidak lagi sepadan. */
   let origin = project;
-  const home = new Map<string, string>(), moved = new Set<string>(), keep = new Set<string>();
+  const home = new Map<string, string>(), moved = new Set<string>(), keep = new Set<string>(), swapped = new Map<string, number>();
   let shifts = false;
   const caption = (c: CaptionItem) => { if (c.end - c.start < 0.05) throw new OpError(`Teks "${c.text.slice(0, 30)}" berakhir sebelum mulai`); return c; };
   for (const raw of input) {
     const parsed = Op.safeParse(raw);
     if (!parsed.success) throw new OpError(`Operasi "${(raw as { op?: string }).op ?? '?'}" tidak valid: ${z.prettifyError(parsed.error)}`);
-    const o = parsed.data, before = o.op.startsWith('clip.') && o.op !== 'clip.source' && p.audio.some((a) => a.clipId) ? layoutClips(p.clips).map((x) => ({ ...x, clip: { ...x.clip } })) : null;
+    const o = parsed.data, before = o.op.startsWith('clip.') && o.op !== 'clip.source' && o.op !== 'clip.replace' && p.audio.some((a) => a.clipId) ? layoutClips(p.clips).map((x) => ({ ...x, clip: { ...x.clip } })) : null;
     open(trackFor(p, o));
     if ('ripple' in o && o.ripple) shifts = true;
     switch (o.op) {
@@ -383,6 +388,15 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
       case 'clip.replace': {
         const i = p.clips.indexOf(find(p.clips, o.id, 'Klip')), c = p.clips[i]!, m = media(o.mediaId), was = media(c.mediaId);
         if (!m) throw new OpError(`Media "${o.mediaId}" tidak ada`);
+        // Bagian rekaman yang sama: semua titik waktu, sensor, dan kameranya masih sepadan. Dengan `in` atau `seconds` pemakainya memilih bagian lain.
+        if (!isEmptySlot(c) && o.in === undefined && o.seconds === undefined) {
+          if (m.kind === 'audio') throw new OpError('File suara tidak bisa menggantikan klip video. Pilih video atau foto.');
+          // Media lama bisa saja sudah tidak terdaftar; klipnya tetap harus bisa diperbaiki.
+          const { shift } = replaceClip(p, i, { ...(media(c.mediaId) ?? { ...m, duration: c.out }), id: c.mediaId }, { ...m, id: o.mediaId });
+          swapped.set(c.id, (swapped.get(c.id) ?? 0) + shift);
+          checkClip(p.clips[i]!);
+          break;
+        }
         const k = o.seconds ? o.seconds / clipDuration(c) : 1, need = (c.out - c.in) * k, from = replaceFrom(m, need, o.in), by = from - c.in;
         // Titik kecepatan, volume, dan zoom ikut pindah ke bagian rekaman yang baru.
         const slide = <T extends { t: number }>(list: readonly T[]) => list.map((x) => ({ ...x, t: Math.max(0, c.in + (x.t - c.in) * k + by) })), flat = !m.is360 && !was?.is360;
@@ -392,6 +406,16 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         if (old && old.in === c.in && old.out === c.out) origin = { ...origin, clips: origin.clips.map((x) => (x === old ? { ...next, id: base, in: from, out: from + (c.out - c.in), speed: c.speed, speedCurve: c.speedCurve.map((q) => ({ ...q, t: q.t + by })) } : x)) };
         p.clips[i] = next;
         for (const x of p.overlays) if (x.anchor?.clipId === c.id) x.anchor = null;
+        break;
+      }
+      case 'media.replace': {
+        const to = media(o.to), from = { ...(media(o.from) ?? { ...to!, duration: 0 }), id: o.from };
+        if (!to) throw new OpError(`Media "${o.to}" tidak ada`);
+        const no = cantReplace(p, from, { ...to, id: o.to });
+        if (no) throw new OpError(no);
+        for (const x of replaceMedia(p, from, { ...to, id: o.to }).swaps) swapped.set(x.clip.id, (swapped.get(x.clip.id) ?? 0) + x.shift);
+        p.clips.forEach(checkClip);
+        p.overlays.forEach(checkOverlay);
         break;
       }
       case 'camera.set': {
@@ -519,7 +543,9 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
     }
     if (before) followClips(p, before);
   }
-  if (shifts) ripple(origin, p, media, { home, moved, keep });
+  // Klip yang rekamannya diganti: letak teks dan penanda di atasnya dihitung menurut waktu rekaman yang baru.
+  const was = swapped.size ? { ...origin, clips: origin.clips.map((c) => { const by = swapped.get(c.id); return by ? { ...c, in: c.in + by, out: c.out + by, speedCurve: c.speedCurve.map((k) => ({ ...k, t: k.t + by })) } : c; }) } : origin;
+  if (shifts) ripple(was, p, media, { home, moved, keep });
   return p;
 }
 

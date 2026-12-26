@@ -27,6 +27,7 @@ import { ColorStage } from '../features/color/Compare.tsx';
 import { MaskBox } from '../features/color/MaskBox.tsx';
 import { ZoomPicker } from '../features/rekam/ZoomTool.tsx';
 import { StageTools } from '../features/smart/StageTools.tsx';
+import { MissingStageNote } from '../features/media/StageNote.tsx';
 import { MiniMap } from './MiniMap.tsx';
 import { CensorBox } from './CensorBox.tsx';
 import { SelectionBox } from './SelectionBox.tsx';
@@ -208,6 +209,7 @@ export function Stage() {
         <div className="hud num" ref={hud} role="status" />
         {buffering && <div className="buffering"><Spinner size={22} /></div>}
       </div>
+      <MissingStageNote />
       {empty && !error && <EmptyStage />}
       {(error || failed) && <div className="stage-error">{error || 'Video ini tidak bisa diputar di browser. Coba “Siapkan ulang preview” dari menu media.'}</div>}
       {!empty && minimap && !looking && <MiniMap size={size} />}

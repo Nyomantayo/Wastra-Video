@@ -7,22 +7,21 @@ import { captionShown, censorsFor } from '../shared/layers.ts';
 import { liveOf } from '../shared/route.ts';
 import { withoutEmpty } from '../shared/slot.ts';
 import { fronts, layoutClips, projectDuration, type PlacedClip } from '../shared/timeline.ts';
+import { mediaIds } from '../shared/replace.ts';
 import { onFrames } from '../shared/sound.ts';
 import { onAir, videoHidden } from '../shared/tracks.ts';
 import { ROOT, DIR, DISK_RESERVE, freeBytes, RENDER_VERSION } from './lib/paths.ts';
 import { UserError } from './lib/errors.ts';
 import { ffmpeg } from './lib/ffmpeg.ts';
-import { encoderArgs, type Quality } from './lib/gpu.ts';
+import { encoderArgs } from './lib/gpu.ts';
 import { exactFps, Graph, rational, type OutputMode } from './lib/graph.ts';
 import { enqueue } from './lib/jobs.ts';
 import { mediaFile, shakeStamp } from './lib/mediadata.ts';
 import { analyzeShake, unreadShake } from './lib/shake.ts';
 import { findMedia, getMedia, getProject } from './lib/store.ts';
-import { audioTracksOf } from './media.ts';
 import { markSpherical } from './lib/spherical.ts';
-import { renderAudio } from './lib/audio.ts';
 
-interface Piece { from: number; count: number; a: PlacedClip | null; b: PlacedClip; /** frame sejak titik nol isi klip a dan b; pecahan pada klip sambungan */ aFirst: number; bFirst: number; /** arah depan a dan b pada hasil 360 */ front: [number, number]; /** hanya sebagian yang dipakai: frame yang dilewati dan yang diambil */ part?: [number, number] }
+export interface Piece { from: number; count: number; a: PlacedClip | null; b: PlacedClip; /** frame sejak titik nol isi klip a dan b; pecahan pada klip sambungan */ aFirst: number; bFirst: number; /** arah depan a dan b pada hasil 360 */ front: [number, number]; /** hanya sebagian yang dipakai: frame yang dilewati dan yang diambil */ part?: [number, number] }
 
 /**
  * Potong timeline menjadi badan klip dan transisi, dalam frame bulat. Badan klip yang panjang dibagi per 20 detik:
@@ -66,16 +65,21 @@ export function partOf(list: readonly Piece[], f0: number, f1: number): Piece[] 
     return [{ ...x, from: a - lead, count: b - a + lead, bFirst: +(x.bFirst + skip - lead).toFixed(4), ...(lead ? { part: [lead, b - a] as [number, number] } : {}) }];
   });
 }
-const kept = (x: Piece) => x.part?.[1] ?? x.count;
+export const kept = (x: Piece) => x.part?.[1] ?? x.count;
 
-function readyMedia(id: string): Media {
+export function readyMedia(id: string): Media {
   const m = getMedia(id);
   if (m.status !== 'ready') throw new UserError(`Media "${m.name}" ${m.status === 'error' ? 'gagal diproses' : 'masih diproses, tunggu sebentar'}`, 409);
-  if (!existsSync(m.path)) throw new UserError(`File asli "${m.name}" tidak ada lagi di ${m.path}. Kembalikan filenya ke lokasi itu.`, 409);
+  if (!existsSync(m.path)) throw new UserError(`File asli "${m.name}" tidak ada lagi di ${m.path}. Buka panel Media, tekan "Cari filenya", lalu tunjukkan tempat barunya.`, 409);
   return m;
 }
-const even = (v: number) => Math.max(2, Math.round(v / 2) * 2);
-interface Target { width: number; height: number; mode: OutputMode; draft?: boolean; /** hasil 10-bit */ deep?: boolean }
+/** Semua file yang hilang disebut sekaligus, supaya tidak ketahuan satu per satu. */
+export function assertFiles(project: Project): void {
+  const gone = mediaIds(project).flatMap((id) => { const m = findMedia(id); return m && !existsSync(m.path) ? [m.name] : []; });
+  if (gone.length > 1) throw new UserError(`${gone.length} rekaman di proyek ini tidak ditemukan: ${gone.slice(0, 4).join(', ')}${gone.length > 4 ? `, dan ${gone.length - 4} lainnya` : ''}. Buka panel Media, tekan "Cari filenya", lalu ekspor lagi.`, 409);
+}
+export const even = (v: number) => Math.max(2, Math.round(v / 2) * 2);
+export interface Target { width: number; height: number; mode: OutputMode; draft?: boolean; /** hasil 10-bit */ deep?: boolean }
 
 async function pieceGraph(project: Project, x: Piece, t: Target): Promise<{ g: Graph; out: string }> {
   const g = await Graph.create(t.width, t.height, project.canvas.fps, x.count, t.deep);
@@ -108,68 +112,37 @@ function pieceKey(project: Project, x: Piece, t: Target, extra: unknown): string
     { ...project.captions, second: 0, show: 0, items: project.captions.visible ? project.captions.items.filter((c) => c.start < t1 && c.end > t0).map((x) => captionShown(project.captions, x)).map(({ item: c, below }) => [c.text, below, +(c.start - t0).toFixed(4), +(c.end - t0).toFixed(4), c.wordStarts?.map((w) => +(w - t0).toFixed(4))]) : [] }, extra, ...(x.part ?? [])])).digest('hex').slice(0, 24);
 }
 
-const slug = (s: string) => s.normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'video';
-const stamp = () => { const d = new Date(), p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
+export const slug = (s: string) => s.normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'video';
+export const stamp = () => { const d = new Date(), p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
+/** Nama file yang belum dipakai: dua hasil yang selesai pada detik yang sama tidak boleh saling menimpa. */
+export function freeName(folder: string, base: string, ext: string): string {
+  for (let i = 1; ; i++) { const name = `${base}${i > 1 ? `-${i}` : ''}.${ext}`; if (!existsSync(join(folder, name))) return name; }
+}
 export const exportInfo = (file: string) => { const path = join(DIR.exports, basename(file)), s = statSync(path); return { file: basename(file), path, url: `/api/exports/${encodeURIComponent(basename(file))}`, size: s.size, createdAt: s.birthtime.toISOString() }; };
 
-function requireDisk(bytes: number): void {
+export function requireDisk(bytes: number): void {
   const free = freeBytes(), gb = (n: number) => (n / 1e9).toFixed(1).replace('.', ',');
   if (free - bytes < DISK_RESERVE) throw new UserError(`Ruang disk tidak cukup: butuh sekitar ${gb(bytes)} GB, tersisa ${gb(free)} GB (aplikasi selalu menyisakan ${gb(DISK_RESERVE)} GB).`, 507);
 }
 
-/** range = hanya bagian timeline itu yang diekspor, gambar dan suaranya. */
-export function exportProject(id: string, o: { quality: Quality; mode: OutputMode; scale: number; width?: number; range?: Range; deep?: boolean }): Job {
-  const { project: full, skipped, at } = withoutEmpty(getProject(id).project, findMedia), project = onAir(structuredClone(full));
-  if (!project.clips.length) throw new UserError(skipped.length ? 'Semua bagian masih kosong. Isi minimal satu bagian dengan rekaman dulu, lalu ekspor lagi.' : 'Proyek belum punya klip. Tambahkan minimal satu klip ke timeline.');
-  if (o.range && skipped.length) o = { ...o, range: { from: at(o.range.from), to: at(o.range.to) } };
-  for (const c of project.clips) { readyMedia(c.mediaId); if (c.audioFrom) readyMedia(c.audioFrom.mediaId); }
-  for (const a of [...project.audio, ...project.overlays.flatMap((o) => { const mediaId = mediaOf(o); return mediaId ? [{ mediaId }] : []; })]) readyMedia(a.mediaId);
-  const t: Target = o.mode === '360' ? { width: o.width ?? 3840, height: (o.width ?? 3840) / 2, mode: '360' } : { width: even(project.canvas.width * o.scale), height: even(project.canvas.height * o.scale), mode: 'flat' };
-  if (o.deep) t.deep = true;
-  if (Math.max(t.width, t.height) > 8192) throw new UserError('Resolusi hasil melebihi 8192 piksel; kecilkan skala.');
-  if (o.mode === '360' && !project.clips.some((c) => getMedia(c.mediaId).is360)) throw new UserError('Mode 360 butuh minimal satu klip 360.');
-  const all = pieces(project), fps = exactFps(project.canvas.fps), first = o.range ? Math.max(0, Math.round(o.range.from * fps)) : 0, last = o.range ? Math.min(all.frames, Math.round(o.range.to * fps)) : all.frames;
-  if (last <= first) throw new UserError(`Bagian yang dipilih kosong. Videonya sepanjang ${(all.frames / fps).toFixed(1).replace('.', ',')} detik; pilih titik masuk dan keluar di dalamnya.`);
-  const whole = !first && last === all.frames, list = whole ? all.list : partOf(all.list, first, last), frames = last - first;
-  const bpp = { high: 0.24, medium: 0.12, small: 0.06 }[o.quality];
-  requireDisk((t.width * t.height * bpp * frames * 2) / 8);
-
-  return enqueue('export', project.name, { projectId: id }, async ({ signal, progress }) => {
-    const encode = [...await encoderArgs(t.width, t.height, o.quality, fps, t.deep), '-an', '-video_track_timescale', '90000'];
-    // Penghalus yang dinyalakan lewat API bisa jadi belum punya data; tanpa ini hasilnya diam-diam tetap bergoyang.
-    for (const m of unreadShake(project)) await analyzeShake(m, (p) => progress(0, `Membaca goyangan ${m.name} (${Math.round(p * 100)}%)`), signal);
-    const files: string[] = [];
-    let done = 0;
-    for (const x of list) {
-      const file = join(DIR.render, `${pieceKey(project, x, t, encode)}.mp4`);
-      if (!existsSync(file)) {
-        const { g, out } = await pieceGraph(project, x, t), { args, input, pipes } = g.build(out, [...encode, `${file}.part.mp4`]);
-        await ffmpeg({
-          args, input, pipes, signal, cwd: ROOT,
-          onProgress: (sec) => progress((0.95 * (done + sec * fps)) / frames, `Merender scene ${x.b.index + 1} dari ${project.clips.length}`),
-        });
-        renameSync(`${file}.part.mp4`, file);
-      }
-      files.push(file);
-      done += kept(x);
-      progress((0.95 * done) / frames);
+/** Render potongan-potongan ke cache dan kembalikan filenya, berurutan. Yang sudah pernah dirender dengan pengaturan sama tidak diulang. */
+export async function renderPieces(project: Project, list: readonly Piece[], t: Target, encode: string[], o: { ext?: 'mp4' | 'mov'; signal?: AbortSignal; onProgress?: (frames: number, message?: string) => void } = {}): Promise<string[]> {
+  const fps = exactFps(project.canvas.fps), files: string[] = [], ext = o.ext ?? 'mp4';
+  let done = 0;
+  for (const x of list) {
+    const file = pieceFile(project, x, t, encode, ext);
+    if (!existsSync(file)) {
+      const { g, out } = await pieceGraph(project, x, t), { args, input, pipes } = g.build(out, [...encode, `${file}.part.${ext}`]);
+      await ffmpeg({ args, input, pipes, signal: o.signal, cwd: ROOT, onProgress: (sec) => o.onProgress?.(done + Math.min(kept(x), sec * fps), `Merender klip ${x.b.index + 1} dari ${project.clips.length}`) });
+      renameSync(`${file}.part.${ext}`, file);
     }
-    progress(0.95, 'Menggabungkan video dan suara');
-    const listFile = join(DIR.render, `${project.id}.concat.txt`);
-    writeFileSync(listFile, files.map((f) => `file '${f.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
-    const name = `${slug(project.name)}_${o.mode === '360' ? '360_' : ''}${whole ? '' : 'bagian_'}${stamp()}.mp4`, target = join(DIR.exports, name);
-    // Jalur suara kedua pada rekaman yang diimpor dengan versi lama baru disiapkan saat dibutuhkan.
-    for (const x of [...project.clips, ...project.audio, ...project.overlays.filter((v) => v.type === 'video')]) if (x.audioMix.length > 1) await audioTracksOf(getMedia(x.mediaId));
-    const sound = await renderAudio(project, last / fps, { signal, from: first / fps, onProgress: (v) => progress(0.95 + 0.04 * v) });
-    await ffmpeg({
-      signal, args: ['-f', 'concat', '-safe', '0', '-i', listFile, '-i', sound.file, '-map', '0:v', '-map', '1:a', '-c', 'copy',
-        ...(t.width > 4096 || t.deep ? ['-tag:v', 'hvc1'] : []), '-t', (frames / fps).toFixed(6), ...(o.mode === '360' ? [] : ['-movflags', '+faststart']), `${target}.part.mp4`],
-    });
-    if (o.mode === '360') await markSpherical(`${target}.part.mp4`);
-    renameSync(`${target}.part.mp4`, target);
-    return { output: exportInfo(name), result: { loudness: sound.loudness, ...(skipped.length && { skipped: skipped.map((c) => c.name) }) } };
-  });
+    files.push(file);
+    done += kept(x);
+    o.onProgress?.(done);
+  }
+  return files;
 }
+export const pieceFile = (project: Project, x: Piece, t: Target, encode: string[], ext: 'mp4' | 'mov' = 'mp4') => join(DIR.render, `${pieceKey(project, x, t, encode)}.${ext}`);
 
 export const FORMATS = {
   'mp4-360-4k': { label: 'MP4 360 4K', width: 3840, height: 1920, pano: true, ext: 'mp4', bpf: 0.2 },
@@ -211,8 +184,8 @@ async function limited<T>(fn: () => Promise<T>): Promise<T> {
   active++;
   try { return await fn(); } finally { active--; waiting.shift()?.(); }
 }
-async function grab(g: Graph, out: string, q = 3): Promise<Buffer> {
-  const chunks: Buffer[] = [], { args, input, pipes } = g.jpeg(out, q);
+async function grab(g: Graph, out: string, q: number | 'png' = 3): Promise<Buffer> {
+  const chunks: Buffer[] = [], { args, input, pipes } = q === 'png' ? g.png(out) : g.jpeg(out, q);
   await ffmpeg({ args, input, pipes, cwd: ROOT, onStdout: (c) => chunks.push(c) });
   if (!chunks.length) throw new UserError('Frame tidak bisa dirender pada waktu itu');
   return Buffer.concat(chunks);
@@ -228,24 +201,24 @@ export const mediaFrame = (id: string, v: FrameView, best = false) => limited(as
   return grab(g, out, best ? 2 : 3);
 });
 /** Satu frame hasil akhir. mode '360' = panorama penuh persis seperti yang diunggah ke YouTube 360. */
-export const projectFrame = (id: string, t: number, w: number, mode: 'flat' | '360' = 'flat') => limited(async () => {
-  const project = onAir(getProject(id).project), fps = exactFps(project.canvas.fps), { list, frames } = pieces(project);
+export const projectFrame = (id: string, t: number, w: number, mode: 'flat' | '360' = 'flat', best?: 'png' | 'jpg') => limited(async () => {
+  const project = onAir(getProject(id).project), q = best === 'png' ? 'png' as const : best ? 2 : 3, fps = exactFps(project.canvas.fps), { list, frames } = pieces(project);
   for (const m of unreadShake(project)) await analyzeShake(m);
-  const k = Math.min(1, w / project.canvas.width);
-  const target: Target = mode === '360' ? { width: even(w), height: even(w / 2), mode, draft: w <= 1000 } : { width: even(project.canvas.width * k), height: even(project.canvas.height * k), mode: 'flat', draft: Math.max(project.canvas.width, project.canvas.height) * k <= 1000 };
+  const k = best ? w / project.canvas.width : Math.min(1, w / project.canvas.width);
+  const target: Target = mode === '360' ? { width: even(w), height: even(w / 2), mode, draft: !best && w <= 1000 } : { width: even(project.canvas.width * k), height: even(project.canvas.height * k), mode: 'flat', draft: !best && Math.max(project.canvas.width, project.canvas.height) * k <= 1000 };
   if (!list.length) {
     const g = await Graph.create(target.width, target.height, project.canvas.fps, 1);
-    return grab(g, await g.overlays(await g.blank(project), project, t, target));
+    return grab(g, await g.overlays(await g.blank(project), project, t, target), q);
   }
   const f = Math.max(0, Math.min(frames - 1, Math.floor(t * fps + 1e-6))), x = list.find((p) => f >= p.from && f < p.from + p.count) ?? list.at(-1)!;
   if (!x.a) {
     const { g, out } = await pieceGraph(project, { ...x, from: f, count: 1, bFirst: x.bFirst + f - x.from }, target);
-    return grab(g, out);
+    return grab(g, out, q);
   }
   // Di tengah transisi: render transisinya sampai frame ini, ambil frame terakhir.
   const { g, out } = await pieceGraph(project, x, target), l = g.label('pick');
   g.add(`[${out}]select='eq(n,${f - x.from})'[${l}]`);
-  return grab(g, l);
+  return grab(g, l, q);
 });
 /**
  * Satu klip saja, memenuhi bingkai, tanpa teks dan warna seluruh video. `at` = bagian klip 0..1; `bare` = tanpa koreksi warnanya sendiri

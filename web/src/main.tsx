@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
 import { loadUiFont } from './lib/fonts.ts';
+import { watchExports } from './features/export/state.ts';
 import { startSync } from './state/app.ts';
 import './styles/tokens.css';
 import './styles/base.css';
@@ -13,8 +14,12 @@ import './styles/titles.css';
 import './features/features.css';
 import './features/setup/setup.css';
 import './features/audio/audio.css';
+import './features/media/media.css';
+import './features/export/export.css';
+import './features/versions/versions.css';
 import './features/contoh/contoh.css';
 
 loadUiFont();
+watchExports();
 startSync();
 createRoot(document.getElementById('root')!).render(<App />);

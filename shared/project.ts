@@ -669,6 +669,13 @@ export interface Media {
   transcript?: string;
   /** terisi bila media ini dibuat dari media lain */
   derived?: Derived;
+  /** file aslinya sedang tidak ada di tempatnya; dihitung server saat berjalan, tidak disimpan */
+  missing?: boolean;
+  /** nama folder di panel Media */
+  folder?: string;
+  favorite?: boolean;
+  /** bagian terbaik yang ditandai sebelum ditaruh ke timeline, detik */
+  mark?: { from: number; to: number };
   /** detik unix saat rekaman dimulai menurut jam kamera; banyak kamera menulis jam setempat seolah UTC */
   recordedAt?: number;
   /** milik aplikasi sendiri (gambar pengganti bagian kosong), jadi tidak ditampilkan di daftar media */
@@ -692,6 +699,12 @@ export interface Job {
   projectId?: string;
   mediaId?: string;
   output?: { file: string; path: string; url: string; size: number };
+  /** semua file, bila satu ekspor menghasilkan beberapa (per bab, per klip) */
+  outputs?: { file: string; path: string; url: string; size: number }[];
+  /** jenis hasil ekspor (lihat OUTPUTS di shared/deliver.ts) */
+  format?: string;
+  /** pilihan ekspor yang diminta, untuk mengulang atau melanjutkannya */
+  request?: unknown;
   /** hasil pekerjaan 'analyze' (pelacakan, teks otomatis, dsb.); bentuknya dijelaskan di docs/API.md */
   result?: unknown;
   error?: string;

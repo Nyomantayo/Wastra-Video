@@ -5,6 +5,7 @@ import { AgentDialog } from './home/AgentDialog.tsx';
 import { Convert } from './home/Convert.tsx';
 import { Home } from './home/Home.tsx';
 import { StorageDialog, StorageMissing } from './home/StorageDialog.tsx';
+import { QueueDialog } from './features/export/QueueDialog.tsx';
 import { useRoute } from './lib/route.ts';
 import { useApp } from './state/app.ts';
 import { setUi, useUi } from './state/ui.ts';
@@ -24,6 +25,7 @@ export function App() {
       {route.page === 'project' && <Suspense fallback={<div className="page-wait"><Spinner size={22} /></div>}><Editor key={route.id} id={route.id} /></Suspense>}
       {route.page === 'record' && <Suspense fallback={<div className="page-wait"><Spinner size={22} /></div>}><Rekam projectId={route.project} /></Suspense>}
       {missing ? <StorageMissing /> : dialog === 'storage' && <StorageDialog onClose={close} />}
+      {dialog === 'queue' && <QueueDialog onClose={close} />}
       {dialog === 'agent' && <AgentDialog onClose={close} />}
       {dialog === 'setup' && !missing && <SetupDialog onClose={close} />}
       {dialog === 'report' && <ReportDialog onClose={close} />}

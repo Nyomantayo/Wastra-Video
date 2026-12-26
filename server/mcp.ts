@@ -11,10 +11,12 @@ import { z } from 'zod';
 import { cameraAt, type CameraState } from '../shared/camera.ts';
 import { guessLanguage } from '../shared/language.ts';
 import { SOUND_PRESETS } from '../shared/dsp.ts';
+import { type Check, kindOf, OUTPUTS, type OutputFormat, SPLITS } from '../shared/deliver.ts';
 import { clamp } from '../shared/math.ts';
 import { applyOps, OpError, type OpInput } from '../shared/ops.ts';
 import { AUDIO_ENHANCE, Background, CANVAS_PRESETS, CAPTION_SHOW, CAPTION_STYLES, Clip, Grade, LOGS, LOOKS, Mask, MAX_CENSOR, MAX_MASK, OVERLAY_ANIMS, TextOverlay, TRACKS, TRANSITIONS, AudioFx, type AudioItem, type CanvasPreset, type Censor, type ClipMatte, type Job, type LogKind, type Matte, type Media, type Project, type Track, type VideoOverlay, type TrackId } from '../shared/project.ts';
 import type { Recording } from '../shared/rekam.ts';
+import type { Version } from './lib/versions.ts';
 import { slowFactor } from '../shared/derive.ts';
 import { heardRange } from '../shared/sound.ts';
 import { speedKeys, SPEED_PRESETS, type SpeedPresetId } from '../shared/speed.ts';
@@ -251,8 +253,10 @@ export function createMcpServer(baseUrl: string): McpServer {
     return x;
   }
   const finished = (j: Job) => j.status === 'done' || j.status === 'error' || j.status === 'cancelled';
-  const jobLine = (j: Job) => `${j.id} ${j.type} "${j.title}": ${j.status}${j.status === 'running' ? ` ${Math.round(j.progress * 100)}% (${j.message})` : ''}${j.error ? ` - ${j.error}` : ''}${j.output ? ` -> ${j.output.path} (${mb(j.output.size)})` : ''}${j.type === 'export' && j.result ? `, loudness ${(j.result as { loudness?: { lufs: number } }).loudness?.lufs ?? '?'} LUFS` : ''}`;
-  const jobData = (j: Job) => ({ job_id: j.id, type: j.type, title: j.title, status: j.status, progress: r2(j.progress), ...(j.error ? { error: j.error } : {}), ...(j.output ? { output_path: j.output.path, url: baseUrl.replace(/\/+$/, '') + j.output.url, size: j.output.size } : {}), ...(j.type === 'analyze' && j.result && JSON.stringify(j.result).length < 4000 ? { result: j.result } : {}) });
+  const jobChecks = (j: Job): Check[] => (j.type === 'export' ? (j.result as { checks?: Check[] } | undefined)?.checks ?? [] : []);
+  const loudnessOf = (j: Job) => { const l = j.type === 'export' ? (j.result as { loudness?: { lufs: number | null } } | undefined)?.loudness : undefined; return l ? `, loudness ${l.lufs ?? '?'} LUFS` : ''; };
+  const jobLine = (j: Job) => `${j.id} ${j.type} "${j.title}": ${j.status}${j.status === 'running' ? ` ${Math.round(j.progress * 100)}% (${j.message})` : ''}${j.error ? ` - ${j.error}` : ''}${j.output ? ` -> ${(j.outputs ?? [j.output]).map((o) => `${o.path} (${mb(o.size)})`).join(', ')}` : ''}${loudnessOf(j)}${jobChecks(j).filter((c) => !c.ok).map((c) => `\n! ${c.text}`).join('')}`;
+  const jobData = (j: Job) => ({ job_id: j.id, type: j.type, title: j.title, status: j.status, progress: r2(j.progress), ...(j.error ? { error: j.error } : {}), ...(j.output ? { output_path: j.output.path, url: baseUrl.replace(/\/+$/, '') + j.output.url, size: j.output.size } : {}), ...(j.outputs && j.outputs.length > 1 ? { output_paths: j.outputs.map((o) => o.path) } : {}), ...(jobChecks(j).length ? { checks: jobChecks(j).map(({ ok, text }) => ({ ok, text })) } : {}), ...(j.type === 'analyze' && j.result && JSON.stringify(j.result).length < 4000 ? { result: j.result } : {}) });
   async function waitJob(id: string, seconds: number, extra: Extra): Promise<Job> {
     return waitFor(async () => {
       const j = (await api.json<Job[]>('GET', '/api/jobs')).find((x) => x.id === id);
@@ -1237,9 +1241,25 @@ export function createMcpServer(baseUrl: string): McpServer {
   }, async (a) => { const { project: p, media } = await load(a.project_id); return (await commit(p, media, a.operations as unknown as OpInput[], { note: `${a.operations.length} operation(s) applied.`, ripple: a.ripple })).result; });
 
   tool('undo_redo', {
-    title: 'Undo/redo', kind: 'change', input: { project_id: projectId, action: z.enum(['undo', 'redo']), steps: z.number().int().min(1).max(20).default(1) },
-    description: 'Step back or forward through the edit history. One tool call that edited the project = one step. The history is shared with the user, so undo may also revert what they did by hand last.',
+    title: 'Undo/redo dan versi', kind: 'change',
+    input: {
+      project_id: projectId, action: z.enum(['undo', 'redo', 'list_versions', 'save_version', 'restore_version']), steps: z.number().int().min(1).max(20).default(1).describe('undo and redo only'),
+      name: z.string().trim().min(1).max(80).optional().describe('save_version: a name the user will recognise, e.g. "before shortening"'), version_id: z.string().optional().describe('restore_version: id from list_versions'),
+      restore_as: z.enum(['copy', 'replace']).default('copy').describe('copy = open the old version as a new project and leave this one alone. replace = put it back in this project; the current state is kept as a version first'),
+    },
+    description: 'Step back or forward through the edit history, or go back to an older version. One tool call that edited the project = one step. The history is shared with the user, so undo may also revert what they did by hand last. Versions survive a restart: the editor saves one by itself every few minutes of editing, and save_version keeps a named one for good, useful right before a big rework.',
   }, async (a) => {
+    const at = `/api/projects/${encodeURIComponent(a.project_id)}/versions`;
+    if (a.action === 'list_versions' || a.action === 'save_version') {
+      if (a.action === 'save_version' && !a.name) throw new ToolError('save_version needs "name".');
+      const list = await api.json<Version[]>(a.action === 'save_version' ? 'POST' : 'GET', at, a.action === 'save_version' ? { name: a.name } : undefined);
+      return say(`${a.action === 'save_version' ? `Saved "${a.name}".\n\n` : ''}VERSIONS, newest first\n${list.slice(0, 40).map((v) => `- ${v.id} ${v.at}${v.name ? ` "${v.name}"` : ' (automatic)'}: ${v.clips} scene(s), ${clock(v.duration)}`).join('\n') || '(none yet)'}`, { versions: list.slice(0, 40).map(({ id, at: saved, kind, name, clips, duration }) => ({ id, at: saved, kind, ...(name ? { name } : {}), scenes: clips, duration: r2(duration) })) });
+    }
+    if (a.action === 'restore_version') {
+      if (!a.version_id) throw new ToolError('restore_version needs "version_id"; see list_versions.');
+      const back = await api.json<ProjectView>('POST', `${at}/${encodeURIComponent(a.version_id)}/restore`, { as: a.restore_as, origin: ORIGIN }), d = describe(back.project, await allMedia(), back);
+      return say(`${a.restore_as === 'copy' ? `Opened as a new project: ${back.project.id}. The original is unchanged.` : 'Restored. The state from before is kept as a version, and undo also works.'}\n\n${d.text}`, d.data);
+    }
     let v: ProjectView | null = null, done = 0;
     for (; done < a.steps; done++) try { v = await api.json<ProjectView>('POST', `/api/projects/${encodeURIComponent(a.project_id)}/${a.action}`, { origin: ORIGIN }); } catch (e) { if (!v) throw e; break; }
     const d = describe(v!.project, await allMedia(), v!);
@@ -1253,13 +1273,20 @@ export function createMcpServer(baseUrl: string): McpServer {
     input: {
       project_id: projectId, quality: z.enum(['high', 'medium', 'small']).default('high'), mode: z.enum(['flat', '360']).optional().describe('default: the project output setting. flat = normal video as edited. 360 = full panorama with 360 metadata for YouTube; the viewer looks around, so camera moves are ignored and only the opening yaw of each scene counts (it becomes the front)'),
       scale: z.union([z.literal(0.5), z.literal(1), z.literal(2)]).default(1).describe('flat only: 0.5 = quick draft'), width: z.union([z.literal(3840), z.literal(5760), z.literal(7680)]).optional().describe('360 only: panorama width; default 3840. 5760 looks clearly sharper on YouTube 360 and takes longer'),
-      part: z.union([z.literal('marked'), z.strictObject({ from: z.number().min(0), to: z.number().positive() })]).optional().describe('only this piece of the timeline, e.g. to try a section: {"from":12,"to":20} in TIMELINE seconds, or "marked" = the in and out point the user set. Already rendered parts are reused'), ten_bit: z.boolean().default(false).describe('10-bit HEVC: smoother skies, for a file that will be edited again; some phones and older apps cannot play it'), wait_seconds: wait,
+      part: z.union([z.literal('marked'), z.strictObject({ from: z.number().min(0), to: z.number().positive() })]).optional().describe('only this piece of the timeline, e.g. to try a section: {"from":12,"to":20} in TIMELINE seconds, or "marked" = the in and out point the user set. Already rendered parts are reused'), ten_bit: z.boolean().default(false).describe('10-bit HEVC: smoother skies, for a file that will be edited again; some phones and older apps cannot play it'),
+      format: z.enum(Object.keys(OUTPUTS) as [OutputFormat, ...OutputFormat[]]).optional().describe('default mp4 (H.264, plays everywhere). hevc or av1 = smaller file, newer devices only. master = near lossless H.264, prores = ProRes 422 HQ, both for editing further. gif, webp = short loop without sound (30 s at most, use part). mp3, m4a, wav = sound only. png, jpg = one still, see still_at'),
+      size: z.number().int().min(120).max(4320).optional().describe('shortest side of the result in pixels: 1080 = Full HD, 720 = HD. Default: the project size. Not for 360'), fps: z.number().min(1).max(60).optional().describe('default: the project frame rate'),
+      max_mb: z.number().min(0.2).max(1e6).optional().describe('mp4 only: keep the file under this size, e.g. 16 for WhatsApp; the picture gets smaller when needed'),
+      split: z.enum(Object.keys(SPLITS) as [keyof typeof SPLITS, ...(keyof typeof SPLITS)[]]).optional().describe('one file per chapter, marker or scene'), still_at: z.number().min(0).optional().describe('png and jpg only: TIMELINE second of the still'), wait_seconds: wait,
     },
-    description: 'Render the project to an MP4 in the exports folder. Runs as a job: returns the file path when finished in time, otherwise a job id for check_jobs. Never overwrites earlier exports.',
+    description: 'Render the project to a file in the exports folder: MP4 by default, or another format, only the sound, a GIF, or one file per chapter. The finished video is checked (length, picture, sound level) and problems are listed. Runs as a job: returns the file path when finished in time, otherwise a job id for check_jobs. Never overwrites earlier exports.',
   }, async (a, extra) => {
     const { project, media } = await load(a.project_id), w = diagnose(project, media);
     if (!project.clips.length) throw new ToolError('The project has no scenes to export.');
-    const j = await api.json<Job>('POST', `/api/projects/${encodeURIComponent(a.project_id)}/export`, { quality: a.quality, scale: a.scale, ...(a.mode ? { mode: a.mode } : {}), ...(a.width ? { width: a.width } : {}), ...(a.part ? { range: a.part } : {}), ...(a.ten_bit ? { depth: 10 } : {}) });
+    if (a.still_at !== undefined && (!a.format || kindOf(a.format) !== 'still')) throw new ToolError('still_at only works with format png or jpg.');
+    if (a.max_mb !== undefined && a.format && a.format !== 'mp4') throw new ToolError('max_mb only works with format mp4.');
+    const extraOptions = { ...(a.format ? { format: a.format } : {}), ...(a.size ? { size: a.size } : {}), ...(a.fps ? { fps: a.fps } : {}), ...(a.max_mb ? { targetBytes: Math.round(a.max_mb * 1e6) } : {}), ...(a.split ? { split: a.split } : {}), ...(a.still_at !== undefined ? { t: a.still_at } : {}) };
+    const j = await api.json<Job>('POST', `/api/projects/${encodeURIComponent(a.project_id)}/export`, { quality: a.quality, scale: a.scale, ...(a.mode ? { mode: a.mode } : {}), ...(a.width ? { width: a.width } : {}), ...(a.part ? { range: a.part } : {}), ...(a.ten_bit ? { depth: 10 } : {}), ...extraOptions });
     return jobResult(await waitJob(j.id, a.wait_seconds, extra), w.length ? `Exporting, but check these:\n${w.map((x) => `! ${x}`).join('\n')}\n\n` : '');
   });
 
@@ -1279,14 +1306,20 @@ export function createMcpServer(baseUrl: string): McpServer {
   }, async (a, extra) => {
     if (a.id?.startsWith('med_')) return mediaResult(await waitMedia(a.id, a.wait_seconds, extra));
     if (a.id) return jobResult(await waitJob(a.id, a.wait_seconds, extra));
-    const [jobs, files] = await Promise.all([api.json<Job[]>('GET', '/api/jobs'), api.json<ExportFile[]>('GET', '/api/exports')]);
-    return say(`JOBS\n${jobs.slice(0, 15).map((j) => `- ${jobLine(j)}`).join('\n') || '(none)'}\n\nEXPORTED FILES\n${files.slice(0, 40).map((f) => `- ${f.path} (${mb(f.size)}, ${f.createdAt})`).join('\n') || '(none)'}`, { jobs: jobs.slice(0, 15).map(jobData), exports: files.slice(0, 40).map(({ path, size, createdAt }) => ({ path, size, created_at: createdAt })) });
+    const [jobs, files, queue] = await Promise.all([api.json<Job[]>('GET', '/api/jobs'), api.json<ExportFile[]>('GET', '/api/exports'), api.json<{ paused: boolean; order: string[] }>('GET', '/api/queue')]);
+    return say(`${queue.paused ? 'The export queue is PAUSED. cancel_job {"action":"resume_queue"} continues it.\n\n' : ''}JOBS\n${jobs.slice(0, 15).map((j) => `- ${jobLine(j)}`).join('\n') || '(none)'}\n\nEXPORTED FILES\n${files.slice(0, 40).map((f) => `- ${f.path} (${mb(f.size)}, ${f.createdAt})`).join('\n') || '(none)'}`, { queue_paused: queue.paused, jobs: jobs.slice(0, 15).map(jobData), exports: files.slice(0, 40).map(({ path, size, createdAt }) => ({ path, size, created_at: createdAt })) });
   });
 
   tool('cancel_job', {
-    title: 'Batalkan pekerjaan', kind: 'change', input: { job_id: z.string().min(1) },
-    description: 'Stop a queued or running export or conversion that you started.',
-  }, async (a, extra) => { await api.json<Job>('POST', `/api/jobs/${encodeURIComponent(a.job_id)}/cancel`, {}); return jobResult(await waitJob(a.job_id, 5, extra)); });
+    title: 'Batalkan pekerjaan atau atur antrean', kind: 'change',
+    input: { job_id: z.string().min(1).optional().describe('needed for cancel and do_first'), action: z.enum(['cancel', 'do_first', 'pause_queue', 'resume_queue']).default('cancel').describe('do_first = move a waiting export to the front. pause_queue = stop exporting for now and keep the finished parts; resume_queue continues where it stopped') },
+    description: 'Stop a queued or running export or conversion that you started, or arrange the export queue. After a restart of the editor unfinished exports wait in a paused queue.',
+  }, async (a, extra) => {
+    if (a.action === 'pause_queue' || a.action === 'resume_queue') { const q = await api.json<{ paused: boolean; order: string[] }>('POST', '/api/queue', { paused: a.action === 'pause_queue' }); return say(`Queue ${q.paused ? 'paused' : 'running'}, ${q.order.length} export(s) waiting.`, { queue_paused: q.paused, waiting: q.order }); }
+    if (!a.job_id) throw new ToolError(`${a.action} needs "job_id"; see check_jobs.`);
+    if (a.action === 'do_first') { const q = await api.json<{ paused: boolean; order: string[] }>('POST', '/api/queue', { order: [a.job_id] }); if (!q.order.includes(a.job_id)) throw new ToolError(`Job "${a.job_id}" is not waiting in the queue.`); return say(`Order now: ${q.order.join(', ')}`, { queue_paused: q.paused, waiting: q.order }); }
+    await api.json<Job>('POST', `/api/jobs/${encodeURIComponent(a.job_id)}/cancel`, {}); return jobResult(await waitJob(a.job_id, 5, extra));
+  });
 
   // ------------------------------------------------ PANDUAN ------------------------------------------------
 

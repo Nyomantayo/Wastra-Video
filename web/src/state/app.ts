@@ -53,6 +53,8 @@ export async function refresh() {
   });
 }
 
+/** Siaran server untuk fitur tambahan; daftarkan sebelum startSync(). */
+export const listeners = new Map<string, (data: never) => void>();
 /** Server yang menyala ulang tidak ingat pekerjaan sebelumnya. Tanpa ini batang kemajuannya berhenti selamanya. */
 function closeLostJobs(before: readonly Job[]): void {
   const now = useApp.getState().jobs, lost = before.filter((j) => (j.status === 'running' || j.status === 'queued') && !now.some((x) => x.id === j.id));
@@ -66,6 +68,8 @@ export function startSync(dropped = false) {
   on<Media>('media', putMedia);
   on<{ id: string }>('media-removed', ({ id }) => set((s) => ({ media: s.media.filter((m) => m.id !== id) })));
   on<Job>('job', putJob);
+  for (const [name, fn] of listeners) on(name, fn);
+  on<string[]>('jobs-removed', (ids) => set((s) => ({ jobs: s.jobs.filter((j) => !ids.includes(j.id)) })));
   on<ProjectSummary[]>('projects', (projects) => set({ projects }));
   on<ProjectEvent>('project', (e) => onProject?.(e));
   on<StorageBrief>('storage', (now) => {

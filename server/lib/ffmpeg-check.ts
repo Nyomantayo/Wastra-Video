@@ -30,9 +30,11 @@ export const NEEDS: { part: string; essential?: true; filters: string[]; encoder
   { part: 'penghapus latar', filters: ['fillborders'] },
   { part: 'kecepatan suara AI', filters: ['atempo'] },
   { part: 'teks takarir', filters: ['subtitles'] },
+  { part: 'ekspor GIF, WebP, ProRes, MP3, dan WAV', filters: ['palettegen', 'paletteuse'], encoders: ['libwebp_anim', 'prores_ks', 'libmp3lame', 'pcm_s24le'] },
+  { part: 'timelapse tanpa kedip', filters: ['deflicker'] },
 ];
-/** Hanya mempercepat; ketiadaannya tidak dilaporkan sebagai kekurangan. */
-export const FASTER = { filters: ['scale_cuda', 'vstack'], encoders: ['h264_nvenc', 'hevc_nvenc', 'h264_amf', 'hevc_amf', 'h264_qsv', 'hevc_qsv'] };
+/** Hanya mempercepat, atau pilihannya disembunyikan bila tidak ada (AV1); ketiadaannya tidak dilaporkan sebagai kekurangan. */
+export const FASTER = { filters: ['scale_cuda', 'vstack'], encoders: ['h264_nvenc', 'hevc_nvenc', 'h264_amf', 'hevc_amf', 'h264_qsv', 'hevc_qsv', 'av1_nvenc', 'av1_amf', 'av1_qsv', 'libsvtav1'] };
 
 export interface FfmpegState {
   state: 'ok' | 'partial' | 'broken' | 'missing'; version: string; source: 'app' | 'pc' | 'env';

@@ -61,8 +61,8 @@ const CEILING = -1.8, MAX_GAIN = 20;
  * Buat suara akhir proyek sebagai file AAC yang tinggal disalin ke video. `from` = mulai dari detik itu (ekspor sebagian).
  * Dengan loudness 'youtube' hasilnya -14 LUFS, puncak paling tinggi -1 dBTP.
  */
-export async function renderAudio(p: Project, duration: number, o: { from?: number; signal?: AbortSignal; onProgress?: (p: number) => void } = {}): Promise<{ file: string; loudness: Loudness }> {
-  const base = join(DIR.render, p.id), file = `${base}.audio.m4a`, mixed = `${base}.mix.flac`, pool = new PcmPool();
+export async function renderAudio(p: Project, duration: number, o: { from?: number; signal?: AbortSignal; onProgress?: (p: number) => void; /** jenis file lain, mis. MP3; bawaan AAC 256 kbps */ as?: { ext: string; args: string[] } } = {}): Promise<{ file: string; loudness: Loudness }> {
+  const base = join(DIR.render, p.id), as = o.as ?? { ext: 'm4a', args: ['-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart'] }, file = `${base}.audio.${as.ext}`, mixed = `${base}.mix.flac`, pool = new PcmPool();
   try {
     // 12 dB ruang kepala: jumlah beberapa suara boleh melewati 0 dB tanpa pecah sebelum limiter.
     const speech = await speechOf(p, { signal: o.signal, onProgress: (v) => o.onProgress?.(0.2 * v) });
@@ -74,7 +74,7 @@ export async function renderAudio(p: Project, duration: number, o: { from?: numb
     const encode = async (gain: number, ceiling: number): Promise<Loudness> => {
       // Limiter bekerja di 192 kHz supaya puncak di antara sampel ikut tertahan.
       const limit = `aresample=${RATE * 4},alimiter=limit=${n(10 ** (ceiling / 20))}:level=0:attack=5:release=80:latency=1,aresample=${RATE}`;
-      return meter(['-i', mixed, '-af', `volume=${n(gain)}dB,${limit},${METER}`, '-c:a', 'aac', '-b:a', '256k', '-ar', String(RATE), '-ac', '2', '-movflags', '+faststart', file], o.signal);
+      return meter(['-i', mixed, '-af', `volume=${n(gain)}dB,${limit},${METER}`, ...as.args, '-ar', String(RATE), '-ac', '2', file], o.signal);
     };
     if (p.loudness === 'off' || !(raw.lufs > -70)) return { file, loudness: await encode(HEAD, -0.45) };
     let gain = Math.min(HEAD + MAX_GAIN, TARGET.lufs - raw.lufs), out = await encode(gain, CEILING);

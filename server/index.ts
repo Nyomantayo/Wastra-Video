@@ -7,10 +7,10 @@ import { basename, extname, join, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { MOTION_FILE } from '../shared/camera.ts';
 import type { OpInput } from '../shared/ops.ts';
-import { LOGS, Optics, Range, Steady, type LogKind } from '../shared/project.ts';
+import { LOGS, Optics, Steady, type LogKind } from '../shared/project.ts';
 import { fontFile } from './lib/fonts.ts';
 import { library, importFile, refreshMotion, refreshTech, resumeImports, SUPPORTED } from './media.ts';
-import { convertMedia, exportInfo, exportProject, FORMATS, freezeFrame, mediaFrame, projectFrame, savePhoto, type Format, type FrameView } from './render.ts';
+import { convertMedia, FORMATS, freezeFrame, mediaFrame, projectFrame, savePhoto, type Format, type FrameView } from './render.ts';
 import { body, jpeg, json, num, on, oneOf, routes, sendFile, type Handler } from './http.ts';
 import { animSheet } from './lib/anim.ts';
 import { UserError } from './lib/errors.ts';
@@ -19,7 +19,7 @@ import { checkFfmpeg } from './lib/ffmpeg-check.ts';
 import { gpu } from './lib/gpu.ts';
 import { cancelJob, listJobs, working } from './lib/jobs.ts';
 import { mediaFile } from './lib/mediadata.ts';
-import { DIR, DISK_RESERVE, freeBytes, ROOT, VERSION, WORKSPACE, workspaceReady } from './lib/paths.ts';
+import { DIR, DISK_RESERVE, freeBytes, RENDER_LEFTOVER, ROOT, VERSION, WORKSPACE, workspaceReady } from './lib/paths.ts';
 import { countWrites, guardStorage } from './lib/storage.ts';
 import * as store from './lib/store.ts';
 
@@ -54,9 +54,9 @@ on('GET', '/api/health', async () => ({
 on('GET', '/api/events', ({ res }) => subscribe(res));
 /** Hanya menghapus potongan render sementara buatan aplikasi, dan hanya bila pengguna menekan tombolnya. */
 on('POST', '/api/cache/clear', () => {
-  if (working()) throw new UserError('Tunggu ekspor selesai dulu', 409);
+  if (working()) throw new UserError('Masih ada pekerjaan di antrean. Tunggu selesai, atau batalkan dulu.', 409);
   let freed = 0;
-  for (const f of readdirSync(DIR.render)) if (/^[0-9a-f]{24}\.mp4(\.part\.mp4)?$/.test(f)) { const x = join(DIR.render, f); freed += statSync(x).size; unlinkSync(x); }
+  for (const f of readdirSync(DIR.render)) if (RENDER_LEFTOVER.test(f)) { const x = join(DIR.render, f); freed += statSync(x).size; unlinkSync(x); }
   return { freed };
 });
 
@@ -131,18 +131,6 @@ on('POST', '/api/projects/:id/ops', async ({ req, p }) => {
 on('POST', '/api/projects/:id/(undo|redo)', async ({ req, p }) => store.stepHistory(p[0]!, p[1] as 'undo' | 'redo', (await body(req)).origin));
 on('POST', '/api/projects/:id/duplicate', ({ p }) => store.duplicateProject(p[0]!));
 on('GET', '/api/projects/:id/frame', async ({ res, p, q }) => jpeg(res, await projectFrame(p[0]!, num(q, 't', 0, 0, 1e6), num(q, 'w', 960, 64, 3840), oneOf(q.get('mode'), ['flat', '360'], 'mode', 'flat'))));
-/** Bagian yang diekspor: { from, to } dalam detik, atau 'marked' = titik masuk dan keluar yang tersimpan di proyek. */
-function rangeOf(v: unknown, marked: Range | null): Range | undefined {
-  if (v === undefined || v === null) return undefined;
-  if (v === 'marked') { if (!marked) throw new UserError('Proyek ini belum punya titik masuk dan keluar. Tandai dulu di penggaris timeline (tombol I dan O).'); return marked; }
-  const r = Range.safeParse(v);
-  if (!r.success || r.data.to <= r.data.from) throw new UserError('range harus { from, to } dalam detik, dengan to lebih besar dari from');
-  return r.data;
-}
-on('POST', '/api/projects/:id/export', async ({ req, p }) => {
-  const b = await body(req);
-  return exportProject(p[0]!, { quality: oneOf(b.quality, ['high', 'medium', 'small'], 'quality', 'high'), mode: oneOf(b.mode, ['flat', '360'], 'mode', store.getProject(p[0]!).project.output), scale: [0.5, 1, 2].includes(b.scale) ? b.scale : 1, width: [3840, 5760, 7680].includes(b.width) ? b.width : undefined, range: rangeOf(b.range, store.getProject(p[0]!).project.range), deep: Number(b.depth) === 10 });
-});
 on('POST', '/api/convert', async ({ req }) => {
   const b = await body(req);
   return convertMedia(String(b.mediaId), oneOf(b.format, Object.keys(FORMATS) as Format[], 'format'), oneOf(b.stabilization, ['lock', 'follow', 'off'], 'stabilization', 'lock'));
@@ -150,7 +138,6 @@ on('POST', '/api/convert', async ({ req }) => {
 on('GET', '/api/jobs', () => listJobs());
 on('GET', '/api/jobs/:id', ({ p }) => listJobs().find((j) => j.id === p[0]) ?? (() => { throw new UserError('Pekerjaan tidak ditemukan', 404); })());
 on('POST', '/api/jobs/:id/cancel', ({ p }) => cancelJob(p[0]!));
-on('GET', '/api/exports', () => readdirSync(DIR.exports).filter((f) => /\.(mp4|mov|jpg)$/.test(f) && !f.includes('.part.')).map(exportInfo).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
 on('GET', '/api/exports/:file', ({ req, res, p, q }) => sendFile(req, res, join(DIR.exports, basename(p[0]!)), { download: q.has('download') }));
 on('POST', '/api/open-folder', async ({ req }) => {
   const which = oneOf((await body(req)).which, ['exports', 'inbox', 'storage'], 'which', 'exports'), path = which === 'storage' ? WORKSPACE : DIR[which];

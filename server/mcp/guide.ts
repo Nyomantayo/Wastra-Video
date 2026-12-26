@@ -79,7 +79,7 @@ ${designs}
 - censor action "faces" covers faces it finds; follow_object use "censor" covers one chosen thing. Neither is a guarantee: look at the frames and ask the user to watch the scene before publishing.
 
 ## Finishing
-check_frames after every bigger change. To try a section first: export_project {"part":{"from":12,"to":20}}. Then export_project (quality high). For a video where viewers look around by themselves: update_project {"output":"360"} first; then only the opening yaw of each scene counts and planet moves, zooms and pans do nothing. For one long walk set turnFront on the scene: the front then follows the yaw keyframes, so the path stays ahead. width 5760 looks sharper on YouTube 360.
+check_frames after every bigger change. To try a section first: export_project {"part":{"from":12,"to":20}}. Then export_project (quality high). Other results: {"format":"mp3"} for the sound, {"format":"gif"} for a short loop, {"max_mb":16,"size":720} for WhatsApp, {"split":"chapters"} for one file per chapter. Before a big rework of a finished edit: undo_redo {"action":"save_version","name":"..."}. For a video where viewers look around by themselves: update_project {"output":"360"} first; then only the opening yaw of each scene counts and planet moves, zooms and pans do nothing. For one long walk set turnFront on the scene: the front then follows the yaw keyframes, so the path stays ahead. width 5760 looks sharper on YouTube 360.
 For YouTube: set_markers for chapters (at least 3, first at 0:00, each 10 s or longer), make_thumbnail, youtube_package. Pass on every "!!" line of its checklist.
 
 ## Raw operations (apply_operations)

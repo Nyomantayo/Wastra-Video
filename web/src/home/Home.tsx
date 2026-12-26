@@ -1,4 +1,4 @@
-import { ArrowRight, Clapperboard, Copy, EllipsisVertical, LayoutTemplate, Pencil, Trash2 } from 'lucide-react';
+import { ArrowRight, Clapperboard, Copy, EllipsisVertical, LayoutTemplate, Package, Pencil, Trash2 } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import { HomeNotice } from '../features/setup/HomeNotice.tsx';
 import { api, type ProjectSummary } from '../lib/api.ts';
@@ -8,6 +8,7 @@ import { useApp, useMedia } from '../state/app.ts';
 import { toast, toastError } from '../state/ui.ts';
 import { Dialog } from '../ui/Dialog.tsx';
 import { GoalIcon, goalOps, GOALS, Ratio, type Goal } from '../ui/Goal.tsx';
+import { MoveDialog, OpenPackage } from '../features/versions/MoveDialog.tsx';
 import { examples, lastGoal, rememberGoal } from '../features/contoh/api.ts';
 import { RecordStart } from '../features/rekam/Entry.tsx';
 import { Button, Empty, IconButton, Spinner } from '../ui/kit.tsx';
@@ -18,8 +19,12 @@ import { Offline, TopBar } from './TopBar.tsx';
 // Pratinjau judulnya memakai mesin gambar editor, jadi dimuat sesudah beranda tampil.
 const StartFrom = lazy(() => import('../features/contoh/StartFrom.tsx'));
 
+/** Dua baris di layar biasa; sisanya dibuka bila dicari. */
+const FIRST = 10;
+
 export function Home() {
-  const projects = useApp((s) => s.projects), [creating, setCreating] = useState<Goal | null>(null), [renaming, setRenaming] = useState<ProjectSummary | null>(null), [saving, setSaving] = useState<ProjectSummary | null>(null), [version, setVersion] = useState(0), last = lastGoal() ?? GOALS[0]!.id;
+  const [all, setAll] = useState(false);
+  const projects = useApp((s) => s.projects), [creating, setCreating] = useState<Goal | null>(null), [renaming, setRenaming] = useState<ProjectSummary | null>(null), [saving, setSaving] = useState<ProjectSummary | null>(null), [moving, setMoving] = useState<ProjectSummary | null>(null), [version, setVersion] = useState(0), last = lastGoal() ?? GOALS[0]!.id;
   const create = async (goal: Goal) => {
     setCreating(goal);
     rememberGoal(goal.id);
@@ -29,6 +34,7 @@ export function Home() {
       go.project(project.id);
     } catch (e) { toastError(e); setCreating(null); }
   };
+  const samples = <Suspense fallback={null}><StartFrom version={version} /></Suspense>;
   return (
     <div className="home">
       <TopBar />
@@ -55,19 +61,25 @@ export function Home() {
             <Button className="start-link" onClick={go.convert}>Konversi cepat<ArrowRight size={16} /></Button>
           </section>
         </div>
-        <Suspense fallback={null}><StartFrom version={version} /></Suspense>
-        <h2 className="list-title">Proyek kamu</h2>
+        {/* Yang sudah punya proyek hampir selalu datang untuk melanjutkannya; pendatang baru lebih terbantu contoh. */}
+        {projects && !projects.length && samples}
+        <div className="row between list-title"><h2>Proyek kamu</h2><OpenPackage /></div>
         {!projects ? <div className="empty"><Spinner size={20} /></div>
           : !projects.length ? <Empty icon={Clapperboard} title="Belum ada proyek"><p>Pilih salah satu di atas untuk memulai, lalu masukkan rekamanmu.</p></Empty>
-          : <div className="projects">{projects.map((p) => <ProjectCard key={p.id} p={p} onRename={() => setRenaming(p)} onSave={() => setSaving(p)} />)}</div>}
+          : <>
+            <div className="projects">{(all ? projects : projects.slice(0, FIRST)).map((p) => <ProjectCard key={p.id} p={p} onRename={() => setRenaming(p)} onSave={() => setSaving(p)} onMove={() => setMoving(p)} />)}</div>
+            {!all && projects.length > FIRST && <Button tone="ghost" className="more-projects" onClick={() => setAll(true)}>Tampilkan semua ({projects.length})</Button>}
+            {samples}
+          </>}
       </main>
+      {moving && <MoveDialog id={moving.id} name={moving.name} onClose={() => setMoving(null)} />}
       {renaming && <RenameDialog p={renaming} onClose={() => setRenaming(null)} />}
       {saving && <SaveDialog p={saving} onClose={() => setSaving(null)} onSaved={() => { setSaving(null); setVersion((v) => v + 1); }} />}
     </div>
   );
 }
 
-function ProjectCard({ p, onRename, onSave }: { p: ProjectSummary; onRename: () => void; onSave: () => void }) {
+function ProjectCard({ p, onRename, onSave, onMove }: { p: ProjectSummary; onRename: () => void; onSave: () => void; onMove: () => void }) {
   const cover = useMedia(p.coverMediaId);
   const remove = async () => {
     try { await api.deleteProject(p.id); toast(`“${p.name}” dipindah ke folder trash di tempat penyimpanan`); } catch (e) { toastError(e); }
@@ -87,6 +99,7 @@ function ProjectCard({ p, onRename, onSave }: { p: ProjectSummary; onRename: () 
     openMenu(e, [
       { label: 'Ganti nama', icon: Pencil, run: onRename },
       { label: 'Duplikat', icon: Copy, run: () => void api.duplicateProject(p.id).catch(toastError) },
+      { label: 'Kemas atau pindahkan', icon: Package, disabled: !p.clips, run: onMove },
       { label: 'Jadikan contoh', icon: LayoutTemplate, disabled: !p.clips, run: onSave },
       'line',
       { label: 'Hapus proyek', icon: Trash2, danger: true, run: () => void remove() },

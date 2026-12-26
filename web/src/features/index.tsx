@@ -10,11 +10,13 @@ import { Button, Spinner } from '../ui/kit.tsx';
 import { PasteLookDialog } from './arrange/PasteLookDialog.tsx';
 import { CaptionsPanel } from './captions/CaptionsPanel.tsx';
 import { BoardDialog } from './color/Board.tsx';
+import { MediaDialogs } from './media/MediaDialogs.tsx';
 import { PhotoDialog } from './photo/PhotoDialog.tsx';
 import { ShortsDialog } from './shorts/ShortsDialog.tsx';
 import { AutoEditDialog } from './smart/AutoEditDialog.tsx';
 import { SmartPanel } from './smart/SmartPanel.tsx';
 import { SoundPanel } from './sound/SoundPanel.tsx';
+import { VersionsDialog } from './versions/VersionsDialog.tsx';
 import { ViewerDialog } from '../viewer/ViewerDialog.tsx';
 import { YouTubeDialog } from './youtube/YouTubeDialog.tsx';
 
@@ -34,6 +36,8 @@ export function FeatureDialogs() {
   if (dialog === 'photo') return <PhotoDialog onClose={close} />;
   if (dialog === 'board') return <BoardDialog onClose={close} />;
   if (dialog === 'pastelook') return <PasteLookDialog onClose={close} />;
+  if (dialog === 'media') return <MediaDialogs />;
+  if (dialog === 'versions') return <VersionsDialog onClose={close} />;
   if (dialog === 'viewer') return <ViewerDialog onClose={close} />;
   return null;
 }

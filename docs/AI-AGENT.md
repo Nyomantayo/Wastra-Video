@@ -125,14 +125,14 @@ Salin lalu sesuaikan:
 | `update_project` | Bentuk layar, latar belakang, fps, video biasa atau 360, satu gaya warna untuk seluruh video, kenyaringan, titik masuk/keluar, serta membisukan, menyembunyikan, atau mengunci satu trek |
 | `cut_speech` | Edit lewat teks: membaca ucapan kata demi kata, lalu memotong jeda, kata pengisi ("eee", "emm", "anu"), atau kata dan kalimat tertentu |
 | `set_markers` | Bab YouTube dan catatan |
-| `undo_redo` | Membatalkan atau mengulang langkah |
+| `undo_redo` | Membatalkan atau mengulang langkah, menyimpan versi bernama, dan membuka kembali versi lama |
 | `apply_operations` | Perubahan khusus untuk agent yang lebih mahir |
 | **Hasil** | |
-| `export_project` | Mengekspor video jadi (biasa atau 360), seluruhnya atau sebagian saja, bisa juga 10-bit |
+| `export_project` | Mengekspor video jadi (biasa atau 360), seluruhnya, sebagian, atau satu file per bab. Bisa MP4, H.265, AV1, ProRes, GIF, WebP, suara saja, atau satu gambar, dan bisa dibatasi ukurannya, misalnya 16 MB untuk WhatsApp |
 | `make_thumbnail` | Membuat sampul YouTube 1280×720 |
 | `youtube_package` | Menyiapkan judul, deskripsi, tag, bab, file subtitle, dan daftar periksa. Mengunggahnya tetap kamu sendiri |
 | `convert_media` | Mengubah `.insv` ke format yang bisa dibuka aplikasi lain |
-| `check_jobs`, `cancel_job` | Memantau atau membatalkan pekerjaan |
+| `check_jobs`, `cancel_job` | Memantau pekerjaan dan membaca hasil pemeriksaannya, membatalkan, serta menjeda, melanjutkan, atau mengurutkan antrean ekspor |
 
 Tidak ada alat yang menghapus file video, foto, atau lagumu. "Melepas" hanya mengeluarkannya dari timeline.
 
