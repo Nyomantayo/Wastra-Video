@@ -40,7 +40,8 @@ test('perubahan yang gagal disimpan tidak mengubah proyek maupun riwayatnya', ()
 });
 test('proyek tetap tersimpan walau filenya sedang dibaca antivirus atau pencadangan', { skip: process.platform !== 'win32' && 'hanya Windows yang mengunci file' }, async () => {
   const { project: { id } } = store.addProject('Dipegang'), file = join(DIR.projects, `${id}.json`);
-  const holder = spawn('powershell', ['-NoProfile', '-Command', `$h=[IO.File]::Open('${file}','Open','Read','ReadWrite'); 'siap'; Start-Sleep -Milliseconds 300; $h.Close()`], { stdio: ['ignore', 'pipe', 'ignore'] }), gone = once(holder, 'close');
+  // Hanya panggilan .NET: Start-Sleep memuat modul dulu, dan di komputer lambat itu makan beberapa detik selagi filenya dipegang.
+  const holder = spawn('powershell', ['-NoProfile', '-Command', `$h=[IO.File]::Open('${file}','Open','Read','ReadWrite'); [Console]::WriteLine('siap'); [Threading.Thread]::Sleep(300); $h.Close()`], { stdio: ['ignore', 'pipe', 'ignore'] }), gone = once(holder, 'close');
   await once(holder.stdout, 'data');
   assert.throws(() => renameSync(file, `${file}.x`), /EPERM|EBUSY/);
   store.editProject(id, [{ op: 'project.update', name: 'Tersimpan' }]);
