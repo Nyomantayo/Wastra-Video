@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, writeF
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { applyOps, createProject, newId, OpError, type OpInput } from '../../shared/ops.ts';
 import { CANVAS_PRESETS, mediaOf, Project, type CanvasPreset, type Media } from '../../shared/project.ts';
+import { emptySlots, isEmptySlot } from '../../shared/slot.ts';
 import { projectDuration } from '../../shared/timeline.ts';
 import { UserError } from './errors.ts';
 import { publish } from './events.ts';
@@ -101,7 +102,7 @@ export type ProjectView = ReturnType<typeof view>;
 const listProjects = () => [...projects.values()].map((e) => e.project);
 export const projectSummaries = () => listProjects().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((p) => ({
   id: p.id, name: p.name, updatedAt: p.updatedAt, duration: projectDuration(p), clips: p.clips.length,
-  width: p.canvas.width, height: p.canvas.height, coverMediaId: p.clips[0]?.mediaId ?? null,
+  width: p.canvas.width, height: p.canvas.height, coverMediaId: p.clips.find((c) => !isEmptySlot(c))?.mediaId ?? null, empty: emptySlots(p).length,
 }));
 export const getProject = (id: string) => view(entry(id));
 
@@ -126,6 +127,12 @@ export function addProject(name: string, preset?: string): ProjectView {
 export function duplicateProject(id: string): ProjectView {
   const src = entry(id).project;
   const e: Entry = { project: { ...structuredClone(src), id: newId('prj'), name: `${src.name} (salinan)`, rev: 0, createdAt: new Date().toISOString() }, undo: [], redo: [] };
+  projects.set(e.project.id, e);
+  return commit(e, e.project);
+}
+/** Memasukkan proyek utuh dari luar daftar (mis. contoh buatan pemakai) sebagai proyek baru. */
+export function adoptProject(p: Project): ProjectView {
+  const e: Entry = { project: { ...structuredClone(p), id: newId('prj'), rev: 0, createdAt: new Date().toISOString() }, undo: [], redo: [] };
   projects.set(e.project.id, e);
   return commit(e, e.project);
 }

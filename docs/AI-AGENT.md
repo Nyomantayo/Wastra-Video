@@ -97,10 +97,10 @@ Salin lalu sesuaikan:
 | **Menyusun** | |
 | `import_media` | Memasukkan file dari komputer (file aslinya tetap di tempat) |
 | `recordings` | Melihat rekaman layar, webcam, dan suara yang kamu buat di aplikasi, menaruhnya di proyek, dan menyimpan naskah teleprompter. Merekamnya sendiri hanya bisa kamu yang memulai |
-| `create_project` | Membuat proyek baru atau salinan proyek |
+| `create_project` | Membuat proyek baru, salinan proyek, atau proyek dari contoh siap isi (desa wisata, homestay, UMKM, vlog, dan lainnya) |
 | `build_scenario` | Menyusun seluruh skenario sekaligus: scene, kamera, narasi, teks, transisi, musik |
 | `auto_edit` | Memilih momen bagus sendiri dan membuat draf pertama. Isi timeline lama diganti |
-| `update_scene` | Mengubah satu scene: potongan, kecepatan, gerak lambat, warna (filter, satu warna saja, kurva, LUT), efek, zoom foto dan video biasa, alat suara (gaya siap pakai, titik volume, suara mendahului gambar), transisi, penghalus goyangan, koreksi lensa, dan kurva kecepatan siap pakai |
+| `update_scene` | Mengubah satu scene: rekamannya (juga untuk mengisi bagian kosong dari contoh), potongan, kecepatan, gerak lambat, warna (filter, satu warna saja, kurva, LUT), efek, zoom foto dan video biasa, alat suara (gaya siap pakai, titik volume, suara mendahului gambar), transisi, penghalus goyangan, koreksi lensa, dan kurva kecepatan siap pakai |
 | `retime_scene` | Memutar scene mundur, memuluskan gerak lambat dengan gambar antara, atau mengembalikannya ke rekaman asli |
 | `arrange_scene` | Memotong, memindah, menggandakan, atau melepas scene; teks dan suaranya ikut bergeser |
 | **Kamera & objek** | |
@@ -113,7 +113,7 @@ Salin lalu sesuaikan:
 | `color_area` | Mengubah warna satu bagian saja: langit, wajah (bisa mengikuti), atau satu warna benda |
 | `save_photo` | Mengambil foto dari video, atau gambar beku untuk dijadikan scene |
 | **Teks, gambar, suara** | |
-| `add_text`, `add_image` | Menambah judul, foto, atau logo; bisa ditempel di satu titik di dunia 360 dan bisa bergerak. Dengan `design`, `add_text` memasang salah satu dari 56 template judul beranimasi (atau template buatanmu sendiri) |
+| `add_text`, `add_image` | Menambah judul, stiker, foto, logo, kode QR, peta rute dari GPX, atau gambar bergerak (GIF, WebP, APNG); bisa ditempel di satu titik di dunia 360 dan bisa bergerak. Dengan `design`, `add_text` memasang salah satu dari 74 template judul beranimasi (atau template buatanmu sendiri) |
 | `add_small_video` | Video kecil di pojok, misalnya wajahmu dari rekaman 360 yang sama, atau animasi berlatar hijau |
 | `set_captions` | Teks otomatis dari ucapan, impor SRT, memperbaiki kata, menerjemahkan Indonesia/Inggris, dan gaya teks |
 | `add_voice_over` | Mengubah tulisan menjadi suara dan menaruhnya di scene |

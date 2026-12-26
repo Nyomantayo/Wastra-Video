@@ -8,7 +8,7 @@ import { Overlay, type Overlay as AnyOverlay } from './project.ts';
 
 export const TEMPLATE_CATEGORIES = {
   pembuka: 'Pembuka', nama: 'Nama & jabatan', lokasi: 'Lokasi', bab: 'Bab', kutipan: 'Kutipan', daftar: 'Daftar & langkah', angka: 'Angka',
-  ajakan: 'Ajakan', harga: 'Harga & diskon', banding: 'Perbandingan', sorot: 'Sorotan', resep: 'Resep', akhir: 'Layar akhir', nusantara: 'Nusantara',
+  ajakan: 'Ajakan', harga: 'Harga & diskon', banding: 'Perbandingan', sorot: 'Sorotan', resep: 'Resep', akhir: 'Layar akhir', nusantara: 'Nusantara', stiker: 'Stiker',
 } as const;
 export type TemplateCategory = keyof typeof TEMPLATE_CATEGORIES;
 const Id = z.string().min(1).max(64).regex(/^[\w-]+$/);
@@ -73,6 +73,12 @@ function make(id: string, name: string, category: TemplateCategory, duration: nu
   const items = pieces.map((p, i) => Overlay.parse(p.make(anchor[0], anchor[1], duration, `${id}-${i}`)));
   return { id, name, category, duration, canvas: { width: 1920, height: 1080 }, anchor: { x: anchor[0], y: anchor[1] }, width, items, ...(pieces.some((p) => p.pin) && { pins: pieces.map((p) => p.pin ?? null) }) };
 }
+/** Stiker keterangan tempat: ikon dalam lingkaran dan tulisannya, dibaca sekilas dari layar ponsel. */
+const badge = (id: string, name: string, icon: Extract<In, { type: 'shape' }>['shape'], label: string, color: string, size = 0.075): Template => make(id, name, 'stiker', 4.5, [0.06, 0.16], 0.85, [
+  text(label, 0.095, 0, 0.056, 'Nunito', { ...left, color: '#17242a', boxColor: '#ffffff', boxOpacity: 1, boxRadius: 1, boxPadX: 1.45, boxPadY: 0.42, at: 0.18, animIn: 'wipe', animOut: 'wipe', mw: 1.2 }),
+  shape('ellipse', 0.07, 0, 0.145, 0.145, { fill: color, stroke: '#ffffff', strokeWidth: 0.009, animIn: 'pop', animOut: 'zoom' }),
+  shape(icon, 0.07, 0, size, size, { fill: '#ffffff', at: 0.12, animIn: 'pop', animOut: 'zoom', loop: 'pulse', loopTime: 1.8 }),
+]);
 const MID: [number, number] = [0.5, 0.5], LOW: [number, number] = [0.06, 0.82];
 const INK = '#14171a', PAPER = '#f6efe2', GOLD = '#e3b661', RED = '#e5432d', TEAL = '#1f8a7d', NIGHT = '#0f1b2d', MAROON = '#6d1f2a';
 
@@ -412,6 +418,48 @@ const build = (): Template[] => [
     text('Jauh berjalan, banyak yang dilihat', 0, -0.03, 0.088, 'Cormorant Garamond', { italic: true, color: '#fdf1df', mw: 0.95, lineHeight: 1.15, at: 0.3, animIn: 'none', animOut: 'zoom', letters: letters({ in: 'fade', by: 'word', inTime: 1.2 }) }),
     text('peribahasa', 0, 0.17, 0.038, 'Cormorant Garamond', { color: '#e0b98a', spacing: 0.25, uppercase: true, at: 1.3, animOut: 'zoom' }),
   ]),
+
+  // ---------- stiker ----------
+  make('stiker-baru', 'BARU!', 'stiker', 4, [0.8, 0.3], 0.5, [
+    shape('burst', 0, 0, 0.42, 0.42, { fill: '#ffd23f', stroke: '#17242a', strokeWidth: 0.01, points: 14, animIn: 'spin', animInTime: 0.45, animOut: 'zoom', loop: 'pulse', loopTime: 1.2 }),
+    text('BARU!', 0, 0, 0.115, 'Bangers', { color: '#e5262b', rotation: -9, spacing: 0.03, at: 0.2, animIn: 'pop', animOut: 'zoom', loop: 'pulse', loopTime: 1.2 }),
+  ]),
+  make('stiker-langganan', 'SUBSCRIBE', 'stiker', 4, [0.5, 0.82], 0.8, [
+    text('SUBSCRIBE', 0, 0, 0.07, 'Montserrat', { color: '#ffffff', boxColor: '#d7263d', boxOpacity: 1, boxRadius: 0.35, boxPadX: 0.8, boxPadY: 0.5, animIn: 'pop', animOut: 'zoom', loop: 'heartbeat', loopTime: 1.6 }),
+    shape('cursor', 0.2, 0.065, 0.075, 0.1, { fill: '#ffffff', stroke: INK, strokeWidth: 0.007, at: 0.6, animIn: 'fly-up', animInTime: 0.6, animOut: 'fade', loop: 'float', loopTime: 0.8 }),
+  ]),
+  make('stiker-bintang', 'Bintang lima', 'stiker', 4.5, [0.5, 0.22], 0.95, [
+    shape('rect', 0, 0, 0.92, 0.2, { fill: '#17242a', fillOpacity: 0.82, radius: 0.5, animIn: 'grow', animOut: 'zoom' }),
+    ...[0, 1, 2, 3, 4].map((i) => shape('star', -0.35 + i * 0.12, -0.004, 0.105, 0.105, { fill: '#ffc83d', at: 0.25 + i * 0.13, animIn: 'spin', animInTime: 0.4, animOut: 'zoom' })),
+    text('4,9', 0.33, 0, 0.085, 'Poppins', { color: '#ffffff', at: 0.9, animIn: 'pop', animOut: 'zoom', mw: 0.4 }),
+  ]),
+  make('stiker-seru', 'Tanda seru', 'stiker', 3, [0.82, 0.3], 0.3, [
+    shape('alert', 0, 0, 0.26, 0.32, { fill: '#ffd23f', stroke: '#17242a', strokeWidth: 0.012, rotation: 8, animIn: 'drop', animInTime: 0.4, animOut: 'zoom', loop: 'shake', loopTime: 0.9 }),
+  ]),
+  make('stiker-panah', 'Ini dia', 'stiker', 4, [0.36, 0.34], 0.9, [
+    text('Ini dia!', -0.24, 0.27, 0.12, 'Caveat', { color: '#ffd23f', rotation: -7, shadow: true, animIn: 'none', animOut: 'fade', letters: letters({ in: 'type', by: 'letter', inTime: 0.4 }) }),
+    shape('doodle', 0.16, 0.06, 0.44, 0.3, { stroke: '#ffd23f', strokeWidth: 0.016, brush: true, shadow: true, at: 0.35, animIn: 'draw', animInTime: 0.9, animOut: 'fade', loop: 'float', loopTime: 1.4 }),
+  ]),
+  make('stiker-pin', 'Kamu di sini', 'stiker', 4.5, MID, 0.6, [
+    shape('ellipse', 0, 0.075, 0.12, 0.035, { fill: '#000000', fillOpacity: 0.45, at: 0.15, animIn: 'zoom', animOut: 'fade' }),
+    shape('pin', 0, -0.03, 0.155, 0.21, { fill: RED, stroke: '#ffffff', strokeWidth: 0.009, animIn: 'drop', animInTime: 0.5, animOut: 'zoom', loop: 'float', loopTime: 1.5 }),
+    text('Kamu di sini', 0, 0.15, 0.056, 'Nunito', { color: '#17242a', boxColor: '#ffffff', boxOpacity: 1, boxRadius: 1, boxPadX: 0.6, boxPadY: 0.35, at: 0.4, animIn: 'pop', animOut: 'zoom' }),
+  ]),
+  make('stiker-hits', 'Lagi hits', 'stiker', 4, [0.2, 0.2], 0.55, [
+    text('LAGI HITS', 0, 0, 0.082, 'Bangers', { color: '#ffffff', boxColor: '#ff4d6d', boxOpacity: 1, boxRadius: 0.2, boxPadX: 0.5, boxPadY: 0.3, spacing: 0.04, rotation: -6, animIn: 'swing', animInTime: 0.7, animOut: 'zoom', loop: 'sway', loopTime: 1.6 }),
+    shape('star', 0.215, -0.07, 0.11, 0.11, { fill: '#ffd23f', at: 0.35, animIn: 'spin', animOut: 'zoom', loop: 'spin', loopTime: 6 }),
+  ]),
+  badge('stiker-jam', 'Jam buka', 'clock', 'Buka 08.00-17.00', '#3056a8', 0.095),
+  badge('stiker-tiket', 'Harga tiket', 'ticket', 'Tiket Rp15.000', '#d9622b', 0.095),
+  badge('stiker-harga', 'Harga', 'tag', 'Mulai Rp50.000', '#c0392b', 0.085),
+  badge('stiker-parkir', 'Parkir', 'parking', 'Parkir luas', '#1f6fd6', 0.095),
+  badge('stiker-toilet', 'Toilet', 'toilet', 'Toilet bersih', '#5b6770', 0.09),
+  badge('stiker-wifi', 'Wifi', 'wifi', 'Wifi gratis', '#1f8a7d', 0.09),
+  badge('stiker-makan', 'Tempat makan', 'food', 'Warung makan', '#b8562a', 0.085),
+  badge('stiker-foto', 'Spot foto', 'camera', 'Spot foto', '#7a3fb5', 0.09),
+  badge('stiker-kamar', 'Penginapan', 'bed', 'Bisa menginap', '#33548c', 0.09),
+  badge('stiker-musala', 'Musala', 'mosque', 'Ada musala', '#2b7a4b', 0.085),
+  badge('stiker-oleh', 'Oleh-oleh', 'bag', 'Oleh-oleh khas', '#c2375e', 0.082),
 ];
 let made: Template[] | null = null;
 /** Dibuat saat pertama kali diminta, karena memeriksa ratusan isian perlu beberapa puluh milidetik. */

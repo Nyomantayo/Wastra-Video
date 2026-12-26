@@ -1,5 +1,6 @@
 import { ArrowDownToLine, Copy, Diamond, MapPin, MapPinOff, Rotate3d, Trash2 } from 'lucide-react';
-import type { Overlay } from '../../../shared/project.ts';
+import { animSeconds } from '../../../shared/anim.ts';
+import type { ImageOverlay, Overlay } from '../../../shared/project.ts';
 import { groupOf, groupSpan } from '../../../shared/groups.ts';
 import type { OpInput } from '../../../shared/ops.ts';
 import { OVERLAY_MOVES, overlayMove } from '../../../shared/moves.ts';
@@ -18,7 +19,8 @@ import type { SetOverlay } from '../features/titles/fields.ts';
 import { PartOf } from '../features/titles/GroupInspector.tsx';
 import { BlendSection, CutFields, ShapeFields } from '../features/titles/ShapeFields.tsx';
 import { TextFields } from '../features/titles/TextFields.tsx';
-import { Button, IconButton, Section, Segmented, Slider } from '../ui/kit.tsx';
+import { useMedia } from '../state/app.ts';
+import { Button, IconButton, Section, Segmented, Slider, Switch } from '../ui/kit.tsx';
 import { PipFields } from './PipFields.tsx';
 import { OverlayLook, overlayAside } from '../features/color/LookEditor.tsx';
 
@@ -47,6 +49,7 @@ export function OverlayInspector({ o }: { o: Overlay }) {
           <CutFields o={o} set={set} />
         </Section>
       )}
+      {o.type === 'image' && <MovingPicture o={o} set={set} />}
       {o.type !== 'text' && o.type !== 'shape' && <Section title="Warna" aside={overlayAside({ grade: o.grade, color: o.tone })} open={false}><OverlayLook look={{ grade: o.grade, color: o.tone }} src={`/api/media/${encodeURIComponent(o.mediaId)}/frame?t=${o.type === 'video' ? pipSource(o, o.start + o.duration / 2).toFixed(2) : 0}&w=192&h=108`} set={set} /></Section>}
       <PlaceSection o={o} />
       <Section title="Posisi" aside={pose.rotation ? `${Math.round(pose.rotation)}°` : undefined}>
@@ -66,6 +69,20 @@ export function OverlayInspector({ o }: { o: Overlay }) {
         {part && <Slider label="Muncul setelah" hint="Dihitung dari awal grupnya" value={o.start - part.start} min={0} max={Math.max(0.1, part.duration - 0.2)} step={0.05} digits={2} unit=" dtk" onChange={(after, f) => { const start = part.start + after; set({ start, duration: Math.max(0.2, o.start + o.duration - start) }, f); }} />}
       </Section>
     </>
+  );
+}
+
+/** Kecepatan dan pengulangan gambar bergerak (GIF, WebP, APNG). */
+function MovingPicture({ o, set }: { o: ImageOverlay; set: SetOverlay }) {
+  const anim = useMedia(o.mediaId)?.anim;
+  if (!anim) return null;
+  const once = animSeconds(anim) / o.speed;
+  return (
+    <Section title="Gambar bergerak" aside={`${once.toFixed(1).replace('.', ',')} dtk sekali putar`}>
+      <Slider label="Kecepatan" value={o.speed} min={0.25} max={4} step={0.05} digits={2} unit="x" origin={1} onChange={(speed, f) => set({ speed }, f)} />
+      <Switch label="Ulangi terus" hint="Bila mati, geraknya sekali lalu berhenti di gambar terakhir" checked={o.repeat} onChange={(repeat) => set({ repeat })} />
+      {Math.abs(o.duration - once) > 0.05 && <Button size="small" onClick={() => set({ duration: Math.max(0.3, once) })}>Tampilkan tepat satu putaran</Button>}
+    </Section>
   );
 }
 

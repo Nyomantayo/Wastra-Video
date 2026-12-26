@@ -13,6 +13,7 @@ export interface ImageAsset extends Picture { image: HTMLImageElement; loaded: b
 export class Assets {
   private gl: WebGL2RenderingContext;
   private images = new Map<string, ImageAsset>();
+  private sheets = new Map<string, HTMLImageElement>();
   private motions = new Map<string, Float32Array | null>();
   private shakes = new Map<string, Float32Array | null>();
   private luts = new Map<string, Lut | null>();
@@ -64,6 +65,23 @@ export class Assets {
     return a.loaded ? a : null;
   }
 
+  /** Lembar gambar bergerak ke-n. Semua lembarnya langsung diminta, supaya tidak tersendat saat berganti lembar. */
+  sheet(mediaId: string, n: number, count: number): HTMLImageElement | null {
+    for (let i = 0; i < count; i++) {
+      const key = `${mediaId} ${i}`;
+      if (this.sheets.has(key)) continue;
+      const image = new Image();
+      image.onload = () => this.onLoad();
+      // Lembar yang gagal dimuat (mis. sedang disiapkan ulang) dicoba lagi pada gambar berikutnya.
+      image.onerror = () => this.sheets.delete(key);
+      image.src = mediaUrl.anim(mediaId, i);
+      this.sheets.set(key, image);
+      if (this.sheets.size > 24) this.sheets.delete(this.sheets.keys().next().value!);
+    }
+    const image = this.sheets.get(`${mediaId} ${n}`);
+    return image?.complete && image.naturalWidth ? image : null;
+  }
+
   /** Data gyro per frame; null selama belum dimuat atau tidak tersedia. */
   motion(mediaId: string): Float32Array | null {
     const m = this.motions.get(mediaId);
@@ -91,6 +109,7 @@ export class Assets {
   dispose() {
     for (const a of this.images.values()) this.gl.deleteTexture(a.tex);
     this.images.clear();
+    this.sheets.clear();
     this.motions.clear();
   }
 }

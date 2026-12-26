@@ -108,7 +108,7 @@ export function SelectionBox() {
       setDraft(poseOps(x, { rotation: !m.shiftKey && Math.abs(free - step) < 4 ? step : Math.round(free * 10) / 10 }));
     }, finish);
   };
-  const line = !many && o.type === 'shape' && (o.shape === 'line' || o.shape === 'arrow'), edges: Edge[] = many ? [] : o.type === 'shape' && !line ? (isStroke(o.shape) && o.shape === 'underline' ? ['e', 'w'] : ['n', 'e', 's', 'w']) : o.type === 'text' ? ['e', 'w'] : [];
+  const line = !many && o.type === 'shape' && (o.shape === 'line' || o.shape === 'arrow'), edges: Edge[] = many || (o.type === 'shape' && o.shape === 'qr') ? [] : o.type === 'shape' && !line ? (isStroke(o.shape) && o.shape === 'underline' ? ['e', 'w'] : ['n', 'e', 's', 'w']) : o.type === 'text' ? ['e', 'w'] : [];
   return (
     <div ref={ref} className={cx('select-box', line && 'line', many && 'many')} hidden>
       {line ? ([-1, 1] as const).map((s) => <i key={s} className={s < 0 ? 'p0' : 'p1'} onPointerDown={point(s)} />) : <>

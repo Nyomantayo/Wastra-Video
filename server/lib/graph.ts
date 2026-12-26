@@ -3,12 +3,14 @@
  * Setiap lapisan klip menghasilkan aliran yuv420p seukuran kanvas, fps tetap, mulai dari waktu 0.
  */
 import { existsSync } from 'node:fs';
+import { loadImage } from '@napi-rs/canvas';
 import { toningOf, type Toning } from '../../shared/color.ts';
-import { BLENDS, Clip, Grade, TRANSITIONS, type ChromaKey, type Fx, type Matte, type Media, type Project } from '../../shared/project.ts';
+import { BLENDS, Clip, Grade, TRANSITIONS, type ChromaKey, type Fx, type ImageOverlay, type Matte, type Media, type Project } from '../../shared/project.ts';
 import { matteRamp } from '../../shared/matte.ts';
 import { cameraAt, projectionRadius, steadyAt, viewRotation } from '../../shared/camera.ts';
 import { anchorAt, anchorPoint, censorBlock, censorsFor, clipBox, flatLook } from '../../shared/layers.ts';
 import { maskBlock } from '../../shared/mask.ts';
+import { liveOf } from '../../shared/route.ts';
 import { clipDuration, frontAt, fronts, layoutClips, overlayState, projectDuration, sourceAt } from '../../shared/timeline.ts';
 import { DEG, IDENTITY } from '../../shared/math.ts';
 import { onFrames } from '../../shared/sound.ts';
@@ -17,7 +19,8 @@ import { imageTable, tonePlain, toneRow, toneTables, type ToneSetup } from './gr
 import { findMedia } from './store.ts';
 import { matteFile, mediaFile, motionOf, techOf } from './mediadata.ts';
 import { NEUTRAL_SEAM, PARAM_FRAME_FLOATS, PARAM_W, writeParams, writeRow, type FrameParams, type StaticParams } from './params.ts';
-import { captionStrip, coverImage, gradientImage, imageSprite, maskImage, maskSprite, scriptFile, shadowImage, shapeSprite, textSprite, type Sprite, type Stream } from './raster.ts';
+import { animSheet, openSheet, pictureOf, tintedSheet } from './anim.ts';
+import { animSprite, captionStrip, coverImage, gradientImage, imageSprite, maskImage, maskSprite, scriptFile, shadowImage, shapeSprite, textSprite, type Span, type Sprite, type Stream } from './raster.ts';
 import { UserError } from './errors.ts';
 import { gpu, openclArgs } from './gpu.ts';
 import { PREMULTIPLY, rawPictures } from './ffmpeg.ts';
@@ -162,7 +165,7 @@ export class Graph {
     const whole = o.matte ? `tpad=start=${Math.max(0, Math.round(o.matte.from * srcFps) - f0)}:stop=-1:start_mode=add:stop_mode=add:color=white,` : '';
     const count = media.kind === 'insv', steady = count ? '' : `${tech.deinterlace ? `${tech.deinterlace},` : ''}fps=${rational(srcFps).join('/')}:round=near:start_time=0,${whole}trim=end_frame=${Math.ceil(Math.max(0.5, need) * srcFps)},${tech.shape ? `${tech.shape},` : ''}`;
     const skip = o.matte ? f0 - Math.round(o.matte.from * srcFps) : f0, seek = skip <= 0 ? [] : count ? ['-ss', ((f0 - 0.5) / srcFps).toFixed(6)] : ['-noaccurate_seek', '-ss', (skip / srcFps).toFixed(6)];
-    const source = o.matte ? matteFile(media.id, o.matte.file) : draft ? mediaFile(media.id, 'proxy.mp4') : media.path;
+    const source = o.matte ? matteFile(media.id, o.matte.file) : draft ? mediaFile(media.id, 'proxy.mp4') : pictureOf(media);
     const streams: string[][] = o.shifts.map(() => []);
     if (still) {
       const big = Math.max(media.width, media.height), near = Math.min(1, ...clip.camera.map((c) => c.fov / 100)), k = Math.min(1, pano || media.is360 ? 1 : (2 * Math.max(bw / crop[0], bh / crop[1])) / near / big, 8192 / big);
@@ -409,7 +412,7 @@ export class Graph {
   private async backgroundImage(id: string): Promise<string> {
     const m = findMedia(id);
     if (!m || m.kind !== 'image') throw new UserError('Gambar background tidak ditemukan di media');
-    return coverImage(m.path, this.width, this.height);
+    return coverImage(pictureOf(m), this.width, this.height);
   }
 
   private async backdrop(bg: Project['canvas']['background']): Promise<string> {
@@ -423,7 +426,7 @@ export class Graph {
   blank(project: Pick<Project, 'canvas'>): Promise<string> { return this.backdrop(project.canvas.background); }
 
   /** Teks, bentuk, gambar, video kecil, dan teks otomatis di atas video. `t0` = waktu timeline frame pertama potongan ini. */
-  async overlays(base: string, project: Pick<Project, 'overlays' | 'captions' | 'clips'> & Partial<Pick<Project, 'audio' | 'master'>>, t0: number, opt: LayerOptions): Promise<string> {
+  async overlays(base: string, project: Pick<Project, 'overlays' | 'captions' | 'clips'> & Partial<Pick<Project, 'audio' | 'master' | 'routes'>>, t0: number, opt: LayerOptions): Promise<string> {
     const t1 = t0 + this.count / this.fps, pano = opt.mode === '360', layout = onFrames(layoutClips(project.clips), this.fps), front = fronts(project.clips), total = projectDuration({ audio: [], ...project });
     // Pada hasil 360, lapisan berada di layar selebar 100 derajat tepat di depan penonton.
     const vw = pano ? even(this.width * (PANO_SCREEN / 360) * 1.25) : this.width, vh = pano ? even((vw * 9) / 16) : this.height, view = { pano, vw, vh, t0 };
@@ -461,12 +464,12 @@ export class Graph {
         }
       } else {
         const k = Math.min(top, 6000 / vw), span = { local, fps: this.fps, count: this.count }, put = (s: Sprite, kernel = 'compose_sprite', extra: Partial<Part> = {}) => parts.push({ kernel, x: s.x / k, y: s.y / k, width: s.width / k, height: s.height / k, inputs: kernel === 'compose_spot' ? [this.mask(s.file)] : this.sprite(['-i', s.file], mix, s, o.type === 'image' ? imageTable(o) : null), ...extra });
-        if (o.type === 'text') put(await textSprite(o, vw * k, vh * k, span));
-        else if (o.type === 'image') put(await imageSprite(o, this.imagePath(o.mediaId), vw * k, vh * k));
+        if (o.type === 'text') put(await textSprite(o, vw * k, vh * k, span, liveOf(project, o, findMedia)));
+        else if (o.type === 'image') put(await this.imageLayer(o, vw * k, vh * k, span));
         else if (o.shape === 'spotlight') {
           put(await shapeSprite(o, vw * k, vh * k, total, span, 'hole'), 'compose_spot', { out: o.fillOpacity, color: tint(o.fill ?? '#000000') });
           if (o.stroke && o.strokeWidth > 0) put(await shapeSprite(o, vw * k, vh * k, total, span, 'edge'));
-        } else put(await shapeSprite(o, vw * k, vh * k, total, span));
+        } else put(await shapeSprite(o, vw * k, vh * k, total, span, 'all', liveOf(project, o, findMedia)));
       }
       for (const p of parts) cur = this.layer(cur, p.kernel, p.inputs, (t) => {
         const s = overlayState(o, t), k = s.scale, kx = k * s.sx, ky = k * s.sy;
@@ -555,10 +558,12 @@ export class Graph {
     this.add(`[${base}]${inputs.map((l) => `[${l}]`).join('')}[par${this.rows.length - 1}]program_opencl=source=server/kernel/compose.cl:kernel=${kernel}:inputs=${inputs.length + 2}:size=${this.width}x${this.height}[${o}]`);
     return o;
   }
-  private imagePath(id: string): string {
-    const m = findMedia(id);
-    if (!m) throw new UserError(`Gambar overlay "${id}" tidak ditemukan`);
-    return m.path;
+  private async imageLayer(o: ImageOverlay, w: number, h: number, span: Span): Promise<Sprite> {
+    const m = findMedia(o.mediaId), a = m?.anim;
+    if (!m) throw new UserError(`Gambar overlay "${o.mediaId}" tidak ditemukan`);
+    if (!a) return imageSprite(o, pictureOf(m), w, h);
+    const table = imageTable(o);
+    return animSprite(o, a, async (n) => (table ? loadImage(await tintedSheet(animSheet(m.id, n), table)) : openSheet(m.id, n)), w, h, span);
   }
 
   /** Satu frame sebagai JPEG. Berkas JPEG selalu memakai matriks warna BT.601 penuh; tanpa konversi ini merahnya menggelap. */

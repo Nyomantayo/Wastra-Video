@@ -18,7 +18,7 @@ const FRAMES = [
 /** Pilihan latar: dipakai untuk latar seluruh video dan untuk latar pengganti di belakang orang. */
 export function BackgroundFields({ bg, put }: { bg: Background; put: (b: Background, final?: boolean) => void }) {
   const media = useApp((s) => s.media);
-  const images = media.filter((m) => m.kind === 'image' && m.status === 'ready');
+  const images = media.filter((m) => m.kind === 'image' && m.status === 'ready' && !m.hidden);
   const pick = (type: Background['type']) => {
     if (type === bg.type) return;
     if (type === 'color') put({ type, color: '#101314' });

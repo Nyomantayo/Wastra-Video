@@ -18,12 +18,16 @@ import type { Recording } from '../shared/rekam.ts';
 import { slowFactor } from '../shared/derive.ts';
 import { heardRange } from '../shared/sound.ts';
 import { speedKeys, SPEED_PRESETS, type SpeedPresetId } from '../shared/speed.ts';
-import { clipsAt, layoutClips, pointAt, projectDuration, sourceAt, toSourceTime, toTimelineTime, type PlacedClip } from '../shared/timeline.ts';
+import { clipDuration, clipsAt, layoutClips, pointAt, projectDuration, sourceAt, toSourceTime, toTimelineTime, type PlacedClip } from '../shared/timeline.ts';
 import { BUILTIN_FONTS } from '../shared/fonts.ts';
 import { PAUSE, planCuts, wordsOnTimeline, type MediaSpeech, type Scene } from '../shared/speech.ts';
 import { roomToFollow, thin, typicalSize } from '../web/src/features/smart/path.ts';
 import { beatsOnTimeline, snapCuts } from '../web/src/features/sound/beats.ts';
 import { palette, recolor } from '../shared/groups.ts';
+import { animSeconds } from '../shared/anim.ts';
+import { CONTOH, type OwnBrief } from '../shared/contoh.ts';
+import { coverOf, ROUTE_PARTS, routeKm, routeOverlays, spansOf, type RoutePart } from '../shared/route.ts';
+import { QR_KINDS, QR_MIN, QR_QUIET, qrOf, qrText, type QrKind } from '../shared/qr.ts';
 import { builtinTemplates, placeTemplate, type Template } from '../shared/templates.ts';
 import { GUIDE, INSTRUCTIONS, scenarioPrompt } from './mcp/guide.ts';
 import {
@@ -280,12 +284,13 @@ export function createMcpServer(baseUrl: string): McpServer {
     title: 'Lihat isi editor', kind: 'look', input: {},
     description: 'Start here. Lists projects, imported media with their ids, footage files on disk that are not imported yet, voices for voice over, and running jobs.',
   }, async () => {
-    const [health, projects, media, library, voices, jobs, sfx, luts] = await Promise.all([
+    const [health, projects, media, library, voices, jobs, sfx, luts, kits] = await Promise.all([
       api.json<{ gpu?: { name?: string; opencl?: boolean }; disk?: { freeBytes: number } }>('GET', '/api/health'), api.json<{ id: string; name: string; duration: number; clips: number; width: number; height: number; updatedAt: string }[]>('GET', '/api/projects'),
       allMedia(), api.json<LibraryFile[]>('GET', '/api/library'), api.json<Voices>('GET', '/api/tts/voices'), api.json<Job[]>('GET', '/api/jobs'), api.json<Sfx[]>('GET', '/api/sfx').catch(() => []), api.json<{ luts: string[] }>('GET', '/api/luts').then((r) => r.luts, () => []),
+      api.json<{ mine: OwnBrief[] }>('GET', '/api/examples').then((r) => r.mine, () => []),
     ]);
-    const list = [...media.values()], shown = list.filter((m) => !m.transcript), spoken = list.length - shown.length, fresh = library.filter((f) => !f.mediaId), active = jobs.filter((j) => !finished(j));
-    const line = (m: Media) => `- ${m.id} ${m.name}: ${m.is360 ? '360 video' : m.kind}${m.kind === 'image' ? '' : ` ${r2(m.duration)} s`}${m.kind === 'audio' ? '' : ` ${m.width}x${m.height}`}${m.camera ? `, ${m.camera}` : ''}${m.kind !== 'audio' && m.kind !== 'image' ? `, ${m.hasAudio ? 'with' : 'no'} sound` : ''}${m.is360 ? `, ${m.hasMotion ? 'stabilised by gyro' : 'no gyro data (stabilization has no effect)'}` : ''}${m.status === 'ready' ? '' : ` [${m.status} ${Math.round(m.progress * 100)}%${m.error ? `: ${m.error}` : ''}]`}`;
+    const list = [...media.values()], shown = list.filter((m) => !m.transcript && !m.hidden), spoken = list.filter((m) => m.transcript).length, fresh = library.filter((f) => !f.mediaId), active = jobs.filter((j) => !finished(j));
+    const line = (m: Media) => `- ${m.id} ${m.name}: ${m.is360 ? '360 video' : m.anim ? `moving image, ${r2(animSeconds(m.anim))} s per round` : m.kind}${m.kind === 'image' ? '' : ` ${r2(m.duration)} s`}${m.kind === 'audio' ? '' : ` ${m.width}x${m.height}`}${m.camera ? `, ${m.camera}` : ''}${m.kind !== 'audio' && m.kind !== 'image' ? `, ${m.hasAudio ? 'with' : 'no'} sound` : ''}${m.is360 ? `, ${m.hasMotion ? 'stabilised by gyro' : 'no gyro data (stabilization has no effect)'}` : ''}${m.status === 'ready' ? '' : ` [${m.status} ${Math.round(m.progress * 100)}%${m.error ? `: ${m.error}` : ''}]`}`;
     return say([
       `Editor ready. ${health.disk ? `${mb(health.disk.freeBytes)} disk free.` : ''}`,
       `\nPROJECTS\n${projects.map((p) => `- ${p.id} "${p.name}" ${clock(p.duration)}, ${p.clips} scenes, ${p.width}x${p.height}, edited ${p.updatedAt}`).join('\n') || '(none: use create_project)'}`,
@@ -294,6 +299,7 @@ export function createMcpServer(baseUrl: string): McpServer {
       `\nVOICES\n${voices.ready ? voices.voices.map((v, i) => `- ${v.id} ${v.label} ${v.lang}${v.paid === undefined ? '' : `, monetised videos: ${v.paid === null ? 'licence unknown' : v.paid ? 'allowed' : 'NOT allowed'}`}${i ? '' : ' (default)'}`).join('\n') : `not installed: ${voices.hint}`}`,
       sfx.length ? `\nSOUND EFFECTS (add_audio with sfx)\n${sfx.map((x) => `${x.id} (${x.name}, ${r2(x.duration)} s)`).join(', ')}` : '',
       luts.length ? `\nCOLOUR LUTS (scene color.lut.name)\n${luts.join(', ')}` : '',
+      kits.length ? `\nEXAMPLES SAVED BY THE USER (create_project with example)\n${kits.map((k) => `- ${k.id} "${k.name}" ${k.sections.length} parts, ${clock(k.duration)}, ${k.width}x${k.height}`).join('\n')}` : '',
       active.length ? `\nJOBS\n${active.map((j) => `- ${jobLine(j)}`).join('\n')}` : '',
     ].filter(Boolean).join('\n'), {
       projects: projects.map((p) => ({ id: p.id, name: p.name, duration: r2(p.duration), scenes: p.clips, width: p.width, height: p.height })),
@@ -449,15 +455,19 @@ export function createMcpServer(baseUrl: string): McpServer {
 
   tool('create_project', {
     title: 'Buat proyek', kind: 'add',
-    input: { name: z.string().min(1).max(200), preset: z.enum(presets).optional().describe('landscape-1080 YouTube (default), landscape-4k, portrait-1080 Reels/TikTok/Shorts, square-1080, portrait-45 Instagram feed'), copy_of: projectId.optional().describe('duplicate this project instead, e.g. to try another version safely') },
-    description: 'Make a new empty project, or a copy of an existing one. Then fill it with build_scenario. Canvas size, fps and background can be changed later with update_project.',
+    input: { name: z.string().min(1).max(200), preset: z.enum(presets).optional().describe('landscape-1080 YouTube (default), landscape-4k, portrait-1080 Reels/TikTok/Shorts, square-1080, portrait-45 Instagram feed'), copy_of: projectId.optional().describe('duplicate this project instead, e.g. to try another version safely'),
+      example: z.string().optional().describe(`start from a ready-made skeleton whose parts wait for footage: ${CONTOH.map((t) => `${t.id} (${t.fields.map((f) => f.id).join(', ')})`).join('; ')}. The names in brackets go into fields. The id of an example the user saved (kit_...) also works`),
+      fields: z.record(z.string().max(40), z.string().max(120)).optional().describe('example only: texts filled into its titles, e.g. {"nama":"Desa Wisata Sukamaju"}. A missing one shows a sample text'),
+      output: z.enum(['flat', '360']).optional().describe('example only: 360 = viewers look around by themselves') },
+    description: 'Make a new empty project, a copy of an existing one, or one from an example. Fill an empty one with build_scenario; fill the parts of an example with update_scene media_id (get_project shows what each part is waiting for). Canvas size, fps and background can be changed later with update_project.',
   }, async (a) => {
     let v: ProjectView;
     if (a.copy_of) {
       v = await api.json<ProjectView>('POST', `/api/projects/${encodeURIComponent(a.copy_of)}/duplicate`);
       const size = a.preset && CANVAS_PRESETS[a.preset];
       v = await api.json<ProjectView>('POST', `/api/projects/${v.project.id}/ops`, { origin: ORIGIN, ops: [{ op: 'project.update', name: a.name, ...(size ? { canvas: { width: size.width, height: size.height } } : {}) }] });
-    } else v = await api.json<ProjectView>('POST', '/api/projects', { name: a.name, preset: a.preset });
+    } else if (a.example) v = await api.json<ProjectView>('POST', `/api/examples/${encodeURIComponent(a.example)}/start`, { name: a.name, goal: a.output === '360' ? '360' : a.preset, values: a.fields ?? {} });
+    else v = await api.json<ProjectView>('POST', '/api/projects', { name: a.name, preset: a.preset });
     const d = describe(v.project, await allMedia());
     return say(d.text, d.data);
   });
@@ -535,10 +545,17 @@ export function createMcpServer(baseUrl: string): McpServer {
 
   tool('update_scene', {
     title: 'Ubah scene', kind: 'change',
-    input: { project_id: projectId, scene_id: sceneId, name: z.string().max(200).optional(), note: z.string().max(2000).optional(), in: sec.optional().describe('new source start'), out: sec.optional().describe('new source end'), transition: TransitionIn.optional(), zoom: ZoomSpec.optional(), speedPreset: z.enum(Object.keys(SPEED_PRESETS) as [SpeedPresetId, ...SpeedPresetId[]]).optional().describe('ready-made speed ramp over the whole scene: hero = rush, slow at the key moment, rush; bullet = sudden very slow middle; montage = fast and slow in turns; jump, flashIn, flashOut, slowMid, slowEnd. Instead of speed or speedCurve'), ...sceneLook, footage: z.enum(['normal', ...Object.keys(LOGS)] as [string, ...string[]]).optional().describe('how the camera recorded it: flat, pale log footage needs its profile so the colours become normal. Applies to EVERY scene from the same file; usually detected at import'), ripple },
-    description: 'Change one scene: trim (in/out in source seconds), name, speed or speed ramp, sound (volume, volume points, cleanup, presets, J/L cut), colour, effects, transition, framing, and the zoom of normal video and photos. Only the fields you give change. For the camera direction of 360 footage use set_camera; for order, splitting or removing use arrange_scene.',
+    input: { project_id: projectId, scene_id: sceneId, media_id: mediaId.optional().describe('put this footage into the scene instead; length, transition, colours and texts stay. Fills the empty parts of an example. Use alone or with in/out'), name: z.string().max(200).optional(), note: z.string().max(2000).optional(), in: sec.optional().describe('new source start'), out: sec.optional().describe('new source end'), transition: TransitionIn.optional(), zoom: ZoomSpec.optional(), speedPreset: z.enum(Object.keys(SPEED_PRESETS) as [SpeedPresetId, ...SpeedPresetId[]]).optional().describe('ready-made speed ramp over the whole scene: hero = rush, slow at the key moment, rush; bullet = sudden very slow middle; montage = fast and slow in turns; jump, flashIn, flashOut, slowMid, slowEnd. Instead of speed or speedCurve'), ...sceneLook, footage: z.enum(['normal', ...Object.keys(LOGS)] as [string, ...string[]]).optional().describe('how the camera recorded it: flat, pale log footage needs its profile so the colours become normal. Applies to EVERY scene from the same file; usually detected at import'), ripple },
+    description: 'Change one scene: its footage, trim (in/out in source seconds), name, speed or speed ramp, sound (volume, volume points, cleanup, presets, J/L cut), colour, effects, transition, framing, and the zoom of normal video and photos. Only the fields you give change. For the camera direction of 360 footage use set_camera; for order, splitting or removing use arrange_scene.',
   }, async (a) => {
-    const { project: p, media } = await load(a.project_id), s = findScene(p, a.scene_id), { project_id: _p, scene_id: _s, ripple: rip, filter, grade, color, zoom, speedPreset, footage, sound_preset, ...patch } = a, sound = withPreset(sound_preset, s.clip.audioFx.pan), m = await getMedia(s.clip.mediaId, media), mid = clamp((s.clip.in + s.clip.out) / 2, a.in ?? 0, a.out ?? Infinity);
+    if (a.media_id) {
+      const { project: p, media } = await load(a.project_id), s = findScene(p, a.scene_id), m = await getMedia(a.media_id, media), extra = Object.entries(a).filter(([k, v]) => v !== undefined && !['project_id', 'scene_id', 'media_id', 'in', 'out', 'ripple'].includes(k)).map(([k]) => k);
+      if (extra.length) throw new ToolError(`Change the footage first, then call update_scene again for ${extra.join(', ')}.`);
+      if (a.out !== undefined && a.out <= (a.in ?? 0)) throw new ToolError('out must be later than in.');
+      const pace = (s.clip.out - s.clip.in) / clipDuration(s.clip), seconds = a.out === undefined ? undefined : (a.out - (a.in ?? 0)) / pace;
+      return (await commit(p, media, [{ op: 'clip.replace', id: s.clip.id, mediaId: m.id, ...(a.in !== undefined || a.out !== undefined ? { in: a.in ?? 0 } : {}), ...(seconds ? { seconds } : {}), ripple: a.ripple }], { note: `Scene ${s.index + 1} now shows ${m.name}.${m.is360 ? ' Aim it with set_camera.' : ''}` })).result;
+    }
+    const { project: p, media } = await load(a.project_id), s = findScene(p, a.scene_id), { project_id: _p, scene_id: _s, media_id: _m, ripple: rip, filter, grade, color, zoom, speedPreset, footage, sound_preset, ...patch } = a, sound = withPreset(sound_preset, s.clip.audioFx.pan), m = await getMedia(s.clip.mediaId, media), mid = clamp((s.clip.in + s.clip.out) / 2, a.in ?? 0, a.out ?? Infinity);
     if (m.is360 && (a.steady || a.optics)) throw new ToolError(`Scene ${s.index + 1} is 360 footage: use stabilization (lock, follow) instead of steady, and set_camera (lens) instead of optics.`);
     if (speedPreset) { if (m.kind === 'image') throw new ToolError('A photo has no speed.'); if (a.speed !== undefined || a.speedCurve) throw new ToolError('Give speedPreset, speed or speedCurve, not several of them.'); a.speedCurve = patch.speedCurve = speedKeys({ in: a.in ?? s.clip.in, out: Math.min(a.out ?? s.clip.out, m.duration || Infinity) }, SPEED_PRESETS[speedPreset].points); }
     const change = { ...defined(patch), ...(sound ? { audioFx: sound.audioFx, audioEnhance: a.audioEnhance ?? sound.enhance } : {}), ...(a.speed !== undefined && !a.speedCurve ? { speedCurve: [] } : {}), ...(await gradeFor({ filter, grade, color }, m, mid, cameraAt(s.clip.camera, mid))) };
@@ -642,16 +659,46 @@ export function createMcpServer(baseUrl: string): McpServer {
   tool('add_image', {
     title: 'Tempel gambar', kind: 'add',
     input: {
-      project_id: projectId, media_id: mediaId, ...place, duration: z.number().min(0.1).max(36000).optional().describe('default: until the scene ends; with `start`: until the video ends'),
+      project_id: projectId, media_id: mediaId.optional().describe('the picture; leave out when you give qr or route'),
+      qr: z.strictObject({ kind: z.enum(Object.keys(QR_KINDS) as [QrKind, ...QrKind[]]).describe('link, wa = WhatsApp chat, wifi, lokasi = map, telepon = phone call, teks = plain text'), main: z.string().min(1).max(600).describe('the link, phone number (0812... is fine), wifi name, "lat, lng" or place name, or the text'), extra: z.string().max(300).default('').describe('wa: message already typed for the sender; wifi: password') }).optional().describe('make a QR code instead of using a picture. Width counts from the short side of the video and is enlarged when viewers could not scan it. Show it 5 seconds or longer and also put the link in the video description: people watching on a phone cannot scan their own screen'),
+      route: z.strictObject({
+        path: z.string().optional().describe('GPX or KML file on this computer'), route_id: z.string().optional().describe('a route already in the project, from get_project'), media_id: z.string().optional().describe('360 recording that stored GPS itself'),
+        show: z.array(z.enum(Object.keys(ROUTE_PARTS) as [RoutePart, ...RoutePart[]])).min(1).default(['map', 'kecepatan', 'jarak']).describe('map, profile = elevation profile, kecepatan = speed, tinggi = elevation, jarak = distance so far, naik = metres climbed, jam = time of day, tempat = last place passed'),
+        by: z.enum(['clock', 'even']).default('clock').describe('clock = position at the moment each scene was filmed; even = the whole route during `duration`, good for an intro'),
+        offset: z.number().min(-1e8).max(1e8).optional().describe('seconds added to the camera clock to match the GPS clock; leave out to match automatically'),
+        places: z.array(z.strictObject({ name: z.string().min(1).max(60), km: z.number().min(0) })).max(60).optional().describe('place names along the route; replaces the ones from the file'),
+      }).optional().describe('instead of media_id: a travel map drawn from a GPS track, with live numbers. No internet map is used. x, y, width and the other look fields do not apply; adjust the parts with update_item'),
+      ...place, duration: z.number().min(0.1).max(36000).optional().describe('default: until the scene ends; with `start`: until the video ends'),
       x: z.number().min(-0.5).max(1.5).default(0.5).describe('centre, fraction of width'), y: z.number().min(-0.5).max(1.5).default(0.5), width: z.number().min(0.02).max(2).default(0.3).describe('fraction of canvas width'),
       opacity: z.number().min(0).max(1).default(1), radius: z.number().min(0).max(0.5).default(0), rotation: z.number().min(-360).max(360).default(0), animIn: z.enum(OVERLAY_ANIMS).default('fade'), animOut: z.enum(OVERLAY_ANIMS).default('fade'), pin: pinTo, ...motionInput,
+      speed: z.number().min(0.1).max(8).default(1).describe('moving images only (GIF, animated WebP, APNG)'), repeat: z.boolean().default(true).describe('moving images only: false = play once and stay on the last picture'),
     },
-    description: 'Lay a photo, logo or watermark over the video. To show a photo full screen as its own scene, use it as a scene in build_scenario instead.',
+    description: 'Lay a photo, logo, watermark, QR code, GPS route map or moving image (GIF, animated WebP, APNG) over the video. Ready-made stickers (new, price, opening hours, parking, wifi, ...) are designs of add_text: stiker-*. To show a photo full screen as its own scene, use it as a scene in build_scenario instead.',
   }, async (a) => {
-    const { project: p, media } = await load(a.project_id), at = placeAt(p, a), m = await getMedia(a.media_id, media);
+    if ([a.media_id, a.qr, a.route].filter(Boolean).length !== 1) throw new ToolError('Give one of media_id, qr or route.');
+    if (a.route) {
+      const q = a.route, from = [q.path, q.route_id, q.media_id].filter(Boolean).length, to = `/api/projects/${encodeURIComponent(a.project_id)}/route`;
+      if (from !== 1) throw new ToolError('route needs one of path, route_id or media_id.');
+      const id = q.route_id ?? (await api.json<{ id: string }>('POST', q.path ? to : `${to}/from/${encodeURIComponent(q.media_id!)}`, { path: q.path })).id;
+      const { project: p, media } = await load(a.project_id), r = p.routes.find((x) => x.id === id);
+      if (!r) throw new ToolError(`Route ${id} is not in this project. get_project lists them.`);
+      const at = a.scene_id !== undefined || a.start !== undefined ? placeAt(p, a) : { start: 0, scene: null }, end = at.scene?.end ?? projectDuration(p), duration = a.duration ?? (q.by === 'even' ? Math.min(8, Math.max(1, r2(end - at.start))) : Math.max(1, r2(end - at.start)));
+      const look = r.points[0]![3] === null ? ['profile', 'tinggi', 'naik'] : [], none = [...look, ...(r.start === null ? ['kecepatan', 'jam'] : [])], show = q.show.filter((x) => !none.includes(x)), overlays = routeOverlays(p.canvas, { id, by: q.by }, show, { start: at.start, duration, group: newId('grp') }).map((o) => ({ ...o, id: newId('ovl') }));
+      if (!overlays.length) throw new ToolError(`This track has no data for ${q.show.join(', ')}.`);
+      const patch = { ...(q.offset !== undefined && { offset: q.offset }), ...(q.places && { places: q.places }) }, now = { ...r, ...patch }, cover = coverOf(now, spansOf(p.clips, (m) => media.get(m)));
+      const clock = q.by === 'even' ? '' : cover === null ? ' There is no clock to match (the track or the footage has no time), so the dot moves evenly.' : ` ${Math.round(cover * 100)}% of the footage falls inside the track, clock offset ${now.offset} s.${cover < 0.9 ? ' Check the offset with check_frames and correct it with route.update.' : ''}`;
+      return (await commit(p, media, [...(Object.keys(patch).length ? [{ op: 'route.update' as const, id, patch }] : []), ...overlays.map((overlay) => ({ op: 'overlay.add' as const, overlay }))], { note: `Route ${id} "${r.name}", ${r2(routeKm(r))} km: added ${show.join(', ')} (${overlays.map((o) => o.id).join(', ')}).${none.length && show.length < q.show.length ? ` Left out, not recorded in this track: ${q.show.filter((x) => none.includes(x)).join(', ')}.` : ''}${clock}` })).result;
+    }
+    if (a.qr) {
+      const { project: p, media } = await load(a.project_id), at = placeAt(p, a), code = qrText(a.qr), id = newId('ovl');
+      if (!code) throw new ToolError('That number is too short for a QR code.');
+      const width = Math.max(a.width, Math.ceil((QR_MIN * (qrOf(code).size + QR_QUIET * 2) * 100) / 1080) / 100), length = a.duration ?? Math.max(5, r2((at.scene?.end ?? projectDuration(p)) - at.start));
+      return (await commit(p, media, [{ op: 'overlay.add', overlay: { type: 'shape', shape: 'qr', id, code, start: at.start, duration: length, x: a.x, y: a.y, width, height: width, fill: '#14171a', motifColor: '#ffffff', radius: 0.05, shadow: true, opacity: a.opacity, rotation: a.rotation, animIn: a.animIn, animOut: a.animOut, ...motionKeys({ x: a.x, y: a.y, opacity: a.opacity, rotation: a.rotation }, length, { motion: a.motion, keys: a.keys }), ...pinned(at, a.pin, media) } }], { note: `QR code added: ${id}, content ${code}` })).result;
+    }
+    const { project: p, media } = await load(a.project_id), at = placeAt(p, a), m = await getMedia(a.media_id!, media);
     if (m.kind !== 'image') throw new ToolError(`${m.name} is ${m.kind}, not an image.`);
-    const { project_id: _p, media_id, scene_id: _s, offset: _o, start: _t, duration, pin: to, motion, keys, ...look } = a, id = newId('ovl'), length = duration ?? Math.max(0.5, r2((at.scene?.end ?? projectDuration(p)) - at.start));
-    return (await commit(p, media, [{ op: 'overlay.add', overlay: { type: 'image', id, mediaId: media_id, start: at.start, duration: length, ...look, ...motionKeys(look, length, { motion, keys }), ...pinned(at, to, media) } }], { note: `Image added: ${id}.` })).result;
+    const { project_id: _p, media_id: _m, qr: _q, route: _r, scene_id: _s, offset: _o, start: _t, duration, pin: to, motion, keys, ...look } = a, id = newId('ovl'), length = duration ?? Math.max(0.5, r2((at.scene?.end ?? projectDuration(p)) - at.start));
+    return (await commit(p, media, [{ op: 'overlay.add', overlay: { type: 'image', id, mediaId: m.id, start: at.start, duration: length, ...look, ...motionKeys(look, length, { motion, keys }), ...pinned(at, to, media) } }], { note: `Image added: ${id}.` })).result;
   });
 
   tool('add_audio', {
@@ -707,14 +754,14 @@ export function createMcpServer(baseUrl: string): McpServer {
     animIn: z.enum(OVERLAY_ANIMS), animOut: z.enum(OVERLAY_ANIMS), font: z.string().max(100).describe('see add_text'), size: z.number().min(0.01).max(0.5), bold: z.boolean(), italic: z.boolean(), color: z.string(), align: z.enum(['left', 'center', 'right']), maxWidth: z.number().min(0.1).max(1),
     boxColor: z.string().nullable(), boxOpacity: z.number().min(0).max(1), outline: z.string().nullable(), shadow: z.boolean(), width: z.number().min(0.02).max(2), radius: z.number().min(0).max(0.5), softness: z.number().min(0).max(1).describe('small video: edges fade inward, 0 = crisp, 1 = from the centre'),
     in: sec, volume: z.number().min(0).max(3), fadeIn: z.number().min(0).max(30), fadeOut: z.number().min(0).max(30), loop: z.boolean(), enhance: z.enum(AUDIO_ENHANCE), volumeKeys: VolumeKeys, sound_preset: soundPreset.describe(PRESET_HELP), crossfade: z.boolean().describe('music: fade over from the previous song while both overlap'),
-    rotation: z.number().min(-360).max(360), pin: pin.nullable().describe('new direction in the 360 world, null = back to a fixed place on the screen'), speed: z.number().min(0.1).max(16), aspect: z.number().min(0.2).max(5),
+    rotation: z.number().min(-360).max(360), pin: pin.nullable().describe('new direction in the 360 world, null = back to a fixed place on the screen'), speed: z.number().min(0.1).max(16), repeat: z.boolean().describe('moving image: false = play once'), height: z.number().min(0.002).max(8).describe('shapes only, fraction of the short side'), aspect: z.number().min(0.2).max(5),
     border: z.strictObject({ color: z.string(), width: z.number().min(0).max(0.1) }).nullable(), camera: PlainCamera.describe('small video from 360 footage; fields as in set_camera'), green_screen: greenScreen, ...bare(motionInput),
     layer: z.enum(['front', 'back', 'up', 'down']).describe('which covers which when they overlap: front = above every other text, image and small video, up = one step'),
   }).partial();
   const ALL = ['start', 'duration', 'x', 'y', 'opacity', 'rotation', 'animIn', 'animOut', 'pin', 'motion', 'keys', 'layer'];
   const FIELDS = {
     text: ['text', ...ALL, 'font', 'size', 'bold', 'italic', 'color', 'align', 'maxWidth', 'boxColor', 'boxOpacity', 'outline', 'shadow'],
-    shape: [...ALL, 'width', 'height', 'radius'], image: ['mediaId', ...ALL, 'width', 'radius'], video: ['mediaId', ...ALL, 'width', 'radius', 'softness', 'aspect', 'border', 'in', 'speed', 'volume', 'volumeKeys', 'sound_preset', 'camera', 'green_screen'], audio: ['name', 'start', 'duration', 'in', 'volume', 'volumeKeys', 'fadeIn', 'fadeOut', 'loop', 'enhance', 'sound_preset', 'crossfade'],
+    shape: [...ALL, 'width', 'height', 'radius'], image: ['mediaId', ...ALL, 'width', 'radius', 'speed', 'repeat'], video: ['mediaId', ...ALL, 'width', 'radius', 'softness', 'aspect', 'border', 'in', 'speed', 'volume', 'volumeKeys', 'sound_preset', 'camera', 'green_screen'], audio: ['name', 'start', 'duration', 'in', 'volume', 'volumeKeys', 'fadeIn', 'fadeOut', 'loop', 'enhance', 'sound_preset', 'crossfade'],
   };
   tool('update_item', {
     title: 'Ubah teks/gambar/audio', kind: 'change', input: { project_id: projectId, item_id: z.string().min(1).describe('ovl_... or aud_... id from get_project'), changes: itemChanges.describe('only the fields to change') },

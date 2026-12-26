@@ -4,6 +4,7 @@ import { poseNow, putPose } from '../../lib/overlay-keys.ts';
 import { useUi } from '../../state/ui.ts';
 import { FontPicker } from '../../ui/FontPicker.tsx';
 import { ColorField, IconButton, Section, Segmented, Slider, Switch, TextField } from '../../ui/kit.tsx';
+import { RouteSection, RouteTokens } from '../rute/RouteInspector.tsx';
 import type { SetOverlay } from './fields.ts';
 
 const NONE: string[] = [];
@@ -19,7 +20,9 @@ export function TextFields({ o, set }: { o: TextOverlay; set: SetOverlay }) {
       <div style={{ padding: '0 12px 14px' }}>
         <TextField label="Isi teks" multiline rows={3} max={2000} focusKey={focusKey} value={o.text} onDraft={(text) => { if (text.trim()) set({ text }, false); }} onCommit={(text) => { if (text.trim()) set({ text }); }} />
         {(a || c) && <p className="hint" style={{ marginTop: 6 }}>{a ? 'Apit kata dengan *bintang* untuk menyorotnya. ' : ''}{c ? 'Tulis {n} di tempat angkanya.' : ''}</p>}
+        {o.route && <RouteTokens o={o} set={set} />}
       </div>
+      {o.route && <RouteSection o={o} set={set} />}
       <Section title="Huruf">
         <FontPicker value={o.font} onChange={(font) => { if (font) set({ font }); }} />
         <Segmented label="Perataan" value={o.align} onChange={(align) => set({ align })} options={[{ value: 'left', icon: AlignLeft, tip: 'Rata kiri' }, { value: 'center', icon: AlignCenter, tip: 'Rata tengah' }, { value: 'right', icon: AlignRight, tip: 'Rata kanan' }]} />

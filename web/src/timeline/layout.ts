@@ -16,8 +16,8 @@ export const MIN_ZOOM = 0.25, MAX_ZOOM = 420;
 export interface View { from: number; to: number }
 
 /** Petunjuk visual selama menggeser: garis magnet, posisi sisip, dan geseran sementara saat memotong awal klip. */
-export const useDragHints = create<{ snap: number | null; insert: number | null; shift: { index: number; seconds: number } | null; /** kotak pilih, piksel */ box: { x: number; y: number; w: number; h: number } | null; /** keterangan di dekat kursor selama menggeser */ note: { x: number; y: number; text: string } | null }>(() => ({ snap: null, insert: null, shift: null, box: null, note: null }));
-export const clearHints = () => useDragHints.setState({ snap: null, insert: null, shift: null, box: null, note: null });
+export const useDragHints = create<{ snap: number | null; insert: number | null; /** bagian kosong di bawah rekaman yang sedang ditarik */ over: string | null; shift: { index: number; seconds: number } | null; /** kotak pilih, piksel */ box: { x: number; y: number; w: number; h: number } | null; /** keterangan di dekat kursor selama menggeser */ note: { x: number; y: number; text: string } | null }>(() => ({ snap: null, insert: null, over: null, shift: null, box: null, note: null }));
+export const clearHints = () => useDragHints.setState({ snap: null, insert: null, over: null, shift: null, box: null, note: null });
 
 /** Titik tempat tepi bisa menempel: playhead, tepi klip dan item, penanda, ketukan, serta titik masuk dan keluar. */
 export function snapPoints(p: Project, skip: string | ReadonlySet<string>): number[] {

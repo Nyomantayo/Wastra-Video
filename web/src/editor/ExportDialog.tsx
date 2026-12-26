@@ -1,6 +1,7 @@
 import { CircleCheck, Download, FolderOpen, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { projectDuration } from '../../../shared/timeline.ts';
+import { withoutEmpty } from '../../../shared/slot.ts';
 import { player } from '../engine/player.ts';
 import { api } from '../lib/api.ts';
 import { bytes, clock } from '../lib/format.ts';
@@ -8,6 +9,7 @@ import { getMedia, putJob, useApp } from '../state/app.ts';
 import { useEditor } from '../state/editor.ts';
 import { setUi, toastError } from '../state/ui.ts';
 import { Dialog } from '../ui/Dialog.tsx';
+import { EmptyWarning } from '../features/contoh/Slots.tsx';
 import { More } from '../features/common/bits.tsx';
 import { Button, Options, Progress, Switch } from '../ui/kit.tsx';
 
@@ -20,7 +22,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const running = useApp((s) => s.jobs.find((j) => j.type === 'export' && j.projectId === project.id && (j.status === 'running' || j.status === 'queued')));
   const [mode, setMode] = useState<'flat' | '360'>(has360 ? project.output : 'flat'), [quality, setQuality] = useState<Quality>('high'), [part, setPart] = useState<'all' | 'marked'>('all'), [busy, setBusy] = useState(false), [jobId, setJobId] = useState<string | null>(null), [deep, setDeep] = useState(false);
   const job = useApp((s) => s.jobs.find((j) => j.id === (jobId ?? running?.id)));
-  const { width, height, fps } = project.canvas, whole = projectDuration(project), marked = project.range && project.range.from < whole ? { from: project.range.from, to: Math.min(whole, project.range.to) } : null, only = part === 'marked' && marked, duration = only ? only.to - only.from : whole, size = (q: Quality) => `kira-kira ${bytes(((mode === '360' ? 3840 * 1920 : width * height) * BPP[q] * fps * duration) / 8)}`;
+  const { width, height, fps } = project.canvas, whole = projectDuration(withoutEmpty(project, getMedia).project), marked = project.range && project.range.from < whole ? { from: project.range.from, to: Math.min(whole, project.range.to) } : null, only = part === 'marked' && marked, duration = only ? only.to - only.from : whole, size = (q: Quality) => `kira-kira ${bytes(((mode === '360' ? 3840 * 1920 : width * height) * BPP[q] * fps * duration) / 8)}`;
   const start = async () => {
     setBusy(true);
     player.pause();
@@ -47,6 +49,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   }
   return (
     <Dialog title="Ekspor video" onClose={onClose} footer={<><span className="grow muted num">{clock(duration, 0)} · {mode === '360' ? '3840×1920' : `${width}×${height}`} · {fps} fps</span><Button tone="primary" size="big" busy={busy} onClick={() => void start()}>Ekspor</Button></>}>
+      <EmptyWarning />
       <div className="export-grid">
         <div className="stack">
           <h3>Jenis video</h3>

@@ -20,14 +20,14 @@ export const NEEDS: { part: string; essential?: true; filters: string[]; encoder
   {
     part: 'mengolah gambar dan suara', essential: true,
     filters: ['acompressor', 'adelay', 'afade', 'aformat', 'alimiter', 'alphamerge', 'ametadata', 'anullsrc', 'apad', 'areverse', 'aresample', 'asetnsamples', 'asetpts', 'atrim', 'bwdif', 'chromakey', 'color', 'colorchannelmixer', 'concat', 'copy', 'crop', 'despill',
-      'drawbox', 'ebur128', 'equalizer', 'extractplanes', 'format', 'fps', 'gblur', 'highpass', 'hqdn3d', 'hwdownload', 'hwupload', 'loop', 'lut3d', 'lutyuv', 'mergeplanes', 'null', 'nullsrc', 'overlay', 'premultiply', 'program_opencl', 'reverse', 'scale', 'select', 'setparams', 'setpts', 'setsar', 'settb', 'shuffleplanes',
+      'drawbox', 'ebur128', 'equalizer', 'extractplanes', 'format', 'fps', 'gblur', 'highpass', 'hqdn3d', 'hwdownload', 'hwupload', 'loop', 'lut3d', 'lutyuv', 'mergeplanes', 'null', 'nullsrc', 'overlay', 'pad', 'premultiply', 'program_opencl', 'reverse', 'scale', 'select', 'setparams', 'setpts', 'setsar', 'settb', 'shuffleplanes',
       'split', 'tile', 'tonemap', 'tpad', 'trim', 'unsharp', 'volume', 'xfade', 'zscale'],
     encoders: ['aac', 'bmp', 'flac', 'libx264', 'libx265', 'mjpeg', 'pcm_s16le', 'png', 'prores_aw'],
   },
   { part: 'teks otomatis', filters: ['whisper'] },
   { part: 'penstabil gambar', filters: ['vidstabdetect', 'vidstabtransform'] },
   { part: 'gerak lambat halus', filters: ['minterpolate'] },
-  { part: 'penghapus latar', filters: ['fillborders', 'pad'] },
+  { part: 'penghapus latar', filters: ['fillborders'] },
   { part: 'kecepatan suara AI', filters: ['atempo'] },
   { part: 'teks takarir', filters: ['subtitles'] },
 ];

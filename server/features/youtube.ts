@@ -15,6 +15,7 @@ import { spokenInfo, voiceInfo } from '../lib/tts.ts';
 import { exportInfo } from '../render.ts';
 import { cameraAt } from '../../shared/camera.ts';
 import { mediaOf, type Clip, type Media, type Project } from '../../shared/project.ts';
+import { isEmptySlot, withoutEmpty } from '../../shared/slot.ts';
 import { clipsAt, layoutClips, projectDuration, toSourceTime } from '../../shared/timeline.ts';
 
 /** Nama berkas tetap per proyek, supaya mencoba berkali-kali tidak menumpuk berkas. */
@@ -30,6 +31,7 @@ type ThumbStyle = (typeof THUMB_STYLES)[number];
 async function cleanFrame(p: Project, t: number, view: Partial<Record<'yaw' | 'pitch' | 'fov' | 'lens', number>>): Promise<Buffer> {
   const at = clipsAt(layoutClips(p.clips), t), on = at.mix < 0.5 && at.from ? at.from : at.to;
   if (!on) throw new UserError('Timeline masih kosong. Tambahkan klip dulu sebelum membuat sampul.');
+  if (isEmptySlot(on.clip)) throw new UserError(`Bagian “${on.clip.name}” masih kosong. Isi dulu, atau pilih gambar dari bagian lain.`);
   const m = getMedia(on.clip.mediaId);
   if (m.status !== 'ready' || !existsSync(m.path)) throw new UserError(`Media "${m.name}" belum siap atau filenya tidak ada. Periksa panel Media.`, 409);
   const src = Math.max(on.clip.in, Math.min(toSourceTime(on, t), Math.max(0, (m.kind === 'image' ? Infinity : m.duration) - 1.5 / (m.fps || 30))));
@@ -238,8 +240,8 @@ function makeChecks(p: Project, is360: boolean, duration: number, chapterProblem
 }
 
 on('POST', '/api/projects/:id/youtube', async ({ req, p }) => {
-  const b = await body(req), { project } = getProject(p[0]!), lang = oneOf(b.language, ['id', 'en'], 'language', 'id'), duration = projectDuration(project), t = T[lang];
-  if (!project.clips.length) throw new UserError('Timeline masih kosong. Tambahkan klip dulu.');
+  const b = await body(req), { project, skipped } = withoutEmpty(getProject(p[0]!).project, findMedia), lang = oneOf(b.language, ['id', 'en'], 'language', 'id'), duration = projectDuration(project), t = T[lang];
+  if (!project.clips.length) throw new UserError(skipped.length ? 'Semua bagian masih kosong. Isi minimal satu bagian dengan rekaman dulu.' : 'Timeline masih kosong. Tambahkan klip dulu.');
   const is360 = typeof b.is360 === 'boolean' ? b.is360 : project.output === '360', about = clean(b.about, 1500), title = makeTitle(project, clean(b.title, 100), about, is360, lang);
   // Tanpa penanda bab, nama scene dipakai bila memang sudah diberi nama.
   const marks = project.markers.filter((m) => m.kind === 'chapter'), scenes = layoutClips(project.clips).filter((c) => c.clip.name.trim() && !/\.(insv|mp4|mov|jpe?g|png)$/i.test(c.clip.name)).map((c) => ({ t: c.start, name: c.clip.name }));
@@ -257,5 +259,5 @@ on('POST', '/api/projects/:id/youtube', async ({ req, p }) => {
   const said = project.captions.items, tr = project.captions.second && said.some((c) => c.translation) ? project.captions.second : null;
   const write = (file: string, which: 'main' | 'second', language: Lang) => { writeFileSync(join(DIR.exports, file), toSrt(captionText(said, which))); const x = exportInfo(file); return { file: x.file, url: x.url, language }; };
   const base = fileBase(project), own = guessLanguage(said.map((c) => c.text).join(' ')), srt = said.length ? write(`${base}${tr ? `.${own}` : ''}.srt`, 'main', own) : null, srt2 = tr ? write(`${base}.${tr}.srt`, 'second', tr) : null;
-  return { title, description, tags, chapters, checks: makeChecks(project, is360, duration, marks.length ? problem : null, chapters), srt, srt2 };
+  return { title, description, tags, chapters, checks: [...(skipped.length ? [{ ok: false, text: `${skipped.length} bagian masih kosong dan tidak akan ada di videonya: ${skipped.map((c) => c.name).join(', ')}.` }] : []), ...makeChecks(project, is360, duration, marks.length ? problem : null, chapters)], srt, srt2 };
 });

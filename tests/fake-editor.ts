@@ -4,6 +4,8 @@ import type { AddressInfo } from 'node:net';
 import { createCanvas } from '@napi-rs/canvas';
 import { applyOps, createProject, newId, type OpInput } from '../shared/ops.ts';
 import { blendLook } from '../shared/color.ts';
+import { contohOps, findContoh } from '../shared/contoh.ts';
+import { SLOT_MEDIA } from '../shared/slot.ts';
 import { CANVAS_PRESETS, ColorPlus, Grade, type CanvasPreset, type Job, type Media, type Project } from '../shared/project.ts';
 import type { MediaSpeech, SpokenWord } from '../shared/speech.ts';
 import { projectDuration } from '../shared/timeline.ts';
@@ -71,6 +73,7 @@ export class FakeEditor {
     switch (key) {
       case 'GET health': return { ok: true, gpu: { opencl: true, name: 'Fake' }, disk: { freeBytes: 5e10 } };
       case 'GET templates': return { mine: [] };
+      case 'GET examples': return { builtin: [], mine: [{ id: 'kit_toko', name: 'Punya toko', createdAt: '', sections: [{ name: 'a', seconds: 4 }], duration: 4, width: 1080, height: 1920, output: 'flat' }] };
       case 'GET library': return [{ path: 'C:\\video\\baru.insv', name: 'baru.insv', size: 1e8, kind: 'insv', mediaId: null }];
       case 'GET media': return [...this.media.values()];
       case 'POST media/': { const m = media({ id: 'med_baru', kind: 'insv', name: 'baru.insv', path: body.path, status: 'processing', progress: 0.5 }); this.media.set(m.id, m); setTimeout(() => Object.assign(m, { status: 'ready', progress: 1 }), 300); return m; }
@@ -84,6 +87,14 @@ export class FakeEditor {
       case 'POST projects': { const size = CANVAS_PRESETS[(body.preset ?? 'landscape-1080') as CanvasPreset], project = createProject(body.name, { width: size.width, height: size.height }); this.projects.set(project.id, { project, undo: [], redo: [] }); return this.view(project.id).out(); }
       case 'POST projects/duplicate': { const project = { ...structuredClone(this.view(p[1]!).e.project), id: newId('prj') }; this.projects.set(project.id, { project, undo: [], redo: [] }); return this.view(project.id).out(); }
       case 'GET projects/': return this.view(p[1]!).out();
+      case 'POST examples/start': {
+        const t = findContoh(p[1]!)!, size = CANVAS_PRESETS[(body.goal ?? t.goal) as CanvasPreset], canvas = { width: size.width, height: size.height };
+        this.media.set(SLOT_MEDIA, { ...media({ id: SLOT_MEDIA, kind: 'image', name: 'Bagian kosong', duration: 0 }), is360: false, hidden: true });
+        const project = applyOps(createProject(body.name, canvas), contohOps(t, canvas, body.values), (id) => this.media.get(id));
+        this.projects.set(project.id, { project, undo: [], redo: [] });
+        return this.view(project.id).out();
+      }
+      case 'POST projects/route': edit([{ op: 'route.add', route: { id: 'rute_uji', name: 'Keliling desa', start: null, points: [[0, -7.2, 109.9, null, 0, 0, 0], [0, -7.2, 109.91, null, 0, 1.1, 0]], places: [{ name: 'Balai desa', km: 0 }] } }]); return { id: 'rute_uji' };
       case 'GET projects/frame': return this.image(url.searchParams);
       case 'POST projects/ops': return edit(body.ops as OpInput[]);
       case 'POST projects/captions/auto': edit([{ op: 'captions.set', items: [{ start: 0.5, end: 1.5, text: 'Halo semua' }, { start: 1.6, end: 2.4, text: 'ini rumahku' }] }]); return analyzed({ count: 2, language: 'id' });

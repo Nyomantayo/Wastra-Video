@@ -2,7 +2,7 @@ import type { Job, LogKind, Media, Project } from '../../../shared/project.ts';
 import type { OpInput } from '../../../shared/ops.ts';
 
 export interface ProjectState { project: Project; canUndo: boolean; canRedo: boolean }
-export interface ProjectSummary { id: string; name: string; updatedAt: string; duration: number; clips: number; width: number; height: number; coverMediaId: string | null }
+export interface ProjectSummary { id: string; name: string; updatedAt: string; duration: number; clips: number; width: number; height: number; coverMediaId: string | null; /** bagian contoh yang belum diisi */ empty: number }
 export interface LibraryFile { path: string; name: string; size: number; kind: Media['kind']; mediaId: string | null }
 export interface Health { ok: boolean; version: string; ffmpeg: 'ok' | 'partial' | 'broken' | 'missing'; gpu: { opencl: boolean; onCpu: boolean; nvenc: boolean; name: string }; disk: { freeBytes: number }; cacheBytes: number; mcpUrl: string }
 export interface ThumbInfo { count: number; cols: number; tileW: number; tileH: number; interval: number }
@@ -116,4 +116,5 @@ export const mediaUrl = {
   motion: (m: string) => `/api/media/${id(m)}/motion?v=2`,
   steady: (m: string) => `/api/media/${id(m)}/steady`,
   thumbs: (m: string) => `/api/media/${id(m)}/thumbs`,
+  anim: (m: string, sheet: number) => `/api/media/${id(m)}/anim/${sheet}`,
 };

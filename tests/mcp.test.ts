@@ -517,3 +517,40 @@ test('rekaman: daftar, masuk ke proyek, dan naskah; agent tidak bisa mulai merek
   assert.match((await ok('recordings', { action: 'save_script', name: 'Pembuka', text: 'Halo semua' })).text, /Pembuka/);
   assert.match((await client.listTools()).tools.find((t) => t.name === 'recordings')!.description!, /cannot start a recording/);
 });
+
+test('contoh proyek: bagian kosong terlihat beserta petunjuknya, lalu diisi dengan update_scene', async () => {
+  const made = await ok('create_project', { name: 'Desa', example: 'desa-wisata', preset: 'portrait-1080', fields: { nama: 'Desa Sukamaju' } }), id = made.data.project_id as string;
+  assert.equal(project(id).canvas.height, 1920);
+  assert.ok(made.data.scenes.every((s: { empty?: boolean; hint?: string }) => s.empty && s.hint));
+  assert.match(made.text, /EMPTY PART, waiting for footage \(Pemandangan terbaik desa/); assert.match(made.text, /9 part\(s\) are still empty/); assert.match(made.text, /Desa Sukamaju/);
+  const first = project(id).clips[0]!;
+  const r = await ok('update_scene', { project_id: id, scene_id: 1, media_id: 'med_vid' });
+  assert.match(r.text, /8 part\(s\) are still empty/); assert.equal(r.data.scenes[0].empty, undefined);
+  assert.deepEqual([project(id).clips[0]!.mediaId, project(id).clips[0]!.in, project(id).clips[0]!.out - project(id).clips[0]!.in], ['med_vid', 1, first.out]);
+  await ok('update_scene', { project_id: id, scene_id: 2, media_id: 'med_360', in: 3, out: 7 });
+  assert.deepEqual([project(id).clips[1]!.in, project(id).clips[1]!.out], [3, 7]);
+  assert.match((await call('update_scene', { project_id: id, scene_id: 2, media_id: 'med_vid', volume: 0 })).text, /volume/);
+  assert.equal((await call('update_scene', { project_id: id, scene_id: 2, media_id: 'med_lagu' })).error, true);
+  const o = await ok('get_overview');
+  assert.ok(!o.data.media.some((m: { id: string }) => m.id === 'med_kosong')); assert.match(o.text, /kit_toko "Punya toko"/);
+});
+
+test('peta rute dari GPX: yang tidak tercatat dilewati dan dijelaskan', async () => {
+  const { id, p } = await fresh([{ media_id: 'med_vid', in: 0, out: 10 }]);
+  const r = await ok('add_image', { project_id: id, route: { path: 'C:/jejak/desa.gpx', show: ['map', 'kecepatan', 'jarak'], places: [{ name: 'Curug', km: 0.6 }] } });
+  assert.match(r.text, /added map, jarak .*Left out, not recorded in this track: kecepatan.*no clock to match/);
+  assert.deepEqual(p().overlays.map((o) => [o.type, 'route' in o && o.route?.id, o.start, o.duration]), [['shape', 'rute_uji', 0, 10], ['text', 'rute_uji', 0, 10]]);
+  assert.match((await ok('get_project', { project_id: id })).text, /GPS ROUTES[\s\S]*rute_uji "Keliling desa" 1\.1 km, no time recorded, places: Curug \(0\.6 km\)/);
+  await ok('add_image', { project_id: id, route: { route_id: 'rute_uji', by: 'even', show: ['map'] }, start: 2 }); assert.deepEqual([p().overlays.at(-1)!.start, p().overlays.at(-1)!.duration], [2, 8]);
+  assert.match((await call('add_image', { project_id: id, route: { show: ['map'] } })).text, /one of path, route_id or media_id/);
+});
+
+test('kode QR: isi, ukuran aman, dan peringatannya', async () => {
+  const { id, p } = await fresh([{ media_id: 'med_vid', in: 0, out: 10 }]);
+  const r = await ok('add_image', { project_id: id, qr: { kind: 'wa', main: '0812 3456 7890', extra: 'Halo, saya mau pesan kamar untuk dua orang' }, scene_id: 1, width: 0.1, x: 0.8, y: 0.7 }), o = p().overlays[0]!;
+  assert.ok(o.type === 'shape' && o.shape === 'qr' && o.code.startsWith('https://wa.me/6281234567890?text=Halo') && o.width === o.height && o.width > 0.2);
+  assert.doesNotMatch(r.text, /Terlalu kecil/);
+  await ok('update_item', { project_id: id, item_id: o.id, changes: { width: 0.1, height: 0.1 } });
+  assert.match((await ok('get_project', { project_id: id })).text, /Terlalu kecil untuk dipindai/);
+  assert.equal((await call('add_image', { project_id: id })).error, true);
+});

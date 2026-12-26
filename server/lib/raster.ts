@@ -2,10 +2,12 @@
 import { createHash } from 'node:crypto';
 import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createCanvas, loadImage, type SKRSContext2D } from '@napi-rs/canvas';
+import { createCanvas, loadImage, type Image, type SKRSContext2D } from '@napi-rs/canvas';
+import { animCell, animFrame, type Anim } from '../../shared/anim.ts';
 import { captionAt, captionShown, captionWords, wordTimes } from '../../shared/layers.ts';
 import type { Pen } from '../../shared/pen.ts';
 import type { CaptionItem, Captions, Cutout, ImageOverlay, ShapeOverlay, TextOverlay } from '../../shared/project.ts';
+import type { Live } from '../../shared/route.ts';
 import { shadowAt, type Box } from '../../shared/shadow.ts';
 import { maskLines, trace } from '../../shared/shapes.ts';
 import { shapeSheet, textSheet, type Sheet } from '../../shared/sheet.ts';
@@ -84,12 +86,15 @@ async function sheetSprite(s: Sheet, look: unknown, at: Span, duration: number):
 const still = ({ id: _i, start: _s, opacity: _o, keys: _k, anchor: _a, group: _g, groupName: _n, blend: _b, loop: _l, loopTime: _t, ...look }: TextOverlay | ShapeOverlay) => look;
 
 /** Teks dirender hanya sebesar kotaknya + ruang bayangan. x,y = posisi pojok kiri atas di kanvas. */
-export function textSprite(o: TextOverlay, w: number, h: number, at: Span): Promise<Sprite> {
+export function textSprite(o: TextOverlay, w: number, h: number, at: Span, live?: Live | null): Promise<Sprite> {
   useFont(o.font);
   if (o.accent?.font) useFont(o.accent.font);
-  return sheetSprite(textSheet(probe(), o, w, h), ['teks', still(o), w, h], at, o.duration);
+  return sheetSprite(textSheet(probe(), o, w, h, live), ['teks', still(o), w, h, ...(live ? [live.route] : [])], at, o.duration);
 }
-export const shapeSprite = (o: ShapeOverlay, w: number, h: number, total: number, at: Span, part: 'all' | 'hole' | 'edge' = 'all'): Promise<Sprite> => sheetSprite(shapeSheet(o, w, h, total, part), ['bentuk', part, still(o), w, h], at, o.duration);
+export const shapeSprite = (o: ShapeOverlay, w: number, h: number, total: number, at: Span, part: 'all' | 'hole' | 'edge' = 'all', live?: Live | null): Promise<Sprite> => {
+  if (live) useFont('Poppins');
+  return sheetSprite(shapeSheet(o, w, h, total, part, live), ['bentuk', part, still(o), w, h, ...(live ? [live.route] : [])], at, o.duration);
+};
 
 /** Potong kanvas mengikuti bentuk; bentuk 'none' memakai sudut membulat. */
 function cut(c: SKRSContext2D, mask: Cutout, radius: number, w: number, h: number): void {
@@ -97,13 +102,33 @@ function cut(c: SKRSContext2D, mask: Cutout, radius: number, w: number, h: numbe
   if (mask === 'none') c.roundRect(0, 0, w, h, radius * Math.min(w, h));
   else { c.save(); c.translate(w / 2, h / 2); trace(pen(c), [{ p: maskLines(mask, w, h), closed: true }]); c.restore(); }
 }
+/** Gambar bergerak: tiap frame mengambil kotaknya dari lembar yang sama dengan preview. `sheet` membuka lembar ke-n (warnanya sudah diubah bila perlu). */
+export async function animSprite(o: ImageOverlay, a: Anim, sheet: (n: number) => Promise<Image>, w: number, h: number, at: Span): Promise<Sprite> {
+  const width = even(o.width * w), height = even((o.width * w * a.height) / a.width), seen: { frame: number; cell: ReturnType<typeof animCell> }[] = [], sheets = new Map<number, Image>();
+  let last = -1;
+  for (let j = 0; j < at.count; j++) {
+    const local = at.local + j / at.fps;
+    if (local < 0 || local >= o.duration) continue;
+    const i = animFrame(a, local, o);
+    if (i !== last) seen.push({ frame: j, cell: animCell(a, i) });
+    last = i;
+  }
+  if (!seen.length) seen.push({ frame: 0, cell: animCell(a, 0) });
+  for (const { cell } of seen) if (!sheets.has(cell.sheet)) sheets.set(cell.sheet, await sheet(cell.sheet));
+  const draw = ({ sheet: n, x, y }: ReturnType<typeof animCell>) => (ctx: SKRSContext2D) => { place(ctx, o, width, height); ctx.drawImage(sheets.get(n)!, x, y, a.width, a.height, 0, 0, width, height); };
+  return { file: '', x: Math.round(o.x * w - width / 2), y: Math.round(o.y * h - height / 2), width, height, stream: streamOf(width, height, seen.map((k) => ({ frame: k.frame, draw: draw(k.cell) })), at.count) };
+}
+/** Bentuk potongan dan cermin gambar tempelan. */
+function place(ctx: SKRSContext2D, o: ImageOverlay, width: number, height: number): void {
+  if (o.radius > 0 || o.mask !== 'none') { cut(ctx, o.mask, o.radius, width, height); ctx.clip(); }
+  if (o.flipX || o.flipY) { ctx.translate(o.flipX ? width : 0, o.flipY ? height : 0); ctx.scale(o.flipX ? -1 : 1, o.flipY ? -1 : 1); }
+}
 export async function imageSprite(o: ImageOverlay, path: string, w: number, h: number): Promise<Sprite> {
   const img = await loadImage(path);
   const width = even(o.width * w), height = even((o.width * w * img.height) / img.width);
   const file = await cached(['gambar', path, width, height, o.radius, o.mask, o.flipX, o.flipY], () => {
     const c = createCanvas(width, height), ctx = c.getContext('2d');
-    if (o.radius > 0 || o.mask !== 'none') { cut(ctx, o.mask, o.radius, width, height); ctx.clip(); }
-    if (o.flipX || o.flipY) { ctx.translate(o.flipX ? width : 0, o.flipY ? height : 0); ctx.scale(o.flipX ? -1 : 1, o.flipY ? -1 : 1); }
+    place(ctx, o, width, height);
     ctx.drawImage(img, 0, 0, width, height);
     return c.toBuffer('image/png');
   });

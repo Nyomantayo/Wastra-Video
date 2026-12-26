@@ -10,7 +10,7 @@ export interface Upload { id: number; name: string; size: number; progress: numb
 export const useUploads = create<{ list: Upload[]; picking: boolean }>(() => ({ list: [], picking: false }));
 let seq = 0;
 
-export const ACCEPT = '.insv,.mp4,.mov,.mkv,.webm,.m4v,.jpg,.jpeg,.png,.webp,.mp3,.wav,.m4a,.aac,.ogg,.flac';
+export const ACCEPT = '.insv,.mp4,.mov,.mkv,.webm,.m4v,.jpg,.jpeg,.png,.webp,.gif,.apng,.mp3,.wav,.m4a,.aac,.ogg,.flac';
 export const ACCEPT_AUDIO = '.mp3,.wav,.m4a,.aac,.ogg,.flac,.webm,.opus';
 
 export async function uploadFile(file: Blob, name: string, transcript?: string): Promise<Media> {

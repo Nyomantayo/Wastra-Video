@@ -1,5 +1,6 @@
 import { Camera, Check, ChevronLeft, Crosshair, EyeOff, ImagePlus, Type, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
+import { shown } from '../../../../shared/slot.ts';
 import { layoutClips, toTimelineTime } from '../../../../shared/timeline.ts';
 import { useCurrentClip } from '../../lib/actions.ts';
 import { clock } from '../../lib/format.ts';
@@ -60,7 +61,7 @@ function Use({ icon: Icon, label, tip, used, of, disabled, onClick }: { icon: Lu
 }
 
 function PickImage({ onBack }: { onBack: () => void }) {
-  const media = useApp((s) => s.media), images = media.filter((m) => m.kind === 'image' && m.status === 'ready' && !m.is360), [busy, setBusy] = useState(false);
+  const media = useApp((s) => s.media), images = shown(media).filter((m) => m.kind === 'image' && m.status === 'ready' && !m.is360), [busy, setBusy] = useState(false);
   const use = (mediaId: string) => { applySticker({ type: 'image', mediaId }); onBack(); };
   const upload = async () => {
     const files = await pickFiles('.png,.jpg,.jpeg,.webp', false);

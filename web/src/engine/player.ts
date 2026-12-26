@@ -19,9 +19,9 @@ import type { Look } from '../viewer/sphere.ts';
 import { Assets } from './assets.ts';
 import { follow } from './follow.ts';
 import { Mixer } from './mixer.ts';
-import { drawOverlays, needsBase, type Box } from './overlays.ts';
+import { drawOverlays, needsBase, type Box, type Cut } from './overlays.ts';
 import { boardSize, Renderer, type Board, type Content, type Scene } from './renderer.ts';
-import { MAX_SLOTS, VideoPool, type Cut, type VideoSlot } from './video-pool.ts';
+import { MAX_SLOTS, VideoPool, type Cut as Cutout, type VideoSlot } from './video-pool.ts';
 
 /** rate = kecepatan putar preview (J/K/L): 1, 2, 4, atau negatif untuk mundur. Tidak memengaruhi hasil ekspor. */
 export const usePlayback = create<{ playing: boolean; time: number; buffering: boolean; failed: boolean; rate: number }>(() => ({ playing: false, time: 0, buffering: false, failed: false, rate: 1 }));
@@ -30,7 +30,7 @@ const PRELOAD_SECONDS = 4, NOBODY: ReadonlySet<string> = new Set(), NO_GRADE = G
 /** Bagian klip atau video kecil yang menentukan gambarnya. */
 type Shot = Pick<Clip, 'mediaId' | 'stabilization' | 'grade'> & { stepDamping?: number; camera: readonly CameraKeyframe[]; censors?: readonly Censor[]; color: ColorPlus; masks?: readonly Mask[]; group?: string | null; matte?: Matte | ClipMatte | null; steady?: Steady; optics?: Optics };
 /** Satu video yang harus siap saat ini; id = id klip atau id overlay. */
-interface Need { id: string; media: Media; src: number; cut: Cut | null; speed: number; waiting: boolean }
+interface Need { id: string; media: Media; src: number; cut: Cutout | null; speed: number; waiting: boolean }
 const playable = (mediaId: string) => { const m = getMedia(mediaId); return m && m.kind !== 'image' && m.status === 'ready' ? m : null; };
 /** Detik di tengah frame terakhir rekaman; lewat dari ini tidak ada gambar yang bisa ditampilkan. */
 const lastOf = (m: Media) => m.duration - Math.min(0.02, 0.5 / (m.fps || 30));
@@ -278,7 +278,7 @@ class Player {
   /** Topeng yang tidak bisa dibuka; gambarnya kembali memakai rekaman biasa daripada kosong. */
   private lost = new Set<string>();
   /** Video bertopeng untuk detik rekaman ini; null = pakai rekaman biasa. */
-  private cutOf(matte: Matte | null, media: Media, src: number): Cut | null {
+  private cutOf(matte: Matte | null, media: Media, src: number): Cutout | null {
     if (!matte || media.is360 || src < matte.from || src >= matte.to - 0.5 / media.fps || this.lost.has(matte.file)) return null;
     return { file: matte.file, from: matte.from };
   }
@@ -369,16 +369,16 @@ class Player {
   private lutOf: LutOf = (name) => this.assets!.lut(name);
   /** Gambar tempelan dengan warnanya sendiri, disalin ke kanvas kecil supaya tidak dihitung ulang tiap frame. */
   private tints = new Map<string, { key: string; ctx: CanvasRenderingContext2D }>();
-  private tint = (o: ImageOverlay, image: HTMLImageElement, w: number, h: number): HTMLCanvasElement | null => {
+  private tint = (o: ImageOverlay, from: Cut, w: number, h: number): HTMLCanvasElement | null => {
     const { renderer } = this;
     if (!renderer || this.before === 'all') return null;
     const k = Math.min(1, renderer.canvas.width / w, renderer.canvas.height / h), W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
-    const key = JSON.stringify([o.mediaId, W, H, o.grade, o.tone, o.tone.lut && this.lutOf(o.tone.lut.name) ? 1 : 0]), had = this.tints.get(o.id);
+    const key = JSON.stringify([from.image.src, from.x, from.y, W, H, o.grade, o.tone, o.tone.lut && this.lutOf(o.tone.lut.name) ? 1 : 0]), had = this.tints.get(o.id);
     if (had?.key === key) { this.tints.delete(o.id); this.tints.set(o.id, had); return had.ctx.canvas; }
     const ctx = had?.ctx ?? document.createElement('canvas').getContext('2d')!;
     ctx.canvas.width = W; ctx.canvas.height = H;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(image, 0, 0, W, H);
+    ctx.drawImage(from.image, from.x, from.y, from.width, from.height, 0, 0, W, H);
     if (!renderer.tinted(ctx.canvas, o, this.lutOf)) return null;
     ctx.globalCompositeOperation = 'copy';
     ctx.drawImage(renderer.canvas, 0, renderer.canvas.height - H, W, H, 0, 0, W, H);

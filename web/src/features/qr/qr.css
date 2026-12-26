@@ -1,0 +1,6 @@
+.qr-dialog { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 24px; align-items: start; }
+.qr-dialog canvas { width: 210px; height: 210px; border-radius: var(--r); }
+.qr-field { display: flex; flex-direction: column; gap: 5px; }
+.qr-field textarea { min-height: 76px; padding-top: 8px; resize: vertical; }
+.qr-text { overflow-wrap: anywhere; max-height: 5.2em; overflow: auto; }
+@media (max-width: 620px) { .qr-dialog { grid-template-columns: 1fr; } }

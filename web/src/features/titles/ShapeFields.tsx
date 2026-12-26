@@ -4,17 +4,21 @@ import { BLENDS, CUTOUTS, MOTIFS, SHAPES, type Blend, type ImageOverlay, type Ov
 import { isStroke, MASK_LABELS, SHAPE_LABELS } from '../../../../shared/shapes.ts';
 import { poseNow, putPose } from '../../lib/overlay-keys.ts';
 import { ColorField, IconButton, Section, Segmented, Slider, Switch } from '../../ui/kit.tsx';
+import { QrInspector } from '../qr/QrForm.tsx';
+import { RouteInspector } from '../rute/RouteInspector.tsx';
 import { Choices } from './AnimFields.tsx';
 import type { SetOverlay } from './fields.ts';
 
-const NONE: string[] = [], POINTED = new Set(['star', 'polygon', 'burst']), ROUND = new Set(['rect', 'bubble', 'spotlight', 'frame']);
+const NONE: string[] = [], POINTED = new Set(['star', 'polygon', 'burst']), ROUND = new Set(['rect', 'bubble', 'spotlight', 'frame']), SPECIAL = new Set(['qr', 'route', 'profile']);
 
 export function ShapeFields({ o, set }: { o: ShapeOverlay; set: SetOverlay }) {
+  if (o.shape === 'qr') return <QrInspector key={o.id} o={o} set={set} />;
+  if (o.shape === 'route' || o.shape === 'profile') return <RouteInspector key={o.id} o={o} set={set} />;
   const stroke = isStroke(o.shape), line = o.shape === 'line' || o.shape === 'arrow', spot = o.shape === 'spotlight', solid = !stroke;
   return (
     <>
       <Section title="Bentuk">
-        <select className="field" aria-label="Jenis bentuk" value={o.shape} onChange={(e) => { const shape = e.target.value as ShapeOverlay['shape']; set({ shape, ...(isStroke(shape) && !o.stroke && { stroke: o.fill ?? '#f2b632', strokeWidth: Math.max(o.strokeWidth, 0.014) }), ...(!isStroke(shape) && !o.fill && { fill: o.stroke ?? '#f2b632' }) }); }}>{SHAPES.map((s) => <option key={s} value={s}>{SHAPE_LABELS[s]}</option>)}</select>
+        <select className="field" aria-label="Jenis bentuk" value={o.shape} onChange={(e) => { const shape = e.target.value as ShapeOverlay['shape']; set({ shape, ...(isStroke(shape) && !o.stroke && { stroke: o.fill ?? '#f2b632', strokeWidth: Math.max(o.strokeWidth, 0.014) }), ...(!isStroke(shape) && !o.fill && { fill: o.stroke ?? '#f2b632' }) }); }}>{SHAPES.filter((s) => !SPECIAL.has(s)).map((s) => <option key={s} value={s}>{SHAPE_LABELS[s]}</option>)}</select>
         <Slider label={line ? 'Panjang' : 'Lebar'} value={o.width} min={0.02} max={Math.max(1.8, o.width)} step={0.005} mul={100} onChange={(width, f) => set({ width }, f)} />
         {!line && <Slider label="Tinggi" value={o.height} min={0.005} max={Math.max(1.8, o.height)} step={0.005} mul={100} onChange={(height, f) => set({ height }, f)} />}
         {line && <Slider label="Lengkungan" value={o.bend} min={-1} max={1} step={0.01} mul={100} origin={0} onChange={(bend, f) => set({ bend }, f)} />}

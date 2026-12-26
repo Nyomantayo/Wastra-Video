@@ -13,6 +13,7 @@ import './styles/titles.css';
 import './features/features.css';
 import './features/setup/setup.css';
 import './features/audio/audio.css';
+import './features/contoh/contoh.css';
 
 loadUiFont();
 startSync();

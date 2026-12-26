@@ -67,6 +67,11 @@ export const SHAPE_GROUPS: { name: string; items: { name: string; look: ShapeLoo
     { name: 'Cincin waktu', look: { shape: 'ring', width: 0.3, height: 0.3, fill: '#ff4d6d', stroke: '#ffffff', strokeWidth: 0.022, of: 'overlay' } },
     { name: 'Gradasi', look: { shape: 'rect', width: 0.5, height: 0.3, radius: 0.15, fill: '#ff8a5b', fillTo: '#7b2ff7', fillAngle: 135 } },
   ] },
+  { name: 'Wisata dan usaha', items: [
+    { name: 'Panah coretan', look: { shape: 'doodle', width: 0.4, height: 0.26, stroke: '#ffd23f', strokeWidth: 0.016, brush: true, ...DRAW, animInTime: 0.9 } },
+    { name: 'Tanda seru', look: { shape: 'alert', width: 0.2, height: 0.24, fill: '#ffd23f', stroke: '#101314', strokeWidth: 0.008, animIn: 'pop', loop: 'shake' } },
+    ...([['clock', 'Jam buka', '#ffffff'], ['tag', 'Harga', '#ffc83d'], ['ticket', 'Tiket', '#ff9f43'], ['parking', 'Parkir', '#2d7ff9'], ['toilet', 'Toilet', '#ffffff'], ['wifi', 'Wifi', '#35c98f'], ['camera', 'Spot foto', '#ffffff'], ['food', 'Makanan', '#ff8a3d'], ['bed', 'Kamar', '#8fb8ff'], ['mosque', 'Musala', '#35c98f'], ['bag', 'Oleh-oleh', '#ff6f91'], ['phone', 'Ponsel', '#ffffff'], ['info', 'Info', '#5fe3ff'], ['mountain', 'Gunung', '#8bc48a'], ['wave', 'Air', '#4cc3ff'], ['sun', 'Matahari', '#ffc83d'], ['leaf', 'Daun', '#7ccf6b']] as const).map(([shape, name, fill]) => ({ name, look: { shape, width: 0.2, height: 0.2, fill, animIn: 'pop', shadow: true } as ShapeLook })),
+  ] },
   { name: 'Ikon', items: [
     { name: 'Centang', look: { shape: 'check', width: 0.2, height: 0.2, fill: null, stroke: '#35c98f', strokeWidth: 0.035, ...DRAW } },
     { name: 'Silang', look: { shape: 'cross', width: 0.2, height: 0.2, fill: null, stroke: RED, strokeWidth: 0.035, ...DRAW } },

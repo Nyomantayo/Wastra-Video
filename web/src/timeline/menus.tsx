@@ -1,10 +1,12 @@
 /** Menu klik kanan timeline. Semua isinya juga bisa dibuka dari keyboard (tombol Menu atau Shift F10). */
-import { ArrowLeftToLine, ArrowRightToLine, ArrowDown, ArrowUp, Blend, Bookmark, BringToFront, ClipboardPaste, Copy, CopyPlus, Eye, Group, Headphones, Layers, Link2, ListChecks, Lock, Maximize, PaintRoller, Rows3, Scissors, ScissorsLineDashed, SendToBack, SquareDashedMousePointer, Trash2, Ungroup, Unlink2, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, ArrowDown, ArrowUp, Blend, Bookmark, BringToFront, ClipboardPaste, Copy, CopyPlus, Eye, Group, Headphones, Layers, Link2, ListChecks, Lock, Maximize, PaintRoller, Replace, Rows3, Scissors, ScissorsLineDashed, SendToBack, SquareDashedMousePointer, Trash2, Ungroup, Unlink2, Volume2, VolumeX } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import type { TrackId } from '../../../shared/project.ts';
 import { TRACK_LABEL, trackOf } from '../../../shared/tracks.ts';
 import { player } from '../engine/player.ts';
 import { breakGroup, makeGroup, pickedOverlays, wholeGroup } from '../features/titles/groups.ts';
+import { isEmptySlot } from '../../../shared/slot.ts';
+import { pickFor } from '../features/contoh/slots.ts';
 import { attachSound, detachSound } from '../features/audio/sound.ts';
 import { addMarker, duplicateSelection, removeSelection, splitAtPlayhead } from '../lib/actions.ts';
 import { clipboard, copySelection, openPasteLook, paste } from '../lib/clipboard.ts';
@@ -54,6 +56,7 @@ export function clipMenu(): MenuItem[] {
     { label: 'Buang setelah playhead', icon: ArrowLeftToLine, keys: keyText('trimEnd'), run: () => trimToPlayhead('end') },
     'line', ...copyItems(), 'line',
     ...soundItem(), ...partItem(),
+    ...(one ? [{ label: isEmptySlot(p.clips[index]!) ? 'Pilih rekaman' : 'Ganti rekaman', icon: Replace, run: () => void pickFor(one.id) }] : []),
     ...(index > 0 ? [{ label: 'Atur transisi masuk', icon: Blend, run: () => select({ kind: 'transition', id: one!.id }) }] : []),
     ...(one ? [{ label: 'Pilih beserta isinya', icon: SquareDashedMousePointer, run: () => selectAttached(one.id) }] : []),
     { label: 'Tandai bagian ini', icon: Rows3, keys: keyText('markClip'), run: markClip },

@@ -3,6 +3,7 @@
  * Semua waktu dalam detik. Semua sudut dalam derajat.
  */
 import { z } from 'zod';
+import type { Anim } from './anim.ts';
 
 const num = (lo: number, hi: number) => z.number().min(lo).max(hi);
 const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'warna harus berformat #rrggbb');
@@ -208,12 +209,19 @@ export const Matte = z.object({
 export type Matte = z.infer<typeof Matte>;
 export const ClipMatte = Matte.extend({ background: Background.nullable().default(null).describe('latar baru di belakang orangnya; null = latar aslinya tetap tampil (dipakai untuk teks di belakang orang)') });
 export type ClipMatte = z.infer<typeof ClipMatte>;
+/** Tempat rekaman pada proyek dari template. Selama `mediaId`-nya masih gambar pengganti (SLOT_MEDIA di shared/slot.ts), bagian ini kosong dan dilewati saat ekspor. */
+export const Slot = z.object({
+  hint: z.string().max(300).default('').describe('rekaman apa yang cocok di sini'),
+  seconds: num(0.5, 600).default(5).describe('panjang yang disarankan'),
+});
+export type Slot = z.infer<typeof Slot>;
 
 export const Clip = z.object({
   id: Id,
   mediaId: Id,
   name: z.string().max(200).default('').describe('nama scene'),
   note: z.string().max(2000).default('').describe('catatan skenario/scene, tidak ikut dirender'),
+  slot: Slot.nullable().default(null).describe('terisi pada bagian yang berasal dari template; isi rekamannya dengan clip.replace'),
   in: z.number().min(0).describe('awal potongan pada media sumber'),
   out: z.number().positive().describe('akhir potongan pada media sumber'),
   speed: num(0.1, 16).default(1).describe('kecepatan tetap; diabaikan bila speedCurve terisi'),
@@ -307,6 +315,11 @@ export const Letters = z.object({
   color: Color.default('#ffd60a').describe('warna sapuan (sweep, karaoke)'),
 });
 export type Letters = z.infer<typeof Letters>;
+/** Overlay yang mengikuti jejak perjalanan: peta rute, profil ketinggian, dan teks berisi {kecepatan}, {tinggi}, {jarak}, ... (shared/route.ts). */
+const RouteLink = z.object({
+  id: Id.describe('id rute di project.routes'),
+  by: z.enum(['clock', 'even']).default('clock').describe('clock = mengikuti jam rekaman klip di bawahnya; even = seluruh rute dilewati selama overlay ini tampil'),
+}).nullable().default(null).describe('jejak perjalanan yang diikuti overlay ini');
 export const TextOverlay = z.object({
   ...overlayBase,
   type: z.literal('text'),
@@ -339,6 +352,7 @@ export const TextOverlay = z.object({
   accent: z.object({ color: Color.nullable().default(null), box: Color.nullable().default(null), bold: z.boolean().default(true), font: Font.nullable().default(null) }).nullable().default(null).describe('gaya *kata yang diapit bintang*; null = tanda bintang ditampilkan apa adanya'),
   count: z.object({ from: z.number().min(-1e9).max(1e9).default(0), to: z.number().min(-1e9).max(1e9).default(100), time: num(0.1, 36000).default(2), decimals: z.number().int().min(0).max(4).default(0), ease: z.boolean().default(true).describe('false = laju tetap, mis. hitung mundur'), clock: z.boolean().default(false).describe('tampil sebagai menit:detik') }).nullable().default(null).describe('angka berjalan; {n} di dalam text diganti angkanya'),
   letters: Letters.prefault({}),
+  route: RouteLink,
 });
 export const ImageOverlay = z.object({
   ...overlayBase,
@@ -351,11 +365,14 @@ export const ImageOverlay = z.object({
   mask: z.enum(CUTOUTS).default('none'),
   flipX: z.boolean().default(false).describe('cermin kiri-kanan'),
   flipY: z.boolean().default(false).describe('cermin atas-bawah'),
+  speed: num(0.1, 8).default(1).describe('gambar bergerak saja (GIF, WebP, APNG): kecepatan geraknya'),
+  repeat: z.boolean().default(true).describe('gambar bergerak saja: ulangi terus; false = sekali lalu berhenti di gambar terakhir'),
 });
 /** Motif hias yang digambar dari rumus (shared/motif.ts). */
 export const MOTIFS = ['kawung', 'parang', 'tumpal', 'tenun', 'songket', 'truntum', 'megamendung', 'poleng'] as const;
 export type Motif = (typeof MOTIFS)[number];
-export const SHAPES = ['rect', 'ellipse', 'line', 'arrow', 'spotlight', 'scribble', 'underline', 'bubble', 'star', 'triangle', 'polygon', 'heart', 'burst', 'ribbon', 'frame', 'progress', 'ring', 'thumb', 'bell', 'pin', 'check', 'cross', 'play', 'cursor'] as const;
+export const SHAPES = ['rect', 'ellipse', 'line', 'arrow', 'spotlight', 'scribble', 'underline', 'bubble', 'star', 'triangle', 'polygon', 'heart', 'burst', 'ribbon', 'frame', 'progress', 'ring', 'thumb', 'bell', 'pin', 'check', 'cross', 'play', 'cursor',
+  'doodle', 'alert', 'clock', 'tag', 'ticket', 'parking', 'toilet', 'wifi', 'camera', 'food', 'bed', 'phone', 'info', 'mosque', 'bag', 'mountain', 'wave', 'sun', 'leaf', 'qr', 'route', 'profile'] as const;
 /** Bentuk: kotak, panah, sorotan, coretan, bingkai, ikon. Ukurannya pecahan SISI TERPENDEK layar, jadi bentuknya sama di video mendatar maupun tegak. */
 export const ShapeOverlay = z.object({
   ...overlayBase,
@@ -381,7 +398,9 @@ export const ShapeOverlay = z.object({
   motif: z.enum(MOTIFS).nullable().default(null).describe('motif Nusantara di dalam bentuk'),
   motifColor: Color.default('#ffffff'),
   motifOpacity: num(0, 1).default(1),
+  code: z.string().max(1000).default('').describe('hanya untuk shape qr: isi kodenya, mis. https://... (shared/qr.ts). fill = warna kode, motifColor = warna dasarnya'),
   motifSize: num(0.01, 1).default(0.08).describe('besar satu motif, pecahan sisi terpendek layar'),
+  route: RouteLink,
   of: z.enum(['project', 'overlay']).default('project').describe('bilah kemajuan mengikuti seluruh video, atau lama tampilnya sendiri'),
 });
 export type ShapeOverlay = z.infer<typeof ShapeOverlay>;
@@ -483,6 +502,20 @@ export const Track = z.object({
   locked: z.boolean().default(false).describe('isinya tidak bisa diubah sampai kuncinya dibuka'),
 });
 export type Track = z.infer<typeof Track>;
+/** Satu titik jejak: [detik sejak awal, lintang, bujur, tinggi (m) atau null, km/jam, km sejak awal, meter menanjak sejak awal]. */
+export const RoutePoint = z.tuple([z.number().min(0), num(-90, 90), num(-180, 180), z.number().nullable(), z.number().min(0), z.number().min(0), z.number().min(0)]);
+export type RoutePoint = z.infer<typeof RoutePoint>;
+/** Jejak perjalanan dari GPX, KML, atau GPS kamera, sudah dihitung dan dijarangkan (shared/gpx.ts). */
+export const Route = z.object({
+  id: Id,
+  name: z.string().min(1).max(120),
+  start: z.number().nullable().describe('detik unix titik pertama; null = jejaknya tidak mencatat waktu'),
+  zone: num(-840, 840).default(0).describe('zona waktu tampilan jam, menit dari UTC'),
+  offset: num(-1e8, 1e8).default(0).describe('detik yang ditambahkan ke jam rekaman supaya cocok dengan jam GPS'),
+  points: z.array(RoutePoint).min(2).max(1200),
+  places: z.array(z.object({ name: z.string().min(1).max(60), km: z.number().min(0).describe('letaknya di sepanjang rute') })).max(60).default([]),
+});
+export type Route = z.infer<typeof Route>;
 /** Rentang kerja di timeline (titik masuk dan keluar). */
 export const Range = z.object({ from: z.number().min(0), to: z.number().positive() });
 export type Range = z.infer<typeof Range>;
@@ -519,6 +552,7 @@ export const Project = z.object({
   /** warna seluruh video, sesudah warna tiap klip */
   master: Master.prefault({}),
   groups: z.array(ClipGroup).max(20).default([]),
+  routes: z.array(Route).max(10).default([]),
   /** bisukan, solo, sembunyikan, kunci per trek; yang tidak disebut = biasa saja */
   tracks: z.partialRecord(z.enum(TRACKS), Track).default({}),
   /** titik masuk dan keluar: diputar berulang, dan bisa diekspor sendiri */
@@ -635,6 +669,12 @@ export interface Media {
   transcript?: string;
   /** terisi bila media ini dibuat dari media lain */
   derived?: Derived;
+  /** detik unix saat rekaman dimulai menurut jam kamera; banyak kamera menulis jam setempat seolah UTC */
+  recordedAt?: number;
+  /** milik aplikasi sendiri (gambar pengganti bagian kosong), jadi tidak ditampilkan di daftar media */
+  hidden?: boolean;
+  /** gambar bergerak (GIF, WebP, APNG): susunan gambarnya di lembar-lembar /api/media/:id/anim/:n */
+  anim?: Anim;
   createdAt: string;
   status: 'processing' | 'ready' | 'error';
   progress: number;

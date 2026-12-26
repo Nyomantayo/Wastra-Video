@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import { cameraAt } from './camera.ts';
-import { AudioItem, CameraKeyframe, Canvas, ClipGroup, ColorPlus, CaptionItem, Captions, Clip, Grade, ImageOverlay, Marker, Master, Overlay, Project, Range, ShapeOverlay, TextOverlay, Track, TRACKS, VideoOverlay, AudioFx, type Media, type TrackId, type VolumeKey } from './project.ts';
+import { AudioItem, CameraKeyframe, Canvas, ClipGroup, ColorPlus, CaptionItem, Captions, Clip, Grade, ImageOverlay, Marker, Master, Overlay, Project, Range, Route, ShapeOverlay, TextOverlay, Track, TRACKS, VideoOverlay, AudioFx, type Media, type TrackId, type VolumeKey } from './project.ts';
 import { jointsOf } from './sound.ts';
 import { remap, remapClip, remapKeys, remapSound, volumes } from './derive.ts';
 import { groupOf, recolor, retimeGroup, scaleOverlay, shiftOverlay } from './groups.ts';
@@ -65,9 +65,13 @@ export const Op = z.discriminatedUnion('op', [
   z.object({ op: z.literal('group.add'), group: ClipGroup.partial({ id: true }), clipIds: z.array(Id).optional().describe('klip yang langsung dimasukkan') }).describe('grup warna: beberapa klip diwarnai bersama'),
   z.object({ op: z.literal('group.update'), id: Id, patch: patchOf(ClipGroup.omit({ grade: true, color: true })).extend(LookPatch) }),
   z.object({ op: z.literal('group.remove'), id: Id }),
+  z.object({ op: z.literal('route.add'), route: Route.partial({ id: true }) }).describe('jejak perjalanan; biasanya dibuat server dari GPX lewat POST /api/projects/:id/route'),
+  z.object({ op: z.literal('route.update'), id: Id, patch: patchOf(Route.omit({ points: true, start: true })) }),
+  z.object({ op: z.literal('route.remove'), id: Id }).describe('peta dan angka yang memakainya ikut dihapus'),
   z.object({ op: z.literal('clip.detachAudio'), id: Id, newId: Id.optional() }).describe('suara klip menjadi item audio sendiri (kind clip) yang bisa digeser dan dipotong; klipnya jadi bisu'),
   z.object({ op: z.literal('clip.attachAudio'), id: Id }).describe('kebalikan clip.detachAudio'),
   z.object({ op: z.literal('clip.source'), id: Id, mediaId: Id }).describe('pindahkan klip ke media turunannya (gerak lambat halus, putar mundur) atau kembali ke asalnya; potongan, kamera, dan sensornya ikut dipetakan'),
+  z.object({ op: z.literal('clip.replace'), id: Id, mediaId: Id, in: z.number().min(0).optional().describe('mulai dari detik ke berapa; bawaan: melewati detik pertama yang biasanya masih goyang'), seconds: z.number().min(0.1).max(36000).optional().describe('panjang baru di timeline; bawaan: panjang klip sekarang'), ripple: Ripple }).describe('ganti rekaman sebuah klip, atau isi bagian kosong dari template. Urutan, panjang, transisi, warna, dan teks di atasnya tetap; bila rekamannya lebih pendek, klipnya ikut memendek'),
   z.object({ op: z.literal('camera.set'), id: Id, key: CameraKeyframe }).describe('tambah/timpa satu keyframe (dianggap sama bila selisih < 0,04 dtk)'),
   z.object({ op: z.literal('camera.remove'), id: Id, t: z.number() }),
   z.object({ op: z.literal('overlay.add'), overlay: z.discriminatedUnion('type', [TextOverlay.partial({ id: true }), ImageOverlay.partial({ id: true }), VideoOverlay.partial({ id: true }), ShapeOverlay.partial({ id: true })]) }),
@@ -135,6 +139,13 @@ function followClips(p: Project, before: readonly PlacedClip[]): void {
     if (start < 0 && a.duration + start > 0.05) { a.in = Math.max(0, sourceAt(a, -start)); a.duration += start; }
   }
 }
+/** Awal bagian yang dipakai dari rekaman pengganti: detik pertama biasanya masih goyang karena baru menekan tombol. */
+function replaceFrom(m: { kind: Media['kind']; duration: number }, need: number, asked?: number): number {
+  if (m.kind === 'image') return 0;
+  const room = Math.max(0, m.duration - need);
+  if (asked !== undefined) { if (asked >= m.duration - 0.05) throw new OpError(`in (${asked}) melewati durasi media ${m.duration.toFixed(2)} dtk`); return asked; }
+  return Math.round(Math.min(1, room / 2) * 1000) / 1000;
+}
 /** Trek yang isinya diubah sebuah operasi; null = bukan milik trek mana pun. */
 function trackFor(p: Project, o: Op): TrackId | null {
   const [what, how] = o.op.split('.') as [string, string];
@@ -157,7 +168,8 @@ function copy<T>(v: T): T {
 }
 /** Mengembalikan proyek baru; proyek lama tidak diubah. Melempar OpError dengan pesan yang bisa ditindaklanjuti. */
 export function applyOps(project: Project, input: readonly OpInput[], media: MediaLookup): Project {
-  const p: Project = copy(project);
+  // Titik rute bisa ribuan dan tidak pernah diubah di tempat, jadi dipakai bersama.
+  const p: Project = { ...copy({ ...project, routes: [] }), routes: project.routes };
   const checkClip = (c: Clip) => {
     const m = media(c.mediaId);
     if (!m) throw new OpError(`Media "${c.mediaId}" tidak ada`);
@@ -202,6 +214,8 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
   const mapGroup = (group: string, fn: (o: Overlay) => Overlay) => { members(group); p.overlays = p.overlays.map((o) => (o.group === group ? checkOverlay(Overlay.parse(fn(o))) : o)); };
   const byTime = <T extends { start: number }>(list: T[]) => list.sort((a, b) => a.start - b.start);
   const open = (track: TrackId | null) => { if (track && p.tracks[track]?.locked) throw new OpError(`Trek ${TRACK_LABEL[track]} terkunci. Buka gemboknya di kepala trek itu dulu, lalu ulangi.`); };
+  /** Proyek awal sebagai acuan geseran. Klip yang rekamannya diganti dianggap sudah memakai rekaman baru sejak awal, karena waktu sumbernya tidak lagi sepadan. */
+  let origin = project;
   const home = new Map<string, string>(), moved = new Set<string>(), keep = new Set<string>();
   let shifts = false;
   const caption = (c: CaptionItem) => { if (c.end - c.start < 0.05) throw new OpError(`Teks "${c.text.slice(0, 30)}" berakhir sebelum mulai`); return c; };
@@ -240,6 +254,20 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         find(p.groups, o.id, 'Grup warna');
         p.groups = p.groups.filter((g) => g.id !== o.id);
         for (const c of p.clips) if (c.group === o.id) c.group = null;
+        break;
+      case 'route.add':
+        if (p.routes.length >= 10) throw new OpError('Paling banyak 10 rute. Hapus dulu yang tidak dipakai.');
+        p.routes = [...p.routes, { ...o.route, id: o.route.id ?? newId('rute') } as Route];
+        break;
+      case 'route.update': {
+        const old = find(p.routes, o.id, 'Rute'), next = Route.parse({ ...old, ...o.patch });
+        p.routes = p.routes.map((r) => (r === old ? { ...next, points: old.points, places: next.places.sort((a, b) => a.km - b.km) } : r));
+        break;
+      }
+      case 'route.remove':
+        find(p.routes, o.id, 'Rute');
+        p.routes = p.routes.filter((r) => r.id !== o.id);
+        p.overlays = p.overlays.filter((x) => !((x.type === 'text' || x.type === 'shape') && x.route?.id === o.id));
         break;
       case 'clip.add': {
         const c = { ...o.clip, id: o.clip.id ?? newId('clip') } as Clip;
@@ -350,6 +378,20 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         p.audio = p.audio.map((a) => (a.clipId === c.id && a.mediaId === c.mediaId && to.hasAudio !== false ? remapSound(a, { ...to, id: o.mediaId }, way) : a));
         // Lapisan yang menempel pada klip ini mencatat waktu rekaman yang lama.
         for (const x of p.overlays) if (x.anchor?.clipId === c.id) x.anchor = { ...x.anchor, keys: remapKeys(x.anchor.keys, way) };
+        break;
+      }
+      case 'clip.replace': {
+        const i = p.clips.indexOf(find(p.clips, o.id, 'Klip')), c = p.clips[i]!, m = media(o.mediaId), was = media(c.mediaId);
+        if (!m) throw new OpError(`Media "${o.mediaId}" tidak ada`);
+        const k = o.seconds ? o.seconds / clipDuration(c) : 1, need = (c.out - c.in) * k, from = replaceFrom(m, need, o.in), by = from - c.in;
+        // Titik kecepatan, volume, dan zoom ikut pindah ke bagian rekaman yang baru.
+        const slide = <T extends { t: number }>(list: readonly T[]) => list.map((x) => ({ ...x, t: Math.max(0, c.in + (x.t - c.in) * k + by) })), flat = !m.is360 && !was?.is360;
+        const next = Clip.parse({ ...c, mediaId: o.mediaId, in: from, out: from + need, speedCurve: m.kind === 'image' ? [] : slide(c.speedCurve), speed: m.kind === 'image' ? 1 : c.speed, camera: flat ? slide(c.camera) : [], censors: [], matte: null, masks: c.masks.filter((x) => x.keys.length < 2 && flat), audioFrom: null, audioMix: [], take: null, turnFront: false });
+        const base = home.get(c.id) ?? c.id, old = origin.clips.find((x) => x.id === base);
+        checkClip(next);
+        if (old && old.in === c.in && old.out === c.out) origin = { ...origin, clips: origin.clips.map((x) => (x === old ? { ...next, id: base, in: from, out: from + (c.out - c.in), speed: c.speed, speedCurve: c.speedCurve.map((q) => ({ ...q, t: q.t + by })) } : x)) };
+        p.clips[i] = next;
+        for (const x of p.overlays) if (x.anchor?.clipId === c.id) x.anchor = null;
         break;
       }
       case 'camera.set': {
@@ -477,7 +519,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
     }
     if (before) followClips(p, before);
   }
-  if (shifts) ripple(project, p, media, { home, moved, keep });
+  if (shifts) ripple(origin, p, media, { home, moved, keep });
   return p;
 }
 
@@ -487,7 +529,7 @@ export function createProject(name: string, canvas: Partial<Canvas> = {}): Proje
     id: newId('prj'), name, rev: 0, createdAt: now, updatedAt: now,
     canvas: { width: 1920, height: 1080, fps: 30, background: { type: 'color', color: '#000000' }, ...canvas },
     clips: [], overlays: [], audio: [], ducking: { enabled: true, amount: 0.7, mode: 'speech', clips: false, attack: 0.25, release: 0.5 },
-    captions: Captions.parse({}), markers: [], tracks: {}, range: null, loudness: 'youtube', output: 'flat', master: Master.parse({}), groups: [],
+    captions: Captions.parse({}), markers: [], tracks: {}, range: null, loudness: 'youtube', output: 'flat', master: Master.parse({}), groups: [], routes: [],
   };
 }
 export { clipDuration };

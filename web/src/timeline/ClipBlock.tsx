@@ -1,10 +1,12 @@
-import { Diamond, Lock, Trash2, VolumeX } from 'lucide-react';
+import { Diamond, Lock, Plus, Trash2, VolumeX } from 'lucide-react';
 import { memo, useMemo, type PointerEvent } from 'react';
 import { clamp } from '../../../shared/math.ts';
 import type { Clip, Media } from '../../../shared/project.ts';
 import { heardTrack, mixOf, swapped } from '../../../shared/sound.ts';
 import { layoutClips, speedAt, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
 import { player } from '../engine/player.ts';
+import { isEmptySlot } from '../../../shared/slot.ts';
+import { pickFor } from '../features/contoh/slots.ts';
 import { putOps } from '../features/audio/sound.ts';
 import { VolumeLine } from '../features/audio/VolumeLine.tsx';
 import { removeSelection } from '../lib/actions.ts';
@@ -29,7 +31,7 @@ export const waveHeight = (height: number) => clamp(Math.round((height - NAME_H)
 const TINY = 16;
 
 export const ClipBlock = memo(function ClipBlock({ p, zoom, view, height, locked }: { p: PlacedClip; zoom: number; view: View; height: number; locked: boolean }) {
-  const { clip } = p, media = useMedia(clip.mediaId);
+  const { clip } = p, media = useMedia(clip.mediaId), vacant = isEmptySlot(clip), over = useDragHints((s) => s.over === clip.id);
   const selected = useEditor((s) => s.chosen.has(clip.id)), parted = useEditor((s) => s.project!.audio.some((a) => a.clipId === clip.id));
   const shift = useDragHints((s) => (s.shift && p.index >= s.shift.index ? s.shift.seconds : 0));
   const left = (p.start + shift) * zoom + PAD, width = Math.max(3, p.duration * zoom - 1);
@@ -98,9 +100,9 @@ export const ClipBlock = memo(function ClipBlock({ p, zoom, view, height, locked
 
   const tiny = width < TINY;
   return (
-    <div className={cx('clip', selected && 'on', tiny && 'tiny', locked && 'locked')} style={{ left, width, height }} data-id={clip.id} title={tiny ? clip.name || `Scene ${p.index + 1}` : undefined} onPointerDown={down} onContextMenu={(e) => blockMenu(e, 'clip', clip.id)}>
+    <div className={cx('clip', selected && 'on', tiny && 'tiny', locked && 'locked', vacant && 'vacant', over && 'over')} style={{ left, width, height }} data-id={clip.id} title={tiny ? clip.name || `Scene ${p.index + 1}` : vacant ? clip.slot?.hint : undefined} onDoubleClick={vacant ? () => void pickFor(clip.id) : undefined} onPointerDown={down} onContextMenu={(e) => blockMenu(e, 'clip', clip.id)}>
       {!tiny && <>
-        <Picture p={p} media={media} zoom={zoom} width={width} left={left} view={view} height={height - NAME_H} active={selected && !locked} />
+        {vacant ? <div className="clip-pic"><Plus aria-hidden /></div> : <Picture p={p} media={media} zoom={zoom} width={width} left={left} view={view} height={height - NAME_H} active={selected && !locked} />}
         <div className="clip-name"><span className="ellipsis">{clip.name || `Scene ${p.index + 1}`}</span>{clip.speedCurve?.length ? <em>kecepatan berubah</em> : clip.speed !== 1 && <em className="num">{String(clip.speed).replace('.', ',')}×</em>}{media?.hasAudio && clip.volume === 0 && !parted && <VolumeX size={11} />}{locked && <Lock size={10} />}</div>
         {clip.camera.length > 1 && width > 56 && <Keys p={p} zoom={zoom} locked={locked} />}
         {!locked && <><i className="trim l" onPointerDown={trim('left')} /><i className="trim r" onPointerDown={trim('right')} /></>}

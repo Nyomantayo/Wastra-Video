@@ -6,6 +6,6 @@ export default async function* (source) {
   for await (const { type, data } of source) {
     if (type !== 'test:fail' || data.details?.error?.failureType === 'subtestsFailed') continue;
     const error = data.details.error, cause = error?.cause ?? error, text = `${cause?.message ?? cause}\n${String(cause?.stack ?? '').split('\n').filter((l) => /^\s+at .*(tests|server|shared)[\\/]/.test(l)).slice(0, 4).join('\n')}`.trim();
-    yield `::error ${data.file ? `file=${property(relative(process.cwd(), data.file).replaceAll('\\', '/'))},line=${data.line ?? 1},` : ''}title=${property(data.name)}::${escape(text.slice(0, 3000))}\n`;
+    yield `\n::error ${data.file ? `file=${property(relative(process.cwd(), data.file).replaceAll('\\', '/'))},line=${data.line ?? 1},` : ''}title=${property(data.name)}::${escape(text.slice(0, 3000))}\n`;
   }
 }

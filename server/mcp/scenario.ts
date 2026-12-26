@@ -8,7 +8,10 @@ import { cameraMove } from '../../shared/moves.ts';
 import { newId, type OpInput } from '../../shared/ops.ts';
 import { EASES, Grade, VIEW_PRESETS, type AudioItem, type CameraKeyframe, type CaptionItem, type Clip, type Media, type Overlay, type Project, type TextOverlay, type Track, type TrackId, type ViewPreset } from '../../shared/project.ts';
 import { plainFx } from '../../shared/sound.ts';
+import { qrWarnings } from '../../shared/qr.ts';
+import { emptySlots, isEmptySlot } from '../../shared/slot.ts';
 import { clipUnder } from '../../shared/ripple.ts';
+import { routeKm } from '../../shared/route.ts';
 import { clipDuration, layoutClips, projectDuration, sourceAt, type PlacedClip } from '../../shared/timeline.ts';
 
 export class ToolError extends Error {}
@@ -200,8 +203,11 @@ export function diagnose(p: Project, media: MediaMap): string[] {
       const at = anchorPoint(o, layout, o.start + o.duration * k, (id) => media.get(id), p.canvas.width, p.canvas.height);
       return at?.visible && at.x > 0 && at.x < p.canvas.width && at.y > 0 && at.y < p.canvas.height;
     })) out.push(`${what} is pinned to a direction the camera never shows while it is on, so nobody will see it. Check yaw/pitch, its time, or the camera of its scene.`);
+    if (o.type === 'shape' && o.shape === 'qr') for (const w of qrWarnings(o)) out.push(`${what}: ${w}`);
     if (o.type === 'text' && o.text.length / o.duration > 22) out.push(`${what} is shown ${o.duration.toFixed(1)} s: too short to read ${o.text.length} characters.`);
   }
+  const empty = emptySlots(p).length;
+  if (empty) out.push(`${empty} part(s) are still empty. They are left out of the export together with the texts that lie on them.`);
   const late = p.captions.items.filter((c) => layout.length && c.start >= total - 0.02);
   if (late.length) out.push(`${late.length} caption(s) start after the end of the video (${late.slice(0, 3).map((c) => `${c.id} at ${clock(c.start)}`).join(', ')}).`);
   if (p.tracks.video?.hidden && layout.length) out.push('The video track is hidden, so only the background and overlays show, also in the export: update_project {"tracks":{"video":{"hidden":false}}}.');
@@ -244,17 +250,19 @@ export function describe(p: Project, media: MediaMap, state: { canUndo?: boolean
     const m = media.get(c.mediaId);
     lines.push(`${index + 1}. ${c.id} "${c.name}" ${clock(start)}-${clock(end)} | ${m ? `${m.name} (${m.id}${m.is360 ? ', 360' : ''})` : c.mediaId} ${r2(c.in)}-${r2(c.out)}${transition ? ` | ${c.transition.type} ${r2(transition)}s in` : ''}${extras(c) ? ` | ${extras(c)}` : ''}`);
     if (c.camera.length) lines.push(`   ${m && !m.is360 ? 'zoom' : 'camera'} (source time): ${c.camera.slice(0, 12).map(m && !m.is360 ? zoomText : keyText).join(' -> ')}${c.camera.length > 12 ? ` ... +${c.camera.length - 12} more` : ''}`);
+    if (isEmptySlot(c)) lines.push(`   EMPTY PART, waiting for footage${c.slot?.hint ? ` (${short(c.slot.hint, 300)})` : ''}: fill it with update_scene {"scene_id":"${c.id}","media_id":...}`);
     if (c.note) lines.push(`   note: ${short(c.note, 300)}`);
   }
   if (!layout.length) lines.push('(empty: use build_scenario)');
   const span = (i: { start: number; duration: number }) => `${clock(i.start)}-${clock(i.start + i.duration)}`, at = (i: Overlay | AudioItem) => { const n = sceneNo(i); return n ? ` [scene ${n}]` : ''; };
   if (p.overlays.length) lines.push('', 'TEXT, SHAPES, IMAGES & SMALL VIDEOS (timeline time)');
-  for (const o of p.overlays) lines.push(`- ${o.id} ${o.type} ${o.type === 'text' ? `"${short(o.text, 80)}" ${o.font} size ${o.size}` : o.type === 'shape' ? `${o.shape} ${r2(o.width)}x${r2(o.height)} of the short side` : `${media.get(o.mediaId)?.name ?? o.mediaId} width ${o.width}`}${o.group ? ` [group ${o.group}${o.groupName ? ` "${short(o.groupName, 30)}"` : ''}]` : ''} ${span(o)}${at(o)} ${o.anchor ? `pinned to yaw ${r2(o.anchor.keys[0]!.yaw)} pitch ${r2(o.anchor.keys[0]!.pitch)}${o.anchor.keys.length > 1 ? ` and following (${o.anchor.keys.length} points)` : ''}` : `at ${o.x},${o.y}`}${o.keys.length ? `, moving (${o.keys.slice(0, 4).map((k) => `t${r2(k.t)} ${r2(k.x)},${r2(k.y)} x${r2(k.scale)}`).join(' -> ')}${o.keys.length > 4 ? ` ... ${o.keys.length} keys` : ''})` : ''}${o.type === 'video' && o.chroma ? `, green screen ${o.chroma.color}` : ''}`);
+  for (const o of p.overlays) lines.push(`- ${o.id} ${o.type} ${o.type === 'text' ? `"${short(o.text, 80)}" ${o.font} size ${o.size}` : o.type === 'shape' ? `${o.shape}${o.code ? ` "${short(o.code, 90)}"` : ''} ${r2(o.width)}x${r2(o.height)} of the short side` : `${media.get(o.mediaId)?.name ?? o.mediaId} width ${o.width}`}${o.group ? ` [group ${o.group}${o.groupName ? ` "${short(o.groupName, 30)}"` : ''}]` : ''} ${span(o)}${at(o)} ${o.anchor ? `pinned to yaw ${r2(o.anchor.keys[0]!.yaw)} pitch ${r2(o.anchor.keys[0]!.pitch)}${o.anchor.keys.length > 1 ? ` and following (${o.anchor.keys.length} points)` : ''}` : `at ${o.x},${o.y}`}${o.keys.length ? `, moving (${o.keys.slice(0, 4).map((k) => `t${r2(k.t)} ${r2(k.x)},${r2(k.y)} x${r2(k.scale)}`).join(' -> ')}${o.keys.length > 4 ? ` ... ${o.keys.length} keys` : ''})` : ''}${o.type === 'video' && o.chroma ? `, green screen ${o.chroma.color}` : ''}`);
   const cap = p.captions;
   if (cap.items.length) {
     lines.push('', `CAPTIONS (timeline time): ${cap.items.length} lines, style ${cap.style}, size ${cap.size}, y ${cap.y}${cap.second ? `, translated to ${cap.second} (after =), showing ${cap.show}` : ''}${cap.visible ? '' : ', HIDDEN'}`);
     if (state.captions) lines.push(...cap.items.slice(0, 150).map((c) => `- ${c.id} ${clock(c.start)}-${clock(c.end)} "${short(c.text, 100)}"${c.translation ? ` = "${short(c.translation, 100)}"` : ''}`), ...(cap.items.length > 150 ? [`... +${cap.items.length - 150} more`] : []));
   }
+  if (p.routes.length) lines.push('', 'GPS ROUTES (maps and numbers that follow one have route.id; change with route.update)', ...p.routes.map((r) => `- ${r.id} "${short(r.name, 60)}" ${routeKm(r).toFixed(1)} km${r.start === null ? ', no time recorded' : `, clock offset ${r.offset} s`}${r.places.length ? `, places: ${r.places.slice(0, 20).map((q) => `${short(q.name, 30)} (${q.km.toFixed(1)} km)`).join(', ')}` : ''}`));
   const beats = p.markers.filter((m) => m.kind === 'beat').length, marks = p.markers.filter((m) => m.kind !== 'beat');
   if (p.markers.length) lines.push('', 'MARKERS (timeline time)', ...marks.slice(0, 60).map((m) => `- ${m.id} ${m.kind} ${clock(m.t)} "${short(m.name, 80)}"`), ...(beats ? [`- ${beats} music beats`] : []));
   if (p.audio.length) lines.push('', 'AUDIO (timeline time)');
@@ -270,7 +278,7 @@ export function describe(p: Project, media: MediaMap, state: { canUndo?: boolean
   if (warnings.length) lines.push('', 'CHECK THESE', ...warnings.map((w) => `! ${w}`));
   const data = {
     project_id: p.id, name: p.name, rev: p.rev, duration: r2(total), canvas: p.canvas, output: p.output, ducking: p.ducking, captions: cap.items.length, warnings,
-    scenes: layout.map(({ clip: c, index, start, end }) => ({ scene: index + 1, id: c.id, name: c.name, media_id: c.mediaId, start: r2(start), end: r2(end), source_in: r2(c.in), source_out: r2(c.out), speed: c.speed, camera_keyframes: c.camera.length })),
+    scenes: layout.map(({ clip: c, index, start, end }) => ({ scene: index + 1, id: c.id, name: c.name, media_id: c.mediaId, start: r2(start), end: r2(end), source_in: r2(c.in), source_out: r2(c.out), speed: c.speed, camera_keyframes: c.camera.length, ...(isEmptySlot(c) && { empty: true, hint: c.slot?.hint ?? '' }) })),
     overlays: p.overlays.map((o) => ({ id: o.id, type: o.type, start: r2(o.start), end: r2(o.start + o.duration), scene: sceneNo(o), ...(o.type === 'text' ? { text: short(o.text, 80) } : o.type === 'shape' ? { shape: o.shape } : { media_id: o.mediaId }), ...(o.group && { group: o.group }) })),
     chapters: marks.filter((m) => m.kind === 'chapter').map((m) => ({ id: m.id, t: r2(m.t), name: m.name })),
     audio: p.audio.map((a) => ({ id: a.id, kind: a.kind, media_id: a.mediaId, start: r2(a.start), end: r2(a.start + a.duration), volume: a.volume })),

@@ -64,13 +64,13 @@ export const ItemBlock = memo(function ItemBlock(props: Props) {
       }
     }, (moved) => { clearHints(); if (moved) commitDraft(); else settlePress({ kind, id: item.id }); });
   };
-  const color = kind === 'audio' ? (props.item.kind === 'clip' ? 'own' : props.item.kind) : props.item.type === 'video' ? 'pip' : 'text', name = kind === 'audio' ? props.item.name : props.item.type === 'text' ? props.item.text : undefined;
+  const color = kind === 'audio' ? (props.item.kind === 'clip' ? 'own' : props.item.kind) : props.item.type === 'video' ? 'pip' : 'text', name = kind === 'audio' ? props.item.name : props.item.type === 'text' ? (props.item.route ? props.item.text.replace(/[{}]/g, '') : props.item.text) : undefined;
   return (
     <div className={cx('item', color, selected && 'on', tiny && 'tiny', locked && 'locked')} style={{ left, width, top, height, lineHeight: `${height}px` }} data-id={item.id} title={tiny ? name : undefined} onPointerDown={act('move')}
       onDoubleClick={() => { player.pause(); player.seek(item.start + Math.min(0.5, item.duration / 2)); }}
       onContextMenu={(e) => blockMenu(e, kind, item.id)}>
       {!tiny && <>
-        {kind === 'audio' ? <Sound a={props.item} zoom={zoom} width={width} left={left} view={props.view} height={height} active={selected && !locked} /> : props.item.type === 'text' ? <Name>{props.item.accent ? props.item.text.replaceAll('*', '') : props.item.text}</Name> : props.item.type === 'shape' ? <Name>{SHAPE_LABELS[props.item.shape]}</Name> : props.item.type === 'image' ? <Picture o={props.item} /> : <Film o={props.item} zoom={zoom} width={width} left={left} view={props.view} height={height} active={selected && !locked} />}
+        {kind === 'audio' ? <Sound a={props.item} zoom={zoom} width={width} left={left} view={props.view} height={height} active={selected && !locked} /> : props.item.type === 'text' ? <Name>{props.item.accent || props.item.route ? props.item.text.replace(/[*{}]/g, '') : props.item.text}</Name> : props.item.type === 'shape' ? <Name>{SHAPE_LABELS[props.item.shape]}</Name> : props.item.type === 'image' ? <Picture o={props.item} /> : <Film o={props.item} zoom={zoom} width={width} left={left} view={props.view} height={height} active={selected && !locked} />}
         {kind === 'overlay' && width > 24 && props.item.keys.map((k, i) => k.t >= 0 && k.t <= item.duration && <i key={i} className="pose-key" style={{ left: clamp(k.t * zoom, 6, width - 6) }} />)}
         {!locked && <><i className="trim l" onPointerDown={act('left')} /><i className="trim r" onPointerDown={act('right')} /></>}
       </>}

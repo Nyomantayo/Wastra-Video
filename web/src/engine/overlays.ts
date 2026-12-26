@@ -1,10 +1,12 @@
 /** Lapisan di atas klip: teks, gambar, video kecil, lalu teks otomatis. Teks memakai fungsi yang sama seperti ekspor. */
+import { animCell, animFrame } from '../../../shared/anim.ts';
 import { plainLayer } from '../../../shared/color.ts';
 import { anchorPoint, captionAt } from '../../../shared/layers.ts';
 import { DEG } from '../../../shared/math.ts';
 import { isPlain } from '../../../shared/letters.ts';
 import type { Pen } from '../../../shared/pen.ts';
 import type { Blend, ImageOverlay, Overlay, Project, ShapeOverlay, TextOverlay, VideoOverlay } from '../../../shared/project.ts';
+import { liveOf } from '../../../shared/route.ts';
 import { maskLines, trace } from '../../../shared/shapes.ts';
 import { shapeSheet, textSheet, type Area, type Sheet } from '../../../shared/sheet.ts';
 import { drawCaption, drawText, type TextContext } from '../../../shared/text.ts';
@@ -14,12 +16,14 @@ import type { Assets } from './assets.ts';
 
 /** turn = putaran searah jarum jam (derajat) terhadap titik tengah kotak */
 export interface Box { x: number; y: number; width: number; height: number; turn: number }
+/** Bagian gambar yang dipakai; gambar bergerak mengambil satu kotak dari lembarnya. */
+export interface Cut { image: HTMLImageElement; x: number; y: number; width: number; height: number }
 export interface OverlayTools {
   assets: Assets;
   /** menggambar video kecil w x h piksel; hasilnya ada di pojok kiri bawah kanvas yang dikembalikan */
   inset: (o: VideoOverlay, w: number, h: number, t: number) => HTMLCanvasElement | null;
   /** gambar w x h piksel dengan warnanya sendiri; null = warnanya tidak diubah */
-  tint: (o: ImageOverlay, image: HTMLImageElement, w: number, h: number) => HTMLCanvasElement | null;
+  tint: (o: ImageOverlay, from: Cut, w: number, h: number) => HTMLCanvasElement | null;
   layout: readonly PlacedClip[];
   /** waktu timeline dari frame klip utama yang sedang tampil */
   shown: number;
@@ -50,7 +54,7 @@ export function drawOverlays(ctx: CanvasRenderingContext2D, project: Project, t:
     // Yang diperbesar lewat titik gerak digambar sebesar ukuran terbesarnya, sama seperti ekspor.
     const fine = Math.min(4, Math.max(1, ...o.keys.map((q) => q.scale)));
     // Porosnya titik tengah gambar: o.x, o.y, kecuali teks yang menempel di tepi kiri atau kanan.
-    const edge = o.type === 'text' && o.origin !== 'center' ? sheetsOf(o, W, H, fine, total).parts[0]!.sheet : null, px = edge ? edge.cx / fine : o.x * W, py = o.y * H;
+    const edge = o.type === 'text' && o.origin !== 'center' ? sheetsOf(o, W, H, fine, total, project).parts[0]!.sheet : null, px = edge ? edge.cx / fine : o.x * W, py = o.y * H;
     ctx.translate(dx + px, dy + py);
     if (turn) ctx.rotate(turn * DEG);
     if (k * sx !== 1 || k * sy !== 1) ctx.scale(k * sx, k * sy);
@@ -58,9 +62,9 @@ export function drawOverlays(ctx: CanvasRenderingContext2D, project: Project, t:
     if (!still && s.blur > 0) ctx.filter = `blur(${(s.blur * H).toFixed(2)}px)`;
     /** animasi sapuan: hanya sebagian lebar gambarnya yang tampil */
     const wipe = (b: Area) => { if (still || (s.from <= 0 && s.to >= 1)) return; ctx.beginPath(); ctx.rect(b.x + s.from * b.width, b.y, Math.max(0, s.to - s.from) * b.width, b.height); ctx.clip(); };
-    const local = still && !(o.type === 'shape' && (o.shape === 'progress' || o.shape === 'ring')) ? o.duration / 2 : t - o.start;
+    const local = still && !(o.type === 'shape' && (o.shape === 'progress' || o.shape === 'ring')) && !('route' in o && o.route) ? o.duration / 2 : t - o.start;
     const plain = o.type === 'text' && k * sx === 1 && sy === 1 && !turn && (still || (s.alpha === 1 && !s.blur && s.from <= 0 && s.to >= 1)) && isPlain(o) && o.blend === 'normal';
-    const box = o.type === 'text' ? (plain ? drawText(text, o, W, H) : drawSheet(ctx, o, W, H, fine, total, local, wipe)) : o.type === 'shape' ? drawSheet(ctx, o, W, H, fine, total, local, wipe) : o.type === 'image' ? drawImage(ctx, o, W, H, tools, wipe) : drawVideo(ctx, o, W, H, t, tools, wipe);
+    const box = o.type === 'text' ? (plain ? drawText(text, o, W, H) : drawSheet(ctx, o, W, H, fine, total, local, wipe, project)) : o.type === 'shape' ? drawSheet(ctx, o, W, H, fine, total, local, wipe, project) : o.type === 'image' ? drawImage(ctx, o, W, H, t - o.start, tools, wipe) : drawVideo(ctx, o, W, H, t, tools, wipe);
     ctx.restore();
     // Kotak pilihan ikut membesar dari titik tengahnya, kecuali oleh animasi masuk/keluar.
     if (box) { const g = pose.scale - 1; boxes.set(o.id, { x: box.x + dx - (box.width * g) / 2, y: box.y + dy - (box.height * g) / 2, width: box.width * pose.scale, height: box.height * pose.scale, turn: pose.rotation }); }
@@ -71,25 +75,27 @@ export function drawOverlays(ctx: CanvasRenderingContext2D, project: Project, t:
 }
 
 // ---------- teks dan bentuk ----------
-interface Held { size: string; parts: { sheet: Sheet; key: string | null; ctx: CanvasRenderingContext2D }[] }
+interface Held { size: string; /** rute dan klip yang dipakai saat dibuat; undefined bila overlay ini tidak mengikuti jejak */ from?: [unknown, unknown]; parts: { sheet: Sheet; key: string | null; ctx: CanvasRenderingContext2D }[] }
 /** Gambar yang sudah jadi, disimpan selama overlay-nya tidak berubah; digambar ulang hanya bila keadaannya (penanda) berubah. */
 const held = new WeakMap<Overlay, Held>();
 let probe: Pen | null = null;
 const newCanvas = () => document.createElement('canvas').getContext('2d')!;
-function sheetsOf(o: TextOverlay | ShapeOverlay, W: number, H: number, fine: number, total: number): Held {
+function sheetsOf(o: TextOverlay | ShapeOverlay, W: number, H: number, fine: number, total: number, project: Project): Held {
   // Banyaknya font termuat ikut dihitung: tulisan yang sempat digambar sebelum hurufnya datang harus digambar ulang.
   const size = `${W} ${H} ${fine} ${o.type === 'text' ? document.fonts.size : o.of === 'project' ? total : 0}`;
   let h = held.get(o);
-  if (h?.size !== size) {
+  const from: Held['from'] = o.route ? [project.routes.find((r) => r.id === o.route!.id), project.clips] : undefined;
+  if (h?.size !== size || h.from?.[0] !== from?.[0] || h.from?.[1] !== from?.[1]) {
+    const live = liveOf(project, o, getMedia);
     probe ??= newCanvas() as unknown as Pen;
-    const w = W * fine, hh = H * fine, sheets = o.type === 'text' ? [textSheet(probe, o, w, hh)] : o.shape === 'spotlight' ? [shapeSheet(o, w, hh, total, 'hole'), shapeSheet(o, w, hh, total, 'edge')] : [shapeSheet(o, w, hh, total)];
-    h = { size, parts: sheets.map((sheet) => ({ sheet, key: null, ctx: newCanvas() })) };
+    const w = W * fine, hh = H * fine, sheets = o.type === 'text' ? [textSheet(probe, o, w, hh, live)] : o.shape === 'spotlight' ? [shapeSheet(o, w, hh, total, 'hole'), shapeSheet(o, w, hh, total, 'edge')] : [shapeSheet(o, w, hh, total, 'all', live)];
+    h = { size, from, parts: sheets.map((sheet) => ({ sheet, key: null, ctx: newCanvas() })) };
     held.set(o, h);
   }
   return h;
 }
-function drawSheet(ctx: CanvasRenderingContext2D, o: TextOverlay | ShapeOverlay, W: number, H: number, fine: number, total: number, local: number, wipe: (b: Area) => void): Area {
-  const h = sheetsOf(o, W, H, fine, total);
+function drawSheet(ctx: CanvasRenderingContext2D, o: TextOverlay | ShapeOverlay, W: number, H: number, fine: number, total: number, local: number, wipe: (b: Area) => void, project: Project): Area {
+  const h = sheetsOf(o, W, H, fine, total, project);
   h.parts.forEach((p, i) => {
     const { sheet: s, ctx: c } = p, key = s.key(local);
     if (p.key !== key) {
@@ -147,15 +153,23 @@ function mirror(ctx: CanvasRenderingContext2D, o: ImageOverlay | VideoOverlay, b
 }
 /** Sama dengan imageTable() di server/lib/grading.ts: tepi gelap dan ketajaman tidak berlaku untuk gambar tempelan. */
 const plainImage = (o: ImageOverlay) => plainLayer({ amount: 1, grade: { ...o.grade, vignette: 0, sharpness: 0 }, color: o.tone });
-function drawImage(ctx: CanvasRenderingContext2D, o: ImageOverlay, W: number, H: number, tools: OverlayTools, wipe: (b: Area) => void): Area | null {
-  const a = tools.assets.image(o.mediaId);
+function pictureAt(o: ImageOverlay, local: number, assets: Assets): Cut | null {
+  const anim = getMedia(o.mediaId)?.anim;
+  if (!anim) { const a = assets.image(o.mediaId); return a && { image: a.image, x: 0, y: 0, width: a.width, height: a.height }; }
+  const at = animCell(anim, animFrame(anim, local, o)), image = assets.sheet(o.mediaId, at.sheet, anim.sheets);
+  return image && { image, x: at.x, y: at.y, width: anim.width, height: anim.height };
+}
+function drawImage(ctx: CanvasRenderingContext2D, o: ImageOverlay, W: number, H: number, local: number, tools: OverlayTools, wipe: (b: Area) => void): Area | null {
+  const a = pictureAt(o, local, tools.assets);
   if (!a) return null;
   const width = o.width * W, height = width / (a.width / a.height), box = { x: o.x * W - width / 2, y: o.y * H - height / 2, width, height };
   wipe(box);
   frame(ctx, o, W, H, a.width / a.height);
   if (o.radius > 0 || o.mask !== 'none') ctx.clip();
   mirror(ctx, o, box);
-  ctx.drawImage((plainImage(o) ? null : tools.tint(o, a.image, box.width, box.height)) ?? a.image, box.x, box.y, box.width, box.height);
+  const tinted = plainImage(o) ? null : tools.tint(o, a, box.width, box.height);
+  if (tinted) ctx.drawImage(tinted, box.x, box.y, box.width, box.height);
+  else ctx.drawImage(a.image, a.x, a.y, a.width, a.height, box.x, box.y, box.width, box.height);
   return box;
 }
 /** Latarnya sudah hilang: bentuk, garis tepi, dan tepi lembut bingkainya tidak berlaku lagi, sama seperti di ekspor. */

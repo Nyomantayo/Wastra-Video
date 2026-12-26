@@ -10,6 +10,7 @@ import { useShortcuts } from '../lib/shortcuts.ts';
 import { BackgroundPanel } from '../panels/BackgroundPanel.tsx';
 import { MediaPanel } from '../panels/MediaPanel.tsx';
 import { MusicPanel } from '../panels/MusicPanel.tsx';
+import { offerFill } from '../features/contoh/slots.ts';
 import { TitlePanel } from '../features/titles/TitlePanel.tsx';
 import { VoicePanel } from '../panels/VoicePanel.tsx';
 import { LevelMeter } from '../features/audio/LevelMeter.tsx';
@@ -71,7 +72,7 @@ function Workspace() {
       style={{ '--left': `${sizes.left}px`, '--right': `${sizes.right}px`, '--timeline': `${sizes.timeline}px` } as CSSProperties}
       onDragOver={(e) => { if (files(e)) { e.preventDefault(); setDropping(true); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false); }}
-      onDrop={(e) => { if (files(e)) { e.preventDefault(); setDropping(false); setUi({ tab: 'media' }); void uploadAll(e.dataTransfer.files); } }}
+      onDrop={(e) => { if (files(e)) { e.preventDefault(); setDropping(false); setUi({ tab: 'media' }); void uploadAll(e.dataTransfer.files).then(offerFill); } }}
     >
       <EditorBar />
       <Offline />

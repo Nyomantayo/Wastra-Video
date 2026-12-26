@@ -12,6 +12,8 @@ import { getMedia, useApp } from '../state/app.ts';
 import { frameOf, snapMove, snapTargets } from '../features/titles/snap.ts';
 import { pickedOverlays, pickOverlay, shiftOps, wholeGroup, withGroup } from '../features/titles/groups.ts';
 import { InlineText } from '../features/titles/InlineText.tsx';
+import { shown } from '../../../shared/slot.ts';
+import { SlotStage } from '../features/contoh/Slots.tsx';
 import { SafeArea } from '../features/titles/SafeArea.tsx';
 import { commitDraft, select, selectMany, setDraft, useEditor } from '../state/editor.ts';
 import { setUi, toast, useUi } from '../state/ui.ts';
@@ -196,6 +198,7 @@ export function Stage() {
           <SafeArea />
           <SelectionBox />
           <InlineText />
+          <SlotStage />
           <StageTools />
           <ZoomPicker />
           <CensorBox />
@@ -215,7 +218,7 @@ export function Stage() {
 const snap = (v: number, target: number, pixels: number) => (Math.abs(v - target) * pixels < 7 ? target : Math.round(v * 1e4) / 1e4);
 
 function EmptyStage() {
-  const media = useApp((s) => s.media), ready = media.filter((m) => m.status === 'ready' && m.kind !== 'audio'), first = ready.find((m) => m.is360 && m.kind !== 'image') ?? ready.find((m) => m.is360) ?? ready[0];
+  const media = useApp((s) => s.media), ready = shown(media).filter((m) => m.status === 'ready' && m.kind !== 'audio'), first = ready.find((m) => m.is360 && m.kind !== 'image') ?? ready.find((m) => m.is360) ?? ready[0];
   return (
     <div className="stage-empty">
       <Clapperboard size={30} strokeWidth={1.4} />

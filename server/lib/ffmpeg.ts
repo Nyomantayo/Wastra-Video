@@ -135,6 +135,11 @@ export async function packetTimes(file: string): Promise<number[]> {
   const { out } = await ffprobe(['-select_streams', 'v:0', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', file]);
   return out.split(/[\r\n,]+/).map(Number.parseFloat).filter(Number.isFinite).sort((a, b) => a - b);
 }
+/** Ukuran dan waktu tiap gambar sebuah GIF atau APNG. */
+export async function probeFrames(file: string, format: string): Promise<{ streams: { width: number; height: number }[]; packets: { pts_time?: string; duration_time?: string }[] }> {
+  const { out } = await ffprobe(['-f', format, '-select_streams', 'v:0', '-show_entries', 'stream=width,height:packet=pts_time,duration_time', '-of', 'json', file]);
+  return { streams: [], packets: [], ...JSON.parse(out || '{}') };
+}
 export async function probe(file: string): Promise<any> {
   const { out, err, code } = await ffprobe(['-print_format', 'json', '-show_format', '-show_streams', file]);
   if (code !== 0) {

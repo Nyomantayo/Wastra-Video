@@ -6,6 +6,8 @@ import { clipStarts, jointsOf } from '../../../shared/sound.ts';
 import { layoutClips, projectDuration, type PlacedClip } from '../../../shared/timeline.ts';
 import { layersOf, overlayLanes, trackGain, trackOf } from '../../../shared/tracks.ts';
 import { player } from '../engine/player.ts';
+import { isEmptySlot } from '../../../shared/slot.ts';
+import { fillFrom } from '../features/contoh/slots.ts';
 import { SoundJoint } from '../features/audio/SoundJoint.tsx';
 import { addAudio, addClip, addMarker, duplicateSelection, removeSelection, splitAtPlayhead } from '../lib/actions.ts';
 import { draggedMedia } from '../lib/drag-media.ts';
@@ -165,6 +167,10 @@ export function Timeline() {
       if (done) { clearHints(); addAudio(m, isVoice(m) ? 'voice' : 'music', t); }
       return;
     }
+    // Di atas bagian kosong, rekamannya mengisi bagian itu, bukan disisipkan di sebelahnya.
+    const vacant = layout.find((p) => isEmptySlot(p.clip) && t >= p.start && t < p.end);
+    useDragHints.setState({ over: vacant?.clip.id ?? null });
+    if (vacant) { useDragHints.setState({ insert: null }); if (done) { clearHints(); void fillFrom([m], vacant.clip); } return; }
     const index = layout.filter((p) => (p.start + p.end) / 2 < t).length;
     useDragHints.setState({ insert: layout[index]?.start ?? duration });
     if (done) { clearHints(); addClip(m, index); }

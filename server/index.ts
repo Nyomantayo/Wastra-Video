@@ -12,6 +12,7 @@ import { fontFile } from './lib/fonts.ts';
 import { library, importFile, refreshMotion, refreshTech, resumeImports, SUPPORTED } from './media.ts';
 import { convertMedia, exportInfo, exportProject, FORMATS, freezeFrame, mediaFrame, projectFrame, savePhoto, type Format, type FrameView } from './render.ts';
 import { body, jpeg, json, num, on, oneOf, routes, sendFile, type Handler } from './http.ts';
+import { animSheet } from './lib/anim.ts';
 import { UserError } from './lib/errors.ts';
 import { publish, subscribe } from './lib/events.ts';
 import { checkFfmpeg } from './lib/ffmpeg-check.ts';
@@ -96,6 +97,7 @@ const derived = (name: (m: ReturnType<typeof store.getMedia>) => string) => ({ r
   sendFile(req, res, mediaFile(m.id, name(m)), { cache: 'private, max-age=0, must-revalidate' });
 };
 on('GET', '/api/media/:id/proxy', derived((m) => (m.kind === 'audio' ? 'audio.m4a' : m.kind === 'image' ? 'proxy.png' : 'proxy.mp4')));
+on('GET', '/api/media/:id/anim/:n', ({ req, res, p }) => { const m = store.getMedia(p[0]!), n = Number(p[1]); if (!m.anim || !(n >= 0 && n < m.anim.sheets)) throw new UserError('Lembar gambar itu tidak ada', 404); sendFile(req, res, animSheet(m.id, Math.floor(n)), { cache: 'private, max-age=0, must-revalidate' }); });
 on('GET', '/api/media/:id/motion', async (x) => { await refreshMotion([store.getMedia(x.p[0]!)]); derived(() => MOTION_FILE)(x); });
 on('GET', '/api/media/:id/thumbs', derived(() => 'thumbs.jpg'));
 on('GET', '/api/media/:id/thumbs.json', derived(() => 'thumbs.json'));

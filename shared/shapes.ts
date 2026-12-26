@@ -1,6 +1,8 @@
 /** Garis luar semua bentuk sebagai rangkaian titik, supaya bisa "digambar" sebagian (0..1) dengan cara yang sama di preview dan ekspor. */
 import { easeOut, gradient, shadowOnly, type Pen } from './pen.ts';
 import { drawMotif } from './motif.ts';
+import { TOUR_ICONS } from './icons.ts';
+import { QR_QUIET, qrOf, type Qr } from './qr.ts';
 import type { Cutout, ShapeOverlay } from './project.ts';
 
 export type Pt = [number, number];
@@ -9,10 +11,11 @@ export type ShapeName = ShapeOverlay['shape'];
 export const SHAPE_LABELS: Record<ShapeName, string> = {
   rect: 'Kotak', ellipse: 'Lingkaran', line: 'Garis', arrow: 'Panah', spotlight: 'Sorotan', scribble: 'Lingkari', underline: 'Garis bawah', bubble: 'Balon ucapan', star: 'Bintang', triangle: 'Segitiga', polygon: 'Segi banyak', heart: 'Hati',
   burst: 'Ledakan', ribbon: 'Pita', frame: 'Bingkai', progress: 'Bilah kemajuan', ring: 'Cincin waktu', thumb: 'Jempol', bell: 'Lonceng', pin: 'Lokasi', check: 'Centang', cross: 'Silang', play: 'Putar', cursor: 'Kursor',
+  doodle: 'Panah coretan', alert: 'Tanda seru', clock: 'Jam', tag: 'Harga', ticket: 'Tiket', parking: 'Parkir', toilet: 'Toilet', wifi: 'Wifi', camera: 'Kamera', food: 'Makanan', bed: 'Kamar', phone: 'Ponsel', info: 'Info', mosque: 'Musala', bag: 'Belanja', mountain: 'Gunung', wave: 'Air', sun: 'Matahari', leaf: 'Daun', qr: 'Kode QR', route: 'Peta rute', profile: 'Naik turun jalur',
 };
 export const MASK_LABELS: Record<Cutout, string> = { none: 'Utuh', circle: 'Lingkaran', heart: 'Hati', star: 'Bintang', hexagon: 'Segi enam', diamond: 'Ketupat', blob: 'Gumpalan', arch: 'Gapura' };
 /** Bentuk yang hanya berupa garis; tidak punya bagian dalam. */
-export const isStroke = (s: ShapeName) => s === 'line' || s === 'arrow' || s === 'scribble' || s === 'underline';
+export const isStroke = (s: ShapeName) => s === 'line' || s === 'arrow' || s === 'scribble' || s === 'underline' || s === 'doodle';
 
 const TAU = Math.PI * 2;
 /** Jumlah ruas lengkungan supaya selisihnya dari lingkaran asli di bawah 0,1 piksel. */
@@ -50,6 +53,7 @@ export function maskLines(m: Cutout, w: number, h: number): Pt[] {
 
 // ---------- ikon buatan sendiri, kotak 24 x 24 ----------
 const ICONS: Partial<Record<ShapeName, string>> = {
+  ...TOUR_ICONS,
   thumb: 'M2.6 10 L5.4 10 Q6 10 6 10.6 L6 20.4 Q6 21 5.4 21 L2.6 21 Q2 21 2 20.4 L2 10.6 Q2 10 2.6 10 Z M8 10.2 C9.8 8.6 11.4 6 11.9 3.2 C12.1 2.2 12.9 1.6 13.8 1.8 C15.4 2.1 16.2 3.6 16 5.2 C15.9 6.5 15.5 7.8 15.1 9 L20 9 C21.4 9 22.3 10.2 22 11.5 L20.2 19 C19.9 20.2 18.9 21 17.7 21 L10.5 21 C9.5 21 8.7 20.7 8 20.2 Z',
   bell: 'M12 2 C12.9 2 13.6 2.7 13.6 3.6 L13.6 4.3 C16.7 5 18.9 7.7 18.9 11 L18.9 15 L20.7 17.3 C21.1 17.9 20.7 18.6 20 18.6 L4 18.6 C3.3 18.6 2.9 17.9 3.3 17.3 L5.1 15 L5.1 11 C5.1 7.7 7.3 5 10.4 4.3 L10.4 3.6 C10.4 2.7 11.1 2 12 2 Z M9.3 19.9 L14.7 19.9 C14.5 21.4 13.4 22.3 12 22.3 C10.6 22.3 9.5 21.4 9.3 19.9 Z',
   pin: 'M12 1.6 C7.5 1.6 4.2 4.9 4.2 9.2 C4.2 14.5 10 19.6 12 22.4 C14 19.6 19.8 14.5 19.8 9.2 C19.8 4.9 16.5 1.6 12 1.6 Z M12 6.2 C13.7 6.2 15 7.5 15 9.2 C15 10.9 13.7 12.2 12 12.2 C10.3 12.2 9 10.9 9 9.2 C9 7.5 10.3 6.2 12 6.2 Z',
@@ -103,6 +107,11 @@ export function shapeLines(o: Look, w: number, h: number): Line[] {
       for (let i = 0; i <= n; i++) { const t = i / n; a.push([(t - 0.5) * w, h * (-0.3 - 0.2 * Math.sin(t * Math.PI) + 0.05 * Math.sin(t * 9))]); }
       for (let i = 1; i <= n; i++) { const t = i / n; a.push([(0.5 - t * 0.84) * w, h * (-0.3 + 0.8 * t ** 0.6 - 0.18 * Math.sin(t * Math.PI))]); }
       return one(a, false);
+    }
+    case 'doodle': {
+      // Batang yang membuat satu ikal, lalu dua goresan kepala yang sedikit tidak sama panjang seperti tulisan tangan.
+      const p = readPath('M0.6 19.5 C5.4 23.6 12.2 21.6 14 14.4 C15.8 7.2 10.4 3 8.2 7.4 C6 11.8 13 17.2 22.8 6.2 Z', w, h)[0]!.p, tip = p.at(-1)!, back = p[p.length - 3]!, dir = Math.atan2(tip[1] - back[1], tip[0] - back[0]), wing = (d: number, r: number): Pt => [tip[0] + Math.cos(dir + d) * r * box, tip[1] + Math.sin(dir + d) * r * box];
+      return [{ p, closed: false }, { p: [wing(Math.PI - 0.62, 0.34), tip, wing(Math.PI + 0.5, 0.28)], closed: false }];
     }
     case 'scribble': {
       const n = Math.max(120, parts(Math.max(w, h)) * 2), turns = 1.9;
@@ -170,6 +179,30 @@ function head(pen: Pen, tip: Pt, from: Pt, size: number): void {
   pen.stroke();
 }
 
+/** Kode QR di atas kartu terang, termasuk pinggiran kosong yang wajib ada di sekelilingnya. */
+function drawQr(pen: Pen, o: ShapeOverlay, side: number, shade: () => void, plain: () => void): void {
+  let qr: Qr | null = null;
+  try { qr = o.code ? qrOf(o.code) : null; } catch { /* isinya terlalu panjang: kartunya tetap tampil dan peringatannya ada di panel */ }
+  const count = (qr?.size ?? 21) + QR_QUIET * 2, u = side / count, edge = side / 2;
+  pen.fillStyle = o.motifColor;
+  shade();
+  // Sudut yang terlalu bulat akan memotong pinggiran kosongnya.
+  pen.beginPath(); pen.roundRect(-edge, -edge, side, side, Math.min(o.radius * side, u * QR_QUIET)); pen.fill();
+  plain();
+  if (!qr) return;
+  // Semua modul menjadi satu jalur, jadi tidak ada celah halus di antaranya.
+  pen.fillStyle = o.fill ?? '#000000';
+  pen.beginPath();
+  for (let y = 0; y < qr.size; y++) for (let x = 0; x < qr.size; x++) {
+    if (!qr.dark[y * qr.size + x]) continue;
+    let n = 1;
+    while (x + n < qr.size && qr.dark[y * qr.size + x + n]) n++;
+    pen.rect(-edge + (x + QR_QUIET) * u, -edge + (y + QR_QUIET) * u, n * u, u);
+    x += n;
+  }
+  pen.fill('nonzero');
+}
+
 export interface ShapeNow { /** bagian yang sudah digambar 0..1 */ drawn: number; /** kemajuan untuk bilah dan cincin 0..1 */ progress: number }
 /** Bagian di luar bentuk yang ikut tergambar (tebal garis, bayangan), piksel. */
 export const shapePad = (o: ShapeOverlay, S: number) => Math.ceil(o.strokeWidth * S * (o.shape === 'arrow' ? 3.2 : 1) + (o.shadow ? 0.05 * S : 0) + 2);
@@ -217,6 +250,7 @@ export function drawShape(pen: Pen, o: ShapeOverlay, S: number, now: ShapeNow): 
     pen.restore(); pen.restore();
     return;
   }
+  if (o.shape === 'qr') { pen.globalAlpha = alpha * Math.min(1, k); drawQr(pen, o, Math.min(w, h), shade, plain); pen.restore(); return; }
   const lines = shapeLines(o, w, h);
   if (o.shape === 'frame') {
     const band = o.motif ? Math.min(o.motifSize * S, Math.min(w, h) / 2) : 0, r = o.radius * Math.min(w, h), ring = (inset: number): Line => ({ p: roundBox(w - inset * 2, h - inset * 2, Math.max(0, r - inset)), closed: true });
@@ -246,7 +280,8 @@ export function drawShape(pen: Pen, o: ShapeOverlay, S: number, now: ShapeNow): 
   const drawing = !strokeOnly && !ring && k < 1 && !line, ink = line ?? (drawing ? o.fill ?? o.motifColor : null), width = sw > 0 ? sw : drawing ? 0.006 * S : 0;
   const part = ring ? Math.min(k, now.progress) : k;
   if (ink && width > 0 && part > 0.0005) {
-    const cut = part < 1 ? lines.map((l) => trim(l, part)) : lines;
+    // Kepala panah coretan baru digores sesudah batangnya selesai.
+    const cut = part >= 1 ? lines : o.shape === 'doodle' ? [trim(lines[0]!, part / 0.82), ...(part > 0.82 ? [trim(lines[1]!, (part - 0.82) / 0.18)] : [])] : lines.map((l) => trim(l, part));
     pen.strokeStyle = ink; pen.fillStyle = ink; pen.lineWidth = width;
     if (drawing) pen.globalAlpha = alpha * (1 - Math.max(0, (k - 0.6) / 0.4));
     if (strokeOnly || ring || !paint) shade();

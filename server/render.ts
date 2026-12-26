@@ -2,8 +2,10 @@
 import { createHash } from 'node:crypto';
 import { existsSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { Clip, mediaOf, type Job, type Media, type Project, type Range } from '../shared/project.ts';
+import { Clip, mediaOf, type Job, type Media, type Overlay, type Project, type Range } from '../shared/project.ts';
 import { captionShown, censorsFor } from '../shared/layers.ts';
+import { liveOf } from '../shared/route.ts';
+import { withoutEmpty } from '../shared/slot.ts';
 import { fronts, layoutClips, projectDuration, type PlacedClip } from '../shared/timeline.ts';
 import { onFrames } from '../shared/sound.ts';
 import { onAir, videoHidden } from '../shared/tracks.ts';
@@ -15,7 +17,7 @@ import { exactFps, Graph, rational, type OutputMode } from './lib/graph.ts';
 import { enqueue } from './lib/jobs.ts';
 import { mediaFile, shakeStamp } from './lib/mediadata.ts';
 import { analyzeShake, unreadShake } from './lib/shake.ts';
-import { getMedia, getProject } from './lib/store.ts';
+import { findMedia, getMedia, getProject } from './lib/store.ts';
 import { audioTracksOf } from './media.ts';
 import { markSpherical } from './lib/spherical.ts';
 import { renderAudio } from './lib/audio.ts';
@@ -89,15 +91,20 @@ async function pieceGraph(project: Project, x: Piece, t: Target): Promise<{ g: G
 }
 
 /** Bagian proyek yang memengaruhi gambar potongan ini. */
+/** Jejak yang diikuti overlay, dan bagian mana dari jejak itu yang dilewati potongan ini. */
+function liveKey(project: Project, o: Overlay, t0: number, t1: number): unknown {
+  const live = liveOf(project, o, findMedia);
+  return live && [live.route, live.clocked, live.at(t0 - o.start).sec, live.at((t0 + t1) / 2 - o.start).sec, live.at(t1 - o.start).sec, live.at(t0 - o.start).km, live.at(t1 - o.start).km];
+}
 function pieceKey(project: Project, x: Piece, t: Target, extra: unknown): string {
   const fps = exactFps(project.canvas.fps), t0 = x.from / fps, t1 = t0 + x.count / fps;
   const log = (id: string) => { const m = getMedia(id); return m.log ? [m.log, !!m.wide] : 0; };
   // Yang hanya mengubah suara tidak boleh membuat gambarnya dirender ulang.
-  const look = (p: PlacedClip | null) => p && !videoHidden(project) && (({ name: _n, note: _o, volume: _v, audioEnhance: _e, volumeKeys: _k, audioFx: _f, audioMix: _m, audioCut: _c, audioFrom: _r, take: _t, ...c }) => ({ ...c, transition: 0, src: statSync(getMedia(c.mediaId).path).mtimeMs, prep: getMedia(c.mediaId).createdAt, log: log(c.mediaId), group: project.groups.find((g) => g.id === c.group) ?? 0, shake: c.steady.mode === 'off' ? 0 : shakeStamp(c.mediaId) }))(p.clip);
+  const look = (p: PlacedClip | null) => p && !videoHidden(project) && (({ name: _n, note: _o, volume: _v, audioEnhance: _e, volumeKeys: _k, slot: _s, audioFx: _f, audioMix: _m, audioCut: _c, audioFrom: _r, take: _t, ...c }) => ({ ...c, transition: 0, src: statSync(getMedia(c.mediaId).path).mtimeMs, prep: getMedia(c.mediaId).createdAt, log: log(c.mediaId), group: project.groups.find((g) => g.id === c.group) ?? 0, shake: c.steady.mode === 'off' ? 0 : shakeStamp(c.mediaId) }))(p.clip);
   return createHash('sha1').update(JSON.stringify([RENDER_VERSION, project.canvas, project.master, t, t.mode === '360' ? x.front : 0, x.count, x.aFirst, x.bFirst, look(x.a), look(x.b), x.a ? x.b.clip.transition.type : 0,
     project.overlays.filter((o) => o.start < t1 && o.start + o.duration > t0).map((o) => ({ ...o, start: +(o.start - t0).toFixed(4), volume: 0, lane: 0, group: 0, groupName: 0,
       // Bilah kemajuan mengikuti seluruh video, jadi letak potongannya di timeline ikut menentukan gambarnya.
-      ...(o.type === 'shape' && o.of === 'project' && (o.shape === 'progress' || o.shape === 'ring') && { whole: [+t0.toFixed(4), +projectDuration(project).toFixed(4)] }), ...(o.type === 'video' ? { audioEnhance: 0, volumeKeys: 0, audioFx: 0, audioMix: 0 } : {}), hidden: o.type === 'video' ? [censorsFor(project.clips, o.mediaId), log(o.mediaId)] : 0, shake: o.type === 'video' && o.steady.mode !== 'off' ? shakeStamp(o.mediaId) : 0 })),
+      ...(o.type === 'shape' && o.of === 'project' && (o.shape === 'progress' || o.shape === 'ring') && { whole: [+t0.toFixed(4), +projectDuration(project).toFixed(4)] }), ...(((o.type === 'text' || o.type === 'shape') && o.route) && { live: liveKey(project, o, t0, t1) }), ...(o.type === 'video' ? { audioEnhance: 0, volumeKeys: 0, audioFx: 0, audioMix: 0 } : {}), hidden: o.type === 'video' ? [censorsFor(project.clips, o.mediaId), log(o.mediaId)] : 0, shake: o.type === 'video' && o.steady.mode !== 'off' ? shakeStamp(o.mediaId) : 0 })),
     { ...project.captions, second: 0, show: 0, items: project.captions.visible ? project.captions.items.filter((c) => c.start < t1 && c.end > t0).map((x) => captionShown(project.captions, x)).map(({ item: c, below }) => [c.text, below, +(c.start - t0).toFixed(4), +(c.end - t0).toFixed(4), c.wordStarts?.map((w) => +(w - t0).toFixed(4))]) : [] }, extra, ...(x.part ?? [])])).digest('hex').slice(0, 24);
 }
 
@@ -112,8 +119,9 @@ function requireDisk(bytes: number): void {
 
 /** range = hanya bagian timeline itu yang diekspor, gambar dan suaranya. */
 export function exportProject(id: string, o: { quality: Quality; mode: OutputMode; scale: number; width?: number; range?: Range; deep?: boolean }): Job {
-  const project = onAir(structuredClone(getProject(id).project));
-  if (!project.clips.length) throw new UserError('Proyek belum punya klip. Tambahkan minimal satu klip ke timeline.');
+  const { project: full, skipped, at } = withoutEmpty(getProject(id).project, findMedia), project = onAir(structuredClone(full));
+  if (!project.clips.length) throw new UserError(skipped.length ? 'Semua bagian masih kosong. Isi minimal satu bagian dengan rekaman dulu, lalu ekspor lagi.' : 'Proyek belum punya klip. Tambahkan minimal satu klip ke timeline.');
+  if (o.range && skipped.length) o = { ...o, range: { from: at(o.range.from), to: at(o.range.to) } };
   for (const c of project.clips) { readyMedia(c.mediaId); if (c.audioFrom) readyMedia(c.audioFrom.mediaId); }
   for (const a of [...project.audio, ...project.overlays.flatMap((o) => { const mediaId = mediaOf(o); return mediaId ? [{ mediaId }] : []; })]) readyMedia(a.mediaId);
   const t: Target = o.mode === '360' ? { width: o.width ?? 3840, height: (o.width ?? 3840) / 2, mode: '360' } : { width: even(project.canvas.width * o.scale), height: even(project.canvas.height * o.scale), mode: 'flat' };
@@ -159,7 +167,7 @@ export function exportProject(id: string, o: { quality: Quality; mode: OutputMod
     });
     if (o.mode === '360') await markSpherical(`${target}.part.mp4`);
     renameSync(`${target}.part.mp4`, target);
-    return { output: exportInfo(name), result: { loudness: sound.loudness } };
+    return { output: exportInfo(name), result: { loudness: sound.loudness, ...(skipped.length && { skipped: skipped.map((c) => c.name) }) } };
   });
 }
 

@@ -34,6 +34,7 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | `PATCH /api/media/:id` `{name?, log?}` | `log` = jenis rekaman log (`slog3`, `clog3`, `vlog`, `applelog`, `dlog`) atau `null` untuk video biasa. Berlaku untuk semua klip dari media itu, juga versi mundur dan gerak lambat halusnya. Biasanya sudah ditebak dari catatan kamera saat impor. |
 | `DELETE /api/media/:id` | Hanya melepas dari daftar. File tidak pernah dihapus. 409 bila masih dipakai proyek. |
 | `GET /api/media/:id/proxy` | Untuk preview, mendukung Range. 360: MP4 equirect 2880x1440 TANPA stabilisasi, GOP pendek, dengan audio. Video: MP4 maks 1280 px. Gambar: JPG/PNG. Audio: M4A. |
+| `GET /api/media/:id/anim/:n` | Lembar ke-n gambar bergerak (GIF, WebP bergerak, APNG; juga `.png` dan `.webp` yang isinya bergerak). Susunan kotak dan lama tiap gambar ada di `Media.anim` (rumusnya `shared/anim.ts`). Pada overlay gambar: `speed` dan `repeat`. Sebagai klip atau latar, gambarnya diam. |
 | `GET /api/media/:id/motion` | Float32 LE mentah, 14 angka per frame sumber (susunannya di `MOTION_STRIDE`, `shared/camera.ts`). 404 bila `hasMotion` false. |
 | `GET /api/media/:id/thumbs` | JPG sprite, kotak 192x108 berurutan, 10 kolom. Jumlah kotak & selang: header JSON di `GET /api/media/:id/thumbs.json` -> `{count, cols, tileW, tileH, interval}` |
 | `GET /api/media/:id/peaks` | `{ rate, peaks: number[], rms?: number[] }` puncak dan rata-rata audio 0..1, `rate` nilai per detik. Media lama belum punya `rms`. 404 bila tanpa audio. `/peaks/:track` = jalur suara lain (0 = pertama). |
@@ -52,6 +53,10 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | `POST /api/projects/:id/ops` `{ops: Op[], origin?}` | Atomik: semua berhasil atau tidak sama sekali. Satu panggilan = satu langkah undo. Balas `{project, canUndo, canRedo}` dan siarkan SSE `project` dengan `origin` yang sama. |
 | `POST /api/projects/:id/undo` / `redo` `{origin?}` | |
 | `POST /api/projects/:id/duplicate` | |
+| `GET /api/examples` | "Mulai dari contoh". `{builtin: [{id, name, about, goal, fields: [{id, label, sample}], duration, sections: [{name, hint, seconds}]}], mine: [{id, name, createdAt, sections, duration, width, height, output}]}` |
+| `POST /api/examples/:id/start` `{name?, goal?, values?}` | Proyek baru dari contoh. `goal` = kunci CANVAS_PRESETS atau `360`; `values` = isian per `fields.id`. Balas seperti `POST /api/projects`. |
+| `POST /api/examples` `{projectId, name}` | Simpan proyek sebagai contoh sendiri: rekamannya dikosongkan, judul, logo, musik, transisi, dan warnanya tetap (folder `project-examples`). |
+| `DELETE /api/examples/:id` | Dipindah ke folder `trash`. |
 | `POST /api/projects/:id/loudness` `{ids?, target?, apply?, origin?}` | Mengukur suara klip, voice over, dan video kecil sesudah alat suaranya, lalu menghitung volume supaya sama keras. Musik dan efek suara hanya diukur bila disebut di `ids`. Balas `{ target, quiet, short, items: [{id, lufs, volume}], ops }`: `quiet` = terlalu sunyi untuk diukur, `short` = tetap lebih pelan walau sudah dikeraskan semampunya. `apply: true` langsung memasang `ops`. |
 | `DELETE /api/projects/:id` | Dipindah ke folder `trash`, tidak dihapus. |
 | `GET /api/projects/:id/frame?t=&w=&mode=flat\|360` | JPG satu frame hasil akhir (termasuk teks & background) pada waktu timeline t. `mode=360` = panorama penuh seperti yang diunggah ke YouTube 360. |
@@ -65,6 +70,7 @@ Isi `ops` selengkapnya ada di `shared/ops.ts` (dan `editor360://guide` untuk AI 
 | `clip.move {id, index, also?: id[]}` | `also` = klip lain yang ikut pindah sebagai satu rombongan; `index` dihitung di antara klip yang tidak ikut. |
 | `clip.source {id, mediaId}` | Pindahkan klip ke media turunannya, atau kembali ke asalnya. Potongan, kamera, sensor, kurva kecepatan, titik volume, dan tempelan ikut dipetakan (rekaman mikrofon di `audioFrom` dilepas saat diputar mundur), jadi lamanya di timeline tetap. |
 | `clip.update {patch: {matte}}` | Hanya video biasa. `matte` = hasil `POST /api/media/:id/matte` ditambah `background` (latar baru, bentuknya sama dengan `canvas.background`; `null` = latar asli tetap tampil) dan `edge` -1..1 (+ = tepi digeser ke dalam). `null` = latar tidak dihapus. Video kecil: `overlay.update {patch: {matte}}` tanpa `background`, dan mengalahkan `chroma`. |
+| `clip.replace {id, mediaId, in?, seconds?}` | Ganti rekaman sebuah klip, juga untuk mengisi bagian kosong dari contoh. Panjang, transisi, warna, dan judul di atasnya tetap; rekaman yang terlalu pendek memendekkan klipnya. Tanpa `in`, detik pertama yang biasanya masih goyang dilewati. |
 | `clip.update {patch: {steady, optics}}` | Hanya video dan foto biasa, juga di `overlay.update` untuk video kecil. `steady`: `mode` `off`, `smooth` (seperti gimbal), `still` (seperti tripod), `amount` 0..1, `crop` 0..0.4 atau `null` = secukupnya. `optics`: `barrel`, `tiltX`, `tiltY`, -1..1. Rumusnya di `shared/steady.ts` dan `shared/warp.ts`. |
 | `items.move {ids, by}` | Geser teks, gambar, video kecil, suara, teks otomatis, atau penanda sekaligus, `by` detik. |
 | `overlay.order {id, to?: 'front'\|'back'\|'up'\|'down', lane?}` | Urutan tumpukan: yang lebih atas menutupi yang di bawahnya. `lane` = lajur tujuan, 0 paling bawah, -1 lajur baru di bawah semuanya. |
@@ -77,9 +83,16 @@ Isi `ops` selengkapnya ada di `shared/ops.ts` (dan `editor360://guide` untuk AI 
 | `clip.detachAudio {id, newId?}` / `clip.attachAudio {id}` | Suara klip menjadi item audio sendiri (`kind: 'clip'`, `clipId`) yang bisa digeser dan dipotong terpisah, lalu disatukan lagi. Selama terpisah, ia tetap ikut bila klipnya dipindah, dipotong, atau diubah kecepatannya. |
 | `track.update {track, patch}` | `track`: `overlay`, `caption`, `video`, `clip` (suara yang dipisahkan dari klipnya), `voice`, `sfx`, `music`. `patch`: `muted`, `solo`, `hidden`, `locked`. Berlaku sama di preview dan ekspor; isi trek terkunci menolak diubah. |
 | `project.update {master: {name?, amount?, grade?, color?, small?}}` | Warna seluruh video, dipasang sesudah warna tiap klip. `amount` = kekuatan 0..1, `small` = ikut mewarnai video kecil. |
+| `route.add {route}` `route.update {id, patch: {name?, offset?, zone?, places?}}` `route.remove {id}` | Jejak perjalanan yang diikuti peta dan angka. `offset` = detik yang ditambahkan ke jam kamera supaya cocok dengan jam GPS. Menghapus rute ikut menghapus peta dan teks yang memakainya |
 | `group.add {group: {name, ...}, clipIds?}` `group.update {id, patch}` `group.remove {id}` | Grup warna: beberapa klip mendapat satu lapisan warna yang sama (isinya seperti `master`). Klip menunjuk grupnya lewat `clip.update {patch: {group}}`. |
 | `clip.update {patch: {masks}}` | Warna sebagian, paling banyak 6 area per klip (`shared/mask.ts`). Letak dan satuannya sama dengan sensor; pada klip 360 menempel pada arah dunia. |
 | `project.update {range: {from, to} \| null}` | Titik masuk dan keluar di penggaris (detik timeline). |
+
+**Bagian kosong.** Klip dari contoh punya `slot: {hint, seconds}` dan memakai media pengganti `med_kosong` (`hidden: true`) sampai diisi. Ekspor dan paket YouTube melewatinya bersama judul yang menempel di atasnya; `result.skipped` pada job ekspor berisi nama bagian yang dilewati. Ringkasan proyek memberi jumlahnya di `empty`.
+
+**Rute perjalanan.** `PUT /api/projects/:id/route?name=jejak.gpx` (isi kiriman = file GPX atau KML), `POST /api/projects/:id/route {path}` (file di komputer ini), atau `POST /api/projects/:id/route/from/:mediaId` (GPS di dalam `.insv`) menambah satu rute dan membalas `{id, name, km, seconds, climb, start, places, covered, offset}`; `covered` = bagian rekaman yang jamnya masuk ke jejak. `GET /api/projects/:id/gps` menyebut rekaman yang menyimpan GPS. Overlay mengikutinya lewat `route: {id, by}`: `clock` = letak saat adegan itu direkam (`Media.recordedAt` + detik sumber + `offset`), `even` = seluruh rute selama overlay tampil. Bentuk `route` = peta, `profile` = naik turun jalur (`fill` kartu, `motifColor` jalur yang belum, `stroke` jalur yang sudah dilewati). Di dalam teks: `{kecepatan} {tinggi} {jarak} {sisa} {naik} {jam} {tempat}`. Titik disimpan paling banyak sekitar 1.000 per rute; jarak dan tanjakan dihitung dari semua titik sebelum dijarangkan. Peta digambar dari titiknya sendiri, tanpa ubin peta internet. Batasnya: KMZ dan FIT belum dibaca, begitu juga GPS di file GoPro dan DJI.
+
+**Kode QR.** Bentuk `qr`: `code` = isinya, `fill` = warna kode, `motifColor` = warna dasar; pinggiran kosong 4 modul sudah termasuk ukurannya. Pembuat dan pembacanya di `shared/qr.ts`. `GET /api/projects/:id/qr` membaca kembali tiap kode dari gambar hasil ekspor di tengah waktu tampilnya: `{codes: [{id, ok, problem, damage, warnings}]}`. Batas ukuran `QR_MIN` (6 piksel per modul pada 1080p) diukur dengan OpenCV pada video yang diperkecil ke 480p dan dimampatkan sampai CRF 36: mulai ukuran itu semua gambar terbaca, sedangkan 3 sampai 5 piksel sering gagal.
 
 ### Suara
 Rumusnya satu untuk preview dan ekspor (`shared/sound.ts`, `mix.ts`, `dsp.ts`). Semua isian di bawah punya nilai bawaan, jadi proyek lama terdengar sama.
@@ -107,7 +120,7 @@ Rumusnya satu untuk preview dan ekspor (`shared/sound.ts`, `mix.ts`, `dsp.ts`). 
 
 | Rute | Isi |
 |---|---|
-| `GET /api/templates?builtin=1` | `{mine, builtin?}`. `mine` = buatan pemakai (folder `templates` di workspace, bisa dipakai di semua proyek), `builtin` = 56 bawaan dari `shared/templates.ts`. |
+| `GET /api/templates?builtin=1` | `{mine, builtin?}`. `mine` = buatan pemakai (folder `templates` di workspace, bisa dipakai di semua proyek), `builtin` = 74 bawaan dari `shared/templates.ts`. |
 | `POST /api/templates` `{name, category, duration, canvas, anchor, width, items}` | Simpan template; `id` boleh kosong. Bentuknya `Template` di `shared/templates.ts`. |
 | `DELETE /api/templates/:id` | Dipindah ke folder `trash`. |
 

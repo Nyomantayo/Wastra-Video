@@ -1,8 +1,9 @@
-import { ImagePlus, Trash2 } from 'lucide-react';
+import { ImagePlus, QrCode, Route, Trash2 } from 'lucide-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { Overlay } from '../../../../shared/project.ts';
 import { SHAPE_LABELS } from '../../../../shared/shapes.ts';
 import { TEMPLATE_CATEGORIES, type Template, type TemplateCategory } from '../../../../shared/templates.ts';
+import { shown } from '../../../../shared/slot.ts';
 import { layersOf } from '../../../../shared/tracks.ts';
 import { player } from '../../engine/player.ts';
 import { addImageOverlay, addOverlay } from '../../lib/actions.ts';
@@ -15,6 +16,8 @@ import { Button, IconButton, Segmented } from '../../ui/kit.tsx';
 import { Thumb } from '../../ui/Thumb.tsx';
 import { groupLabel } from './GroupBlock.tsx';
 import { withGroup } from './groups.ts';
+import { QrDialog } from '../qr/QrForm.tsx';
+import { RouteDialog } from '../rute/RouteDialog.tsx';
 import { SHAPE_GROUPS, TEXT_STYLES, type ShapeLook, type TextLook } from './looks.ts';
 import { Preview } from './Preview.tsx';
 import { addTemplate, allTemplates, loadTemplates, removeTemplate, useTemplates } from './store.ts';
@@ -77,8 +80,13 @@ const StyleButton = memo(function StyleButton({ s, add }: { s: (typeof TEXT_STYL
 }, (a, b) => a.s === b.s);
 
 function Shapes() {
+  const [qr, setQr] = useState(false), [route, setRoute] = useState(false);
   return (
     <>
+      <Button block icon={QrCode} onClick={() => setQr(true)}>Buat kode QR</Button>
+      <Button block icon={Route} onClick={() => setRoute(true)}>Peta rute perjalanan</Button>
+      {qr && <QrDialog onClose={() => setQr(false)} />}
+      {route && <RouteDialog onClose={() => setRoute(false)} />}
       {SHAPE_GROUPS.map((g) => (
         <div key={g.name} className="stack" style={{ gap: 6 }}>
           <h3 className="sub">{g.name}</h3>
@@ -95,11 +103,11 @@ const ShapeButton = memo(function ShapeButton({ name, look }: { name: string; lo
 });
 
 function Images() {
-  const media = useApp((s) => s.media), images = media.filter((m) => m.kind === 'image' && m.status === 'ready');
-  const add = async () => { for (const m of await uploadAll(await pickFiles('.png,.jpg,.jpeg,.webp'))) await whenReady(m.id).then(addImageOverlay).catch(toastError); };
+  const media = useApp((s) => s.media), images = shown(media).filter((m) => m.kind === 'image' && m.status === 'ready');
+  const add = async () => { for (const m of await uploadAll(await pickFiles('.png,.jpg,.jpeg,.webp,.gif,.apng'))) await whenReady(m.id).then(addImageOverlay).catch(toastError); };
   return (
     <>
-      <p className="hint">Logo, foto, atau gambar bertransparansi. Potong menjadi lingkaran, hati, atau bintang di panel kanan.</p>
+      <p className="hint">Logo, foto, atau gambar bergerak (GIF, WebP, APNG), juga yang bertransparansi. Potong menjadi lingkaran, hati, atau bintang di panel kanan.</p>
       {images.length > 0 && <div className="sticker-grid">{images.map((m) => <button key={m.id} type="button" data-tip={`Tempel ${m.name}`} aria-label={`Tempel ${m.name}`} onClick={() => addImageOverlay(m)}><Thumb media={m} /></button>)}</div>}
       <Button block icon={ImagePlus} onClick={() => void add()}>Tempel gambar</Button>
     </>

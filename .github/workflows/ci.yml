@@ -31,6 +31,11 @@ jobs:
       - name: Check types
         run: npm run typecheck
       - name: Run tests
-        run: npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/ci-reporter.mjs --test-reporter-destination=stdout
+        shell: bash # Fails when the tests fail, not when tee does
+        run: npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/ci-reporter.mjs --test-reporter-destination=stdout 2>&1 | tee "$RUNNER_TEMP/tests.log"
+      - name: Explain the failure
+        if: failure()
+        shell: bash
+        run: node scripts/ci-why.mjs "$RUNNER_TEMP/tests.log"
       - name: Build the interface
         run: npm run build

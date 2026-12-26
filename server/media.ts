@@ -11,7 +11,9 @@ import { ffmpeg, packetTimes, probe } from './lib/ffmpeg.ts';
 import { gpu, proxyArgs } from './lib/gpu.ts';
 import { exactFps, Graph } from './lib/graph.ts';
 import { readInsv } from './lib/insv.ts';
+import { recordedAt } from './lib/recorded.ts';
 import { guessLog } from './lib/logguess.ts';
+import { animInfo, animKind, pictureOf, prepareAnim, type AnimKind } from './lib/anim.ts';
 import { mediaDir, mediaFile, motionOf, saveTech, shakeStamp, type Tech } from './lib/mediadata.ts';
 import { lensBlock, NEUTRAL_SEAM } from './lib/params.ts';
 import { DIR, DISK_RESERVE, freeBytes, ROOT } from './lib/paths.ts';
@@ -20,7 +22,7 @@ import { computeMotion, upgradeMotion, writeMotion } from './lib/stabilize.ts';
 import { findMedia, insideWorkspace, listMedia, saveMedia } from './lib/store.ts';
 import { extractTracks, type AudioTrack } from './lib/tracks.ts';
 
-const VIDEO = ['.insv', '.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'], IMAGE = ['.jpg', '.jpeg', '.png', '.webp', '.bmp'], AUDIO = ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.flac', '.weba'];
+const VIDEO = ['.insv', '.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'], IMAGE = ['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif', '.apng'], AUDIO = ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.flac', '.weba'];
 export const SUPPORTED = [...VIDEO, ...IMAGE, ...AUDIO];
 export const THUMB = { cols: 10, tileW: 192, tileH: 108, max: 60 };
 
@@ -63,7 +65,9 @@ async function identify(path: string, name: string, extra: Partial<Media>, force
   const old = findMedia(id);
   if (old && old.status !== 'error' && !force) return { media: old, prepare: async () => {} };
 
-  const info = await probe(path), all = info.streams as any[];
+  // GIF, APNG, dan WebP bergerak dikenali dari isinya. FFmpeg 8 tidak bisa membuka WebP bergerak, jadi ukurannya dibaca sendiri.
+  const moves = IMAGE.includes(extname(name).toLowerCase()) ? animKind(path) : null, size = moves && (await animInfo(path, moves));
+  const info = size ? { format: {}, streams: [{ codec_type: 'video', codec_name: moves, width: size.width, height: size.height, pix_fmt: 'rgba' }] } : await probe(path), all = info.streams as any[];
   const videos = all.filter((s) => s.codec_type === 'video' && !s.disposition?.attached_pic), audio = all.find((s) => s.codec_type === 'audio');
   const v = videos[0], ext = extname(name).toLowerCase();
   const still = v && (IMAGE.includes(ext) || (['mjpeg', 'png', 'webp', 'bmp'].includes(v.codec_name) && !(Number(info.format.duration) > 0.1)));
@@ -100,6 +104,8 @@ async function identify(path: string, name: string, extra: Partial<Media>, force
     duration: fps ? frames / fps : kind === 'image' ? 0 : seconds, width, height, fps, frames,
     hasAudio: !!audio && kind !== 'image', hasMotion: false, camera: '', createdAt: new Date().toISOString(), status: 'processing', progress: 0, ...(old?.derived && { derived: old.derived, is360: old.is360 }), ...extra,
   };
+  const at = media.derived ? undefined : recordedAt(info);
+  if (v && kind !== 'image' && at !== undefined) media.recordedAt = at;
   if (v) {
     // Versi mundur dan gerak lambat halus berisi gambar log yang sama dengan rekaman asalnya, tetapi filenya tidak lagi mencatat itu.
     const from = media.derived && (findMedia(media.derived.from) ?? old);
@@ -108,7 +114,7 @@ async function identify(path: string, name: string, extra: Partial<Media>, force
     const log = (old ?? from) ? (old ?? from)!.log : kind === 'image' ? undefined : guessLog(path, v, info);
     if (log) media.log = log;
   }
-  return { media, prepare: () => prepare(media, v, info) };
+  return { media, prepare: () => prepare(media, v, info, moves) };
 }
 
 const isFull = (v: any) => v?.color_range === 'pc' || /^yuvj/.test(v?.pix_fmt ?? '');
@@ -133,7 +139,7 @@ async function replaceFile(id: string, n: string): Promise<void> {
   }
 }
 
-async function prepare(m: Media, v: any, info: any): Promise<void> {
+async function prepare(m: Media, v: any, info: any, moves: AnimKind | null = null): Promise<void> {
   mkdirSync(mediaDir(m.id), { recursive: true });
   if (freeBytes() < DISK_RESERVE) throw new UserError('Sisa disk kurang dari 5 GB. Kosongkan ruang dulu sebelum menambah media.', 507);
   let last = 0;
@@ -180,7 +186,9 @@ async function prepare(m: Media, v: any, info: any): Promise<void> {
   }
 
   if (m.kind === 'image') {
-    await ffmpeg({ args: ['-i', m.path, '-frames:v', '1', '-vf', `scale='min(${m.is360 ? 4096 : 2560},iw)':-2:flags=lanczos`, '-update', '1', file('part.proxy.png')] });
+    delete m.anim;
+    if (moves) { const a = await prepareAnim(m.id, m.path, moves, (p) => report(0.9 * p)); if (a) m.anim = a; }
+    await ffmpeg({ args: ['-i', pictureOf(m), '-frames:v', '1', '-vf', `scale='min(${m.is360 ? 4096 : 2560},iw)':-2:flags=lanczos`, '-update', '1', file('part.proxy.png')] });
     await commit('proxy.png');
     await ffmpeg({ args: ['-i', file('proxy.png'), '-frames:v', '1', '-vf', `${m.is360 ? 'crop=iw*0.45:ih*0.506,' : ''}scale=${THUMB.tileW}:${THUMB.tileH}:force_original_aspect_ratio=increase,crop=${THUMB.tileW}:${THUMB.tileH}`, '-update', '1', file('part.thumbs.jpg')] });
     await commit('thumbs.jpg');

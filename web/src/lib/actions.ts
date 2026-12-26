@@ -6,6 +6,7 @@ import { newId, type OpInput } from '../../../shared/ops.ts';
 import type { AudioItem, Clip, Media, Overlay, OverlayKey, Project } from '../../../shared/project.ts';
 import { clipsAt, layoutClips, overlayPose, projectDuration, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
 import { player, usePlayback } from '../engine/player.ts';
+import { fillNext } from '../features/contoh/slots.ts';
 import { splitOps, splitWord } from '../features/captions/edit.ts';
 import { wholeGroup } from '../features/titles/groups.ts';
 import { getMedia, useApp } from '../state/app.ts';
@@ -40,6 +41,7 @@ export function addClip(media: Media, index?: number) {
   if (!p) return;
   if (media.status !== 'ready') { toast(`${media.name} masih disiapkan. Tunggu sebentar.`); return; }
   if (media.kind === 'audio') { addAudio(media, 'music'); return; }
+  if (index === undefined && fillNext(media)) return;
   const id = newId('clip'), at = index ?? p.clips.length;
   const ok = commit([{ op: 'clip.add', index: at, clip: { id, mediaId: media.id, in: 0, out: media.kind === 'image' ? IMAGE_SECONDS : media.duration } }]);
   if (!ok) return;

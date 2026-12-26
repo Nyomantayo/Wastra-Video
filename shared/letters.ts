@@ -10,7 +10,7 @@ const seg = new Intl.Segmenter('id', { granularity: 'grapheme' });
 export const graphemes = (s: string) => Array.from(seg.segment(s), (x) => x.segment);
 export const plainLetters = (l: Letters) => l.in === 'none' && l.out === 'none' && l.loop === 'none';
 /** Teks tanpa gaya baru digambar seperti versi pertama, sampai ke pikselnya. */
-export const isPlain = (o: TextOverlay) => o.origin === 'center' && !o.gradient && o.outlineWidth === 0.14 && !(o.shadow && o.shadowStyle) && !o.glow && !o.spacing && o.lineHeight === 1.22 && !o.uppercase && !o.underline && o.boxRadius === 0.22 && o.boxPadX === 0.45 && o.boxPadY === 0.25 && !o.boxLines && !o.curve && !o.accent && !o.count && plainLetters(o.letters);
+export const isPlain = (o: TextOverlay) => o.origin === 'center' && !o.gradient && o.outlineWidth === 0.14 && !(o.shadow && o.shadowStyle) && !o.glow && !o.spacing && o.lineHeight === 1.22 && !o.uppercase && !o.underline && o.boxRadius === 0.22 && o.boxPadX === 0.45 && o.boxPadY === 0.25 && !o.boxLines && !o.curve && !o.accent && !o.count && !o.route && plainLetters(o.letters);
 
 // ---------- angka berjalan ----------
 type Count = NonNullable<TextOverlay['count']>;
@@ -27,6 +27,12 @@ export function countAt(c: Count, local: number): string {
 }
 /** Tulisan angka terpanjang selama berjalan; menentukan tempat yang disediakan. */
 const widest = (c: Count) => [c.from, c.to].map((v) => formatCount(c, v)).reduce((a, b) => (b.length > a.length ? b : a));
+
+/** Isi tiap {nama} di dalam teks pada satu saat. {tempat} ditulis seperti teks biasa; selebihnya angka, yang lebarnya dibuat tetap. */
+export type Values = Record<string, string>;
+const NONE: Values = {};
+const countNow = (o: TextOverlay, local: number): Values => (o.count ? { n: countAt(o.count, local) } : NONE);
+export const restValues = (o: TextOverlay): Values => (o.count ? { n: widest(o.count) } : NONE);
 
 // ---------- keadaan tiap satuan ----------
 /** Keadaan satu huruf/kata/baris. Jarak dalam pecahan tinggi huruf, putaran dalam derajat. */
@@ -76,13 +82,14 @@ export interface Layout { x: number; y: number; width: number; height: number; f
 
 const fontOf = (o: TextOverlay, px: number, accent: boolean) => `${px}px "${fontFace(accent && o.accent ? { font: o.accent.font ?? o.font, bold: o.accent.bold, italic: o.italic } : o)}", "Segoe UI Emoji", sans-serif`;
 /** Pecah satu paragraf menjadi kata; tiap kata bisa berisi bagian biasa, bagian yang ditonjolkan, dan angka berjalan. */
-function wordsOf(o: TextOverlay, para: string, value: string): Bit[][] {
+function wordsOf(o: TextOverlay, para: string, values: Values): Bit[][] {
+  if (values.tempat !== undefined) para = para.replaceAll('{tempat}', values.tempat);
   const words: Bit[][] = [[]], spans: [string, boolean][] = [];
   if (o.accent) { let at = 0; for (const m of para.matchAll(/\*([^*]+)\*/g)) { spans.push([para.slice(at, m.index), false], [m[1]!, true]); at = m.index + m[0].length; } spans.push([para.slice(at), false]); } else spans.push([para, false]);
   for (const [text, accent] of spans) text.split(/(\s+)/).forEach((w) => {
     if (!w) return;
     if (/^\s+$/.test(w)) { if (words.at(-1)!.length) words.push([]); return; }
-    w.split(o.count ? /(\{n\})/ : /(?!)/).forEach((b) => { if (b) words.at(-1)!.push(b === '{n}' && o.count ? { text: value, accent, num: true } : { text: o.uppercase ? b.toLocaleUpperCase('id') : b, accent, num: false }); });
+    w.split(values === NONE ? /(?!)/ : /(\{\w+\})/).forEach((b) => { if (b) words.at(-1)!.push(/^\{\w+\}$/.test(b) && values[b.slice(1, -1)] !== undefined ? { text: values[b.slice(1, -1)]!, accent, num: true } : { text: o.uppercase ? b.toLocaleUpperCase('id') : b, accent, num: false }); });
   });
   if (words.length > 1 && !words.at(-1)!.length) words.pop();
   return words;
@@ -99,7 +106,7 @@ function join(words: readonly Bit[][]): Bit[] {
   return out;
 }
 
-export function layoutText(pen: Pen, o: TextOverlay, W: number, H: number, value = o.count ? widest(o.count) : '', like?: Layout): Layout {
+export function layoutText(pen: Pen, o: TextOverlay, W: number, H: number, values = restValues(o), like?: Layout): Layout {
   const fs = Math.max(4, o.size * Math.min(W, H)), gap = o.spacing * fs, step = fs * o.lineHeight, limit = o.maxWidth * W;
   pen.save();
   pen.textAlign = 'left';
@@ -115,7 +122,7 @@ export function layoutText(pen: Pen, o: TextOverlay, W: number, H: number, value
   const lines: Bit[][][] = [];
   for (const para of (o.text || ' ').split('\n')) {
     let line: Bit[][] = [];
-    for (const word of wordsOf(o, para, value)) { if (line.length && lineWidth([...line, word]) > limit) { lines.push(line); line = [word]; } else line.push(word); }
+    for (const word of wordsOf(o, para, values)) { if (line.length && lineWidth([...line, word]) > limit) { lines.push(line); line = [word]; } else line.push(word); }
     lines.push(line);
   }
   const widths = lines.map(lineWidth), inner = like ? like.width - 2 * o.boxPadX * fs : Math.max(...widths), padX = o.boxPadX * fs, padY = o.boxPadY * fs;
@@ -191,7 +198,7 @@ export function textPad(o: TextOverlay, fs: number): number {
   return Math.ceil(fs * Math.max(0.5, moves, (o.outline ? o.outlineWidth / 2 : 0) + Math.max(s ? s.distance + s.blur * 1.2 : 0.35, (o.glow?.size ?? 0) * 1.7)));
 }
 /** Penanda keadaan gambar: dua waktu dengan penanda sama menghasilkan gambar yang sama persis. */
-export function textKey(o: TextOverlay, orders: number, local: number): string {
+export function textKey(o: TextOverlay, orders: number, local: number, live?: Values): string {
   const l = o.letters, [tin, tout] = spans(l, o.duration), left = o.duration - local, out: (string | number)[] = [];
   if (tin && local < tin) out.push(l.in === 'type' ? `i${Math.floor((local / tin) * orders + 1e-9)}` : `i${local.toFixed(4)}`);
   if (tout && left < tout) out.push(l.out === 'type' ? `o${Math.floor((1 - left / tout) * orders + 1e-9)}` : `o${left.toFixed(4)}`);
@@ -200,11 +207,12 @@ export function textKey(o: TextOverlay, orders: number, local: number): string {
   else if (l.loop === 'sweep') { const k = (local / l.loopTime) % 1; out.push(k < 0.55 ? `s${local.toFixed(4)}` : 's'); }
   else if (l.loop !== 'none') out.push(`l${local.toFixed(4)}`);
   if (o.count) out.push(countAt(o.count, local));
+  if (live) for (const k in live) if (o.text.includes(`{${k}}`)) out.push(live[k]!);
   return out.join(' ');
 }
 
-export function drawRich(pen: Pen, o: TextOverlay, W: number, H: number, local: number, rest = layoutText(pen, o, W, H)): Layout {
-  const b = o.count ? layoutText(pen, o, W, H, countAt(o.count, local), rest) : rest, fs = b.fontSize, l = o.letters, alpha = pen.globalAlpha;
+export function drawRich(pen: Pen, o: TextOverlay, W: number, H: number, local: number, rest = layoutText(pen, o, W, H), live?: Values): Layout {
+  const b = o.count || live ? layoutText(pen, o, W, H, { ...countNow(o, local), ...live }, rest) : rest, fs = b.fontSize, l = o.letters, alpha = pen.globalAlpha;
   const state = b.units.map((u) => unitState(l, u.order, b.orders, local, o.duration)), shownOf = (list: readonly number[]) => (list.length ? list.reduce((s, i) => s + Math.min(1, state[i]!.a * Math.min(1, state[i]!.sx)), 0) / list.length : 1);
   pen.save();
   pen.textBaseline = 'middle'; pen.textAlign = 'left'; pen.lineJoin = 'round'; pen.lineCap = 'round';

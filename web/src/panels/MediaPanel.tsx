@@ -10,6 +10,9 @@ import { commit } from '../state/editor.ts';
 import { toast, toastError } from '../state/ui.ts';
 import { importPath, useUploads } from '../state/uploads.ts';
 import { RecordButton } from '../features/rekam/Entry.tsx';
+import { SlotList } from '../features/contoh/Slots.tsx';
+import { offerFill } from '../features/contoh/slots.ts';
+import { shown } from '../../../shared/slot.ts';
 import { AddMedia } from '../ui/AddMedia.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { Button, Empty, IconButton, Progress } from '../ui/kit.tsx';
@@ -19,12 +22,13 @@ import { Thumb } from '../ui/Thumb.tsx';
 export function MediaPanel() {
   const media = useApp((s) => s.media), library = useApp((s) => s.library), uploads = useUploads((s) => s.list), [renaming, setRenaming] = useState<Media | null>(null);
   useEffect(() => { void refreshLibrary(); }, []);
-  const items = media.filter((m) => m.kind !== 'audio'), waiting = (library ?? []).filter((f) => !f.mediaId && f.kind !== 'audio');
+  const items = shown(media).filter((m) => m.kind !== 'audio'), waiting = (library ?? []).filter((f) => !f.mediaId && f.kind !== 'audio');
   return (
     <div className="panel">
       <div className="panel-head"><h2>Media</h2><IconButton icon={FolderOpen} tip="Buka folder inbox. File yang disalin ke sana muncul di sini tanpa diunggah." onClick={() => void api.openFolder('inbox').then(() => setTimeout(refreshLibrary, 3000)).catch(toastError)} /><IconButton icon={RefreshCw} tip="Cek ulang folder" onClick={() => void refreshLibrary()} /></div>
       <div className="panel-body">
-        <AddMedia block />
+        <SlotList />
+        <AddMedia block onAdded={offerFill} />
         <RecordButton />
         {!items.length && !uploads.length && !waiting.length && <Empty icon={FileVideo} title="Belum ada rekaman"><p>Tarik file .insv, video, atau foto ke sini.</p></Empty>}
         <div className="media-grid">
@@ -48,9 +52,10 @@ export function MediaPanel() {
 }
 
 function MediaCard({ m, rename }: { m: Media; rename: () => void }) {
-  const [at, setAt] = useState(0.3), ready = m.status === 'ready';
+  // Gambar bergerak hampir selalu dipakai sebagai stiker; sebagai klip utama gambarnya diam.
+  const [at, setAt] = useState(0.3), ready = m.status === 'ready', add = () => (m.anim ? addImageOverlay(m) : addClip(m)), tip = m.anim ? 'Tempel di atas video' : 'Tambah ke timeline';
   const menu = (e: React.MouseEvent) => openMenu(e, [
-    { label: 'Tambah ke timeline', icon: Plus, disabled: !ready, run: () => addClip(m) },
+    { label: m.anim ? 'Tambah ke timeline sebagai gambar diam' : 'Tambah ke timeline', icon: Plus, disabled: !ready, run: () => addClip(m) },
     ...(m.kind !== 'image' ? [{ label: 'Tempel sebagai video kecil', icon: PictureInPicture2, disabled: !ready, run: () => addVideoOverlay(m) }] : []),
     ...(m.kind === 'image' ? [
       { label: 'Tempel di atas video', icon: ImagePlus, disabled: !ready, run: () => addImageOverlay(m) },
@@ -62,12 +67,13 @@ function MediaCard({ m, rename }: { m: Media; rename: () => void }) {
     { label: 'Lepas dari daftar', icon: Unlink, run: () => void api.removeMedia(m.id).then(() => toast(`${m.name} dilepas dari daftar. Filenya tetap ada di komputermu.`)).catch(toastError) },
   ]);
   return (
-    <div className="media-card" draggable={ready} onDragStart={(e) => startMediaDrag(e, m)} onDoubleClick={() => addClip(m)} onContextMenu={menu} title={`${m.name}\n${mediaDetail(m)}${m.camera ? `\n${m.camera}` : ''}`}>
+    <div className="media-card" draggable={ready} onDragStart={(e) => startMediaDrag(e, m)} onDoubleClick={add} onContextMenu={menu} title={`${m.name}\n${mediaDetail(m)}${m.camera ? `\n${m.camera}` : ''}`}>
       <div className="pic" onPointerMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt((e.clientX - r.left) / r.width); }} onPointerLeave={() => setAt(0.3)}>
         {m.status === 'error' ? <TriangleAlert size={20} color="var(--danger)" /> : <Thumb media={m} at={at} />}
         {m.is360 && <span className="badge-360">360°</span>}
+        {m.anim && <span className="badge-360">Bergerak</span>}
         {ready && m.kind !== 'image' && <time className="num">{clock(m.duration, 0)}</time>}
-        {ready && <button type="button" className="add" aria-label={`Tambah ${m.name} ke timeline`} data-tip="Tambah ke timeline" onClick={() => addClip(m)}><Plus size={16} strokeWidth={2.4} /></button>}
+        {ready && <button type="button" className="add" aria-label={m.anim ? `Tempel ${m.name} di atas video` : `Tambah ${m.name} ke timeline`} data-tip={tip} onClick={add}><Plus size={16} strokeWidth={2.4} /></button>}
       </div>
       <div className="row" style={{ gap: 2 }}><b className="ellipsis grow">{m.name}</b><IconButton icon={EllipsisVertical} size={14} tip="Pilihan media" onClick={menu} /></div>
       {m.status === 'processing' && <><Progress value={m.progress} /><span className="hint num">Menyiapkan preview {Math.round(m.progress * 100)}%</span></>}
