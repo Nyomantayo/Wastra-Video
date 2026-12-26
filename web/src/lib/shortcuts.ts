@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { player } from '../engine/player.ts';
+import { breakGroup, makeGroup } from '../features/titles/groups.ts';
 import { stopLook } from '../preview/audience.ts';
 import { useColor } from '../features/color/state.ts';
 import { redo, select, undo } from '../state/editor.ts';
@@ -32,12 +33,12 @@ const RUN: Record<CommandId, (e: KeyboardEvent) => void> = {
   selectAll, copy: () => { copySelection(); }, cut: () => { if (copySelection(true)) removePicked(); }, paste, pasteLook: openPasteLook, duplicate: duplicateSelection,
   deselect: () => { if (useUi.getState().looking) stopLook(); else select(null); }, menu: openSelectionMenu,
   markIn: () => markRange('in'), markOut: () => markRange('out'), markClip, clearRange, marker: addMarker, key: toggleKey, prevKey: () => jumpKey(-1), nextKey: () => jumpKey(1),
-  layerUp: () => moveLayer('up'), layerDown: () => moveLayer('down'), zoomIn: () => timelineView.zoom(1.4), zoomOut: () => timelineView.zoom(1 / 1.4), fit: () => timelineView.fit(),
+  group: makeGroup, ungroup: breakGroup, layerUp: () => moveLayer('up'), layerDown: () => moveLayer('down'), zoomIn: () => timelineView.zoom(1.4), zoomOut: () => timelineView.zoom(1 / 1.4), fit: () => timelineView.fit(),
   // Dilepas di keyup di bawah.
   compare: () => useColor.setState({ held: true }), undo, redo, help: () => setUi({ dialog: 'shortcuts' }),
 };
 /** Ditahan pun hanya berlaku sekali: tanpa ini satu tekanan yang lama memotong atau menempel berkali-kali. */
-const ONCE = new Set<CommandId>(['split', 'splitAll', 'trimStart', 'trimEnd', 'remove', 'removeKeep', 'copy', 'cut', 'paste', 'pasteLook', 'duplicate', 'marker', 'key', 'markIn', 'markOut', 'ripple', 'snap', 'menu']);
+const ONCE = new Set<CommandId>(['split', 'splitAll', 'trimStart', 'trimEnd', 'remove', 'removeKeep', 'copy', 'cut', 'paste', 'pasteLook', 'duplicate', 'marker', 'key', 'markIn', 'markOut', 'ripple', 'snap', 'menu', 'group', 'ungroup']);
 
 export function useShortcuts() {
   useEffect(() => {

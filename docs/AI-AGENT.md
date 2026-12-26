@@ -112,7 +112,7 @@ Salin lalu sesuaikan:
 | `color_area` | Mengubah warna satu bagian saja: langit, wajah (bisa mengikuti), atau satu warna benda |
 | `save_photo` | Mengambil foto dari video, atau gambar beku untuk dijadikan scene |
 | **Teks, gambar, suara** | |
-| `add_text`, `add_image` | Menambah judul, foto, atau logo; bisa ditempel di satu titik di dunia 360 dan bisa bergerak |
+| `add_text`, `add_image` | Menambah judul, foto, atau logo; bisa ditempel di satu titik di dunia 360 dan bisa bergerak. Dengan `design`, `add_text` memasang salah satu dari 56 template judul beranimasi (atau template buatanmu sendiri) |
 | `add_small_video` | Video kecil di pojok, misalnya wajahmu dari rekaman 360 yang sama, atau animasi berlatar hijau |
 | `set_captions` | Teks otomatis dari ucapan, impor SRT, memperbaiki kata, dan gaya teks |
 | `add_voice_over` | Mengubah tulisan menjadi suara dan menaruhnya di scene |

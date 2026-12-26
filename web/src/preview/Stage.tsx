@@ -1,5 +1,5 @@
 import { Clapperboard, Plus } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { cameraAt } from '../../../shared/camera.ts';
 import { clamp } from '../../../shared/math.ts';
 import type { Overlay } from '../../../shared/project.ts';
@@ -9,7 +9,11 @@ import { pipCamera, pipSource, setCameraOps } from '../lib/camera-edit.ts';
 import { poseNow, poseOps } from '../lib/overlay-keys.ts';
 import { censorHit, movePinned } from '../lib/places.ts';
 import { getMedia, useApp } from '../state/app.ts';
-import { commitDraft, select, setDraft, useEditor } from '../state/editor.ts';
+import { frameOf, snapMove, snapTargets } from '../features/titles/snap.ts';
+import { pickedOverlays, pickOverlay, shiftOps, wholeGroup, withGroup } from '../features/titles/groups.ts';
+import { InlineText } from '../features/titles/InlineText.tsx';
+import { SafeArea } from '../features/titles/SafeArea.tsx';
+import { commitDraft, select, selectMany, setDraft, useEditor } from '../state/editor.ts';
 import { setUi, toast, useUi } from '../state/ui.ts';
 import { AddMedia } from '../ui/AddMedia.tsx';
 import { track } from '../ui/drag.ts';
@@ -33,7 +37,9 @@ export function Stage() {
   const room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), hud = useRef<HTMLDivElement>(null), hudTimer = useRef(0);
   const [size, setSize] = useState({ w: 0, h: 0, side: 0, below: 0 }), [error, setError] = useState(''), [grab, setGrab] = useState<'look' | 'move' | null>(null);
   const buffering = usePlayback((s) => s.buffering), failed = usePlayback((s) => s.failed), minimap = useUi((s) => s.minimap), guides = useUi((s) => s.guides), looking = useUi((s) => s.looking), pano = useEditor((s) => s.project!.output === '360');
-  const editing = useEditor((s) => (s.selection?.kind === 'overlay' ? s.selection.id : null));
+  const picked = useEditor((s) => s.picked), overlays = useEditor((s) => s.project!.overlays);
+  // Yang sedang diedit tampil tanpa animasi. Pilihan besar yang campur aduk tetap tampil seperti biasa.
+  const editing = useMemo(() => new Set(picked.length === 1 && picked[0]!.kind === 'overlay' ? [picked[0]!.id] : (wholeGroup(overlays, picked) ?? []).map((o) => o.id)), [picked, overlays]);
 
   useEffect(() => {
     const view = document.createElement('canvas'), text = document.createElement('canvas'), videos = document.createElement('div');
@@ -104,7 +110,11 @@ export function Stage() {
       });
       return;
     }
-    if (overlay) { player.pause(); select({ kind: 'overlay', id: overlay.id }); dragOverlay(e, overlay, r); return; }
+    if (overlay) {
+      player.pause();
+      if (e.ctrlKey || e.metaKey || e.shiftKey) { const { chosen, picked: now } = useEditor.getState(), add = withGroup(overlay); selectMany(chosen.has(overlay.id) ? now.filter((x) => !add.some((y) => y.id === x.id)) : [...now, ...add]); return; }
+      pickOverlay(overlay); dragOverlay(e, overlay, r); return;
+    }
     const c = currentClip();
     if (!c) { select(null); return; }
     const chosen = useEditor.getState().selection;
@@ -156,18 +166,23 @@ export function Stage() {
       return;
     }
     setGrab('move');
-    if (o.anchor) { track(e, (dx, dy) => setDraft(movePinned(o, dx / r.width, dy / r.height)), (moved) => { setGrab(null); if (moved) commitDraft(); }); return; }
-    const from = poseNow(o);
-    track(e, (dx, dy) => {
-      const x = snap(from.x + dx / r.width, 0.5, r.width), y = snap(from.y + dy / r.height, 0.5, r.height);
-      setUi({ guides: { v: x === 0.5 ? 0.5 : null, h: y === 0.5 ? 0.5 : null } });
-      setDraft(poseOps(o, { x, y }));
+    const list = pickedOverlays().some((x) => x.id === o.id) ? pickedOverlays() : [o];
+    if (o.anchor && list.length === 1) { track(e, (dx, dy) => setDraft(movePinned(o, dx / r.width, dy / r.height)), (moved) => { setGrab(null); if (moved) commitDraft(); }); return; }
+    const from = poseNow(o), ids = new Set(list.map((x) => x.id)), frame = frameOf(ids), targets = snapTargets(ids), reach = { x: 7 / r.width, y: 7 / r.height };
+    track(e, (dx, dy, m) => {
+      // Alt: geser bebas tanpa menempel.
+      const s = frame && !m.altKey ? snapMove(frame, dx / r.width, dy / r.height, targets, reach) : { dx: dx / r.width, dy: dy / r.height, v: null, h: null };
+      setUi({ guides: { v: s.v, h: s.h } });
+      setDraft(list.length === 1 ? poseOps(o, { x: from.x + s.dx, y: from.y + s.dy }) : shiftOps(list, s.dx, s.dy));
     }, (moved) => { setGrab(null); setUi({ guides: { v: null, h: null } }); if (moved) commitDraft(); });
   };
   const dbl = () => {
     if (looking) return;
-    const s = useEditor.getState();
-    if (s.selection?.kind === 'overlay' && s.project!.overlays.find((o) => o.id === s.selection!.id)?.type === 'text') setUi((u) => ({ focusText: u.focusText + 1 }));
+    const s = useEditor.getState(), o = s.selection?.kind === 'overlay' ? s.project!.overlays.find((x) => x.id === s.selection!.id) : undefined;
+    if (!o) return;
+    // Klik dua kali masuk ke satu bagian grup; pada teks langsung bisa diketik.
+    select({ kind: 'overlay', id: o.id });
+    if (o.type === 'text') setUi({ typing: o.id });
   };
 
   return (
@@ -177,7 +192,9 @@ export function Stage() {
         {guides.v !== null && <i className="guide v" style={{ left: `${guides.v * 100}%` }} />}
         {guides.h !== null && <i className="guide h" style={{ top: `${guides.h * 100}%` }} />}
         {looking ? <LookBar /> : <>
+          <SafeArea />
           <SelectionBox />
+          <InlineText />
           <StageTools />
           <CensorBox />
           <MaskBox />

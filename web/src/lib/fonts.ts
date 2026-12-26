@@ -29,7 +29,7 @@ export async function loadFont(name: string): Promise<void> {
   player.invalidate();
 }
 /** Font yang dipakai proyek ini. Inter dan Poppins selalu ikut karena menjadi pengganti dan huruf bawaan teks otomatis. */
-export const fontsIn = (p: Project) => [...new Set(['Inter', 'Poppins', ...p.overlays.flatMap((o) => (o.type === 'text' ? [o.font] : [])), ...(p.captions.font ? [p.captions.font] : [])])].sort();
+export const fontsIn = (p: Project) => [...new Set(['Inter', 'Poppins', ...p.overlays.flatMap((o) => (o.type === 'text' ? [o.font, ...(o.accent?.font ? [o.accent.font] : [])] : [])), ...(p.captions.font ? [p.captions.font] : []), ...(p.captions.style === 'neon' ? ['Fredoka'] : [])])].sort();
 export const loadFonts = (names: readonly string[] = ['Inter', 'Poppins']) => Promise.all(names.map(loadFont));
 export async function addFontFile(file: File): Promise<FontFamily> {
   const res = await fetch(`/api/fonts?name=${encodeURIComponent(file.name)}`, { method: 'PUT', body: file }), data = await res.json().catch(() => ({ error: 'Server tidak menjawab' }));

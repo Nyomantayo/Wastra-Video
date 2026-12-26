@@ -3,7 +3,7 @@ import { useFont } from './fonts.ts';
 import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { applyOps, createProject, newId, OpError, type OpInput } from '../../shared/ops.ts';
-import { CANVAS_PRESETS, Project, type CanvasPreset, type Media } from '../../shared/project.ts';
+import { CANVAS_PRESETS, mediaOf, Project, type CanvasPreset, type Media } from '../../shared/project.ts';
 import { projectDuration } from '../../shared/timeline.ts';
 import { UserError } from './errors.ts';
 import { publish } from './events.ts';
@@ -40,7 +40,7 @@ export function saveMedia(m: Media, persist = true): Media {
 }
 export function removeMedia(id: string): void {
   getMedia(id);
-  const used = listProjects().filter((p) => p.clips.some((c) => c.mediaId === id || c.audioFrom?.mediaId === id) || p.audio.some((a) => a.mediaId === id) || p.overlays.some((o) => o.type !== 'text' && o.mediaId === id));
+  const used = listProjects().filter((p) => p.clips.some((c) => c.mediaId === id || c.audioFrom?.mediaId === id) || p.audio.some((a) => a.mediaId === id) || p.overlays.some((o) => mediaOf(o) === id));
   if (used.length) throw new UserError(`Media masih dipakai di proyek: ${used.map((p) => p.name).join(', ')}`, 409);
   media.delete(id);
   writeMedia();
@@ -132,8 +132,8 @@ export function duplicateProject(id: string): ProjectView {
 export function editProject(id: string, ops: OpInput[], origin?: string): ProjectView {
   const e = entry(id);
   for (const o of ops) {
-    const font = o.op === 'overlay.add' ? (o.overlay as { font?: string }).font : o.op === 'overlay.update' || o.op === 'captions.update' ? o.patch.font : undefined;
-    if (typeof font === 'string' && !useFont(font)) throw new UserError(`Font "${font}" tidak ada di komputer ini. Lihat daftarnya di GET /api/fonts.`);
+    const look = (o.op === 'overlay.add' ? o.overlay : o.op === 'overlay.update' || o.op === 'captions.update' ? o.patch : {}) as { font?: unknown; accent?: { font?: unknown } | null };
+    for (const font of [look.font, look.accent?.font]) if (typeof font === 'string' && !useFont(font)) throw new UserError(`Font "${font}" tidak ada di komputer ini. Lihat daftarnya di GET /api/fonts.`);
   }
   let next: Project;
   try { next = applyOps(e.project, ops, findMedia); } catch (err) {

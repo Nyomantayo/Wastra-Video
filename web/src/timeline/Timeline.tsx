@@ -4,7 +4,7 @@ import { clamp } from '../../../shared/math.ts';
 import type { AudioItem, TrackId } from '../../../shared/project.ts';
 import { clipStarts, jointsOf } from '../../../shared/sound.ts';
 import { layoutClips, projectDuration, type PlacedClip } from '../../../shared/timeline.ts';
-import { overlayLanes, trackGain, trackOf } from '../../../shared/tracks.ts';
+import { layersOf, overlayLanes, trackGain, trackOf } from '../../../shared/tracks.ts';
 import { player } from '../engine/player.ts';
 import { SoundJoint } from '../features/audio/SoundJoint.tsx';
 import { addAudio, addClip, addMarker, duplicateSelection, removeSelection, splitAtPlayhead } from '../lib/actions.ts';
@@ -25,6 +25,7 @@ import { ItemBlock } from './ItemBlock.tsx';
 import { BeatLines, Markers } from './Markers.tsx';
 import { clearHints, DENSE_LANE, HEAD, MAX_ZOOM, MIN_ZOOM, packLanes, PAD, ROWS, rulerStep, snapDelta, snapPoints, stableLayout, useDragHints, type View } from './layout.ts';
 import { emptyMenu, rangeMenu } from './menus.tsx';
+import { GroupBlock } from '../features/titles/GroupBlock.tsx';
 import { RangeBand } from './RangeBand.tsx';
 import { TrackHead } from './TrackHead.tsx';
 import { timelineView } from './view.ts';
@@ -38,7 +39,7 @@ export function Timeline() {
   const scroller = useRef<HTMLDivElement>(null), body = useRef<HTMLDivElement>(null), head = useRef<HTMLDivElement>(null), anchor = useRef<{ t: number; x: number } | null>(null), kept = useRef<PlacedClip[]>([]);
   const [view, setView] = useState<View>({ from: 0, to: 2000 }), [room, setRoom] = useState(800);
   const layout = useMemo(() => (kept.current = stableLayout(kept.current, layoutClips(project.clips))), [project.clips]), duration = projectDuration(project);
-  const layers = useMemo(() => { const lane = overlayLanes(project.overlays); return { lane, count: Math.max(0, ...lane.values()) + (lane.size ? 1 : 0) }; }, [project.overlays]);
+  const layers = useMemo(() => { const lane = overlayLanes(project.overlays); return { lane, list: layersOf(project.overlays), count: Math.max(0, ...lane.values()) + (lane.size ? 1 : 0) }; }, [project.overlays]);
   const sounds = useMemo(() => Object.fromEntries(SOUNDS.map((k) => [k, soundRows(project.audio.filter((a) => a.kind === k))])) as Record<(typeof SOUNDS)[number], ReturnType<typeof soundRows>>, [project.audio]);
   const media = useApp((s) => s.media), joints = useMemo(() => jointsOf(layout, clipStarts(layout, project.canvas.fps), (id) => media.find((m) => m.id === id)), [layout, project.canvas.fps, media]);
   const captions = project.captions.items, markers = project.markers;
@@ -200,7 +201,7 @@ export function Timeline() {
           </div>
           {markers.length > 0 && <Markers markers={markers} onEmpty={scrub} {...props} />}
           <Track id="overlay" icon={Layers} tab="text" add="Tambah teks" count={layers.count} off={trackOf(project, 'overlay').hidden} {...track}>
-            {project.overlays.map((o) => { const n = layers.lane.get(o.id)!; return seen(o.id, o.start, o.start + o.duration) && <ItemBlock key={o.id} kind="overlay" item={o} layer={n} layers={layers.count} top={(layers.count - 1 - n) * lane + (lane < 30 ? 2 : 3)} lane={lane} locked={locked('overlay')} {...props} />; })}
+            {layers.list.map((l) => { const o = l.items[0]!, n = layers.lane.get(o.id)!; return seen(o.id, l.start, l.start + l.duration) && (l.items.length > 1 ? <GroupBlock key={o.group} layer={l} index={n} layers={layers.count} zoom={zoom} top={(layers.count - 1 - n) * lane + (lane < 30 ? 2 : 3)} lane={lane} locked={locked('overlay')} /> : <ItemBlock key={o.id} kind="overlay" item={o} layer={n} layers={layers.count} top={(layers.count - 1 - n) * lane + (lane < 30 ? 2 : 3)} lane={lane} locked={locked('overlay')} {...props} />); })}
           </Track>
           {captions.length > 0 && <Track id="caption" icon={Captions} tab="captions" count={1} off={!project.captions.visible} {...track}>
             {captions.map((c, i) => seen(c.id, c.start, c.end) && <CaptionBlock key={c.id} c={c} zoom={zoom} min={captions[i - 1]?.end ?? 0} max={captions[i + 1]?.start ?? Infinity} lane={lane} locked={locked('caption')} />)}

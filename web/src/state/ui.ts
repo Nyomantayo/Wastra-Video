@@ -16,6 +16,8 @@ const saved = <T>(key: string, fallback: T): T => {
 type TimelinePrefs = Pick<UiState, 'snap' | 'ripple' | 'rows' | 'keys'>;
 interface UiState {
   tab: LeftTab;
+  /** bagian yang terbuka di panel Teks */
+  titleTab: 'template' | 'text' | 'shape' | 'image';
   dialog: Dialog;
   sizes: Sizes;
   /** piksel per detik di timeline */
@@ -35,6 +37,10 @@ interface UiState {
   /** klip yang animasi kameranya sudah dimulai lewat tombol keyframe */
   armed: Record<string, true>;
   guides: { v: number | null; h: number | null };
+  /** garis area aman di preview */
+  safe: boolean;
+  /** id teks yang sedang diketik langsung di preview */
+  typing: string | null;
   /** mode penonton: pandangan video 360 digeser bebas, proyek tidak berubah */
   looking: boolean;
   /** id video kecil yang sedang diarahkan dengan menggeser isinya */
@@ -47,14 +53,16 @@ interface UiState {
 }
 export const useUi = create<UiState>(() => ({
   tab: 'media',
+  titleTab: 'template',
   dialog: null,
   sizes: saved<Sizes>('editor360.sizes', { left: 272, right: 296, timeline: Math.round(Math.min(350, Math.max(268, innerHeight * 0.32))) }),
   zoom: 40,
   ...saved<TimelinePrefs>('editor360.timeline', { snap: true, ripple: true, rows: 'm', keys: 'wastra' }),
-  ...saved('editor360.preview', { minimap: true, sharp: true, meter: true }),
+  ...saved('editor360.preview', { minimap: true, sharp: true, safe: false, meter: true }),
   toasts: [],
   armed: {},
   guides: { v: null, h: null },
+  typing: null,
   looking: false,
   aim: null,
   focusText: 0,
@@ -69,10 +77,10 @@ export function setSize(key: keyof Sizes, value: number) {
   try { localStorage.setItem('editor360.sizes', JSON.stringify(sizes)); } catch { /* penyimpanan penuh */ }
 }
 
-export function setPreview(patch: Partial<Pick<UiState, 'minimap' | 'sharp' | 'meter'>>) {
+export function setPreview(patch: Partial<Pick<UiState, 'minimap' | 'sharp' | 'safe' | 'meter'>>) {
   setUi(patch);
-  const { minimap, sharp, meter } = useUi.getState();
-  try { localStorage.setItem('editor360.preview', JSON.stringify({ minimap, sharp, meter })); } catch { /* penyimpanan penuh */ }
+  const { minimap, sharp, safe, meter } = useUi.getState();
+  try { localStorage.setItem('editor360.preview', JSON.stringify({ minimap, sharp, safe, meter })); } catch { /* penyimpanan penuh */ }
 }
 
 export function setTimeline(patch: Partial<TimelinePrefs>) {

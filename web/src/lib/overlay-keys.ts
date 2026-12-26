@@ -1,7 +1,8 @@
 /** Titik gerak teks, gambar, dan video kecil: selama ada titik, setiap perubahan letak disimpan di posisi playhead. */
+import { scaleOverlay } from '../../../shared/groups.ts';
 import { clamp } from '../../../shared/math.ts';
 import type { OpInput } from '../../../shared/ops.ts';
-import type { Overlay, OverlayKey } from '../../../shared/project.ts';
+import type { Overlay, OverlayKey, ShapeOverlay } from '../../../shared/project.ts';
 import { overlayPose, type Pose } from '../../../shared/timeline.ts';
 import { player } from '../engine/player.ts';
 import { commit, setDraft } from '../state/editor.ts';
@@ -35,8 +36,9 @@ export function removePose(o: Overlay, key: OverlayKey) {
   if (o.keys.length === 1) stopMoving(o);
   else commit([{ op: 'overlay.update', id: o.id, patch: { keys: o.keys.filter((k) => k !== key) } }]);
 }
+const shapeSize = (o: ShapeOverlay, k: number) => { const { width, height, strokeWidth, motifSize } = scaleOverlay(o, k, o.x, o.y); return { width, height, strokeWidth, motifSize }; };
 /** Ukuran dari titik gerak dipindah ke ukuran overlay supaya tidak ada yang berubah di layar. */
 export function stopMoving(o: Overlay) {
-  const p = tidy(poseNow(o)), size = o.type === 'text' ? { size: clamp(r4(o.size * p.scale), 0.01, 0.5) } : { width: clamp(r4(o.width * p.scale), 0.05, o.type === 'video' ? 1 : 2) };
+  const p = tidy(poseNow(o)), size = o.type === 'text' ? { size: clamp(r4(o.size * p.scale), 0.01, 0.5) } : o.type === 'shape' ? shapeSize(o, p.scale) : { width: clamp(r4(o.width * p.scale), 0.05, o.type === 'video' ? 1 : 2) };
   commit([{ op: 'overlay.update', id: o.id, patch: { keys: [], x: p.x, y: p.y, rotation: clamp(p.rotation, -360, 360), opacity: p.opacity, ...size } }]);
 }

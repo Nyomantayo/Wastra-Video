@@ -57,10 +57,6 @@
 .left .source { margin: 0 -6px; width: calc(100% + 12px); }
 .left .source b { font-weight: 400; font-size: 12px; }
 
-.text-styles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.text-styles button { display: grid; place-items: center; height: 56px; padding: 0 6px; border: 0; border-radius: var(--r); background: var(--bg); overflow: hidden; }
-.text-styles button:hover { background: var(--raised); }
-.text-styles span { padding: 2px 6px; border-radius: 4px; line-height: 1.15; white-space: nowrap; max-width: 100%; overflow: hidden; }
 .sticker-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .sticker-grid button { aspect-ratio: 16 / 10; padding: 0; border: 0; border-radius: var(--r-s); background: var(--raised); overflow: hidden; }
 .sticker-grid button:hover { opacity: .8; }

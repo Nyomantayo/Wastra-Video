@@ -28,6 +28,22 @@
 #define K_ZBLUR  14
 #define K_GLITCH 15
 #define K_LEAK   16
+#define K_PUSHL  17
+#define K_PUSHR  18
+#define K_PUSHU  19
+#define K_PUSHD  20
+#define K_SWIRL  21
+#define K_FLASH  22
+#define K_PAGE   23
+#define K_BLOCKS 24
+#define K_DIAG   25
+#define K_INK    26
+#define K_RIPPLE 27
+#define K_BURN   28
+#define K_BLINDS 29
+#define K_PIXEL  30
+#define K_WEAVE  31
+#define K_STAR   32
 
 __constant sampler_t MIRROR = CLK_NORMALIZED_COORDS_TRUE | CLK_ADDRESS_MIRRORED_REPEAT | CLK_FILTER_LINEAR;
 __constant sampler_t WRAP = CLK_NORMALIZED_COORDS_TRUE | CLK_ADDRESS_REPEAT | CLK_FILTER_LINEAR;
@@ -75,6 +91,20 @@ static float2 zoom(float2 uv, float k, bool pano) {
 #define GOLDEN 2.39996323f
 static float2 disc(int i, int n) { float r = sqrt(((float)i + 0.5f) / (float)n), a = (float)i * GOLDEN; return r * (float2)(cos(a), sin(a)); }
 
+/* Derau halus 3D, 0..1. Dihitung pada arah pandang di bola, jadi tidak punya sambungan. */
+static float lump(int3 i) { return rnd((uint)(i.x + 512) + 1031U * (uint)(i.y + 512), (uint)(i.z + 512)); }
+static float cloud1(float3 q) {
+    float3 f = floor(q), t = q - f;
+    int3 i = convert_int3(f);
+    t = t * t * (3.0f - 2.0f * t);
+    float a = mix(mix(lump(i), lump(i + (int3)(1, 0, 0)), t.x), mix(lump(i + (int3)(0, 1, 0)), lump(i + (int3)(1, 1, 0)), t.x), t.y);
+    float b = mix(mix(lump(i + (int3)(0, 0, 1)), lump(i + (int3)(1, 0, 1)), t.x), mix(lump(i + (int3)(0, 1, 1)), lump(i + (int3)(1, 1, 1)), t.x), t.y);
+    return mix(a, b, t.z);
+}
+static float cloud(float3 q) { return (cloud1(q) * 4.0f + cloud1(q * 2.03f + 7.0f) * 2.0f + cloud1(q * 4.1f + 19.0f)) / 7.0f; }
+static float unit(float x) { return clamp(x, 0.0f, 1.0f); }
+static float frac(float x) { return x - floor(x); }
+
 __kernel void transition(__write_only image2d_t dst, unsigned int index, __read_only image2d_t a, __read_only image2d_t b, __read_only image2d_t par) {
     int2 xy = (int2)(get_global_id(0), get_global_id(1));
     float2 uv = (convert_float2(xy) + 0.5f) / convert_float2(get_image_dim(dst));
@@ -117,6 +147,89 @@ __kernel void transition(__write_only image2d_t dst, unsigned int index, __read_
         c = mix(tap(a, uv, pano), tap(b, uv, pano), smoothstep(0.3f, 0.7f, p));
         if (luma) c.x += (235.0f / 255.0f - c.x) * g * 0.92f;
         else c.xy = mix(c.xy, (float2)(0.36f, 0.66f), g * 0.85f);
+    } else if (kind >= K_PUSHL && kind <= K_PUSHD) {
+        /* Gambar lama didorong keluar. Pada bola: seluruh dunia berputar, karena di sana tidak ada tepi layar. */
+        bool up = kind >= K_PUSHU;
+        float way = kind == K_PUSHL || kind == K_PUSHU ? 1.0f : -1.0f, len = speed * (pano ? 0.08f : 0.13f), m = smoothstep(0.42f, 0.58f, p);
+        for (int i = 0; i < 24; i++) {
+            float o = (((float)i + 0.5f) / 24.0f - 0.5f) * len;
+            if (pano) {
+                float2 qa, qb;
+                if (up) {
+                    float3 v = dir_of(uv);
+                    float x = way * (e * M_PI_F + o * 3.0f), y = x - way * M_PI_F;
+                    qa = uv_of((float3)(v.x, cos(x) * v.y + sin(x) * v.z, cos(x) * v.z - sin(x) * v.y));
+                    qb = uv_of((float3)(v.x, cos(y) * v.y + sin(y) * v.z, cos(y) * v.z - sin(y) * v.y));
+                } else { qa = uv + (float2)(way * (e * 0.5f + o), 0.0f); qb = uv + (float2)(way * ((e - 1.0f) * 0.5f + o), 0.0f); }
+                c += mix(tap(a, qa, pano), tap(b, qb, pano), m);
+            } else {
+                float x = (up ? uv.y : uv.x) + way * (e + o), y = x - way;
+                bool first = way > 0.0f ? x < 1.0f : x >= 0.0f;
+                float2 q = up ? (float2)(uv.x, first ? x : y) : (float2)(first ? x : y, uv.y);
+                c += first ? tap(a, q, pano) : tap(b, q, pano);
+            }
+        }
+        c /= 24.0f;
+    } else if (kind >= K_SWIRL) {
+        /* v = arah pandang atau letak di layar, r = jarak dari tengah 0..1, m = bagian gambar baru, dark/g = digelapkan/disinari, hue = warna sinarnya (Y, U, V) */
+        float3 v = pano ? dir_of(uv) : (float3)((uv.x - 0.5f) * aspect, uv.y - 0.5f, 0.0f), hue = (float3)(1.0f, 0.0f, 0.0f);
+        float r = pano ? acos(clamp(v.z, -1.0f, 1.0f)) / M_PI_F : length(v.xy) / (0.5f * sqrt(aspect * aspect + 1.0f)), m = 0.0f, dark = 0.0f, g = 0.0f;
+        float2 qa = uv, qb = uv;
+        if (kind == K_SWIRL) {
+            float k = unit(1.0f - r);
+            m = smoothstep(0.35f, 0.65f, p); qa = spin(uv, 9.0f * e * k * k, pano, aspect); qb = spin(uv, -9.0f * (1.0f - e) * k * k, pano, aspect);
+        } else if (kind == K_FLASH) {
+            float d = (p - 0.5f) / 0.16f;
+            m = p < 0.5f ? 0.0f : 1.0f; g = exp(-d * d); qa = qb = zoom(uv, 1.0f - 0.1f * bump, pano);
+        } else if (kind == K_PAGE) {
+            /* Lembar kertas melengkung mengelilingi tabung yang bergerak dari kanan ke kiri. */
+            float R = 0.09f, f = 1.0f - e * (1.0f + R + 0.12f), x = uv.x, d = x - f, s;
+            m = 1.0f;
+            if (d > R) dark = 0.45f * exp(-(d - R) / 0.05f) * smoothstep(0.0f, 0.1f, 1.0f - f);
+            else if (d >= 0.0f) {
+                float t = asin(d / R);
+                s = f + R * (M_PI_F - t);
+                if (s <= 1.0f) { m = 0.0f; qa.x = s; g = 0.72f; dark = 0.35f * d / R; }
+                else if (f + R * t <= 1.0f) { m = 0.0f; qa.x = f + R * t; dark = 0.3f * d / R; }
+                else dark = 0.45f * smoothstep(0.0f, 0.1f, 1.0f - f);
+            } else {
+                s = f + M_PI_F * R - d;
+                m = 0.0f;
+                if (s <= 1.0f) { qa.x = s; g = 0.72f; } else dark = 0.35f * exp(-(s - 1.0f) / 0.04f) * smoothstep(0.0f, 0.1f, 1.0f - f);
+            }
+            hue.x = 0.93f;
+        } else if (kind == K_BLOCKS) {
+            float2 n = (float2)(floor(aspect * 8.0f + 0.5f), 8.0f), w = uv * n, i = min(floor(w), n - 1.0f), l = fabs(w - i - 0.5f) * 2.0f;
+            float k = unit((p - 0.62f * rnd((uint)i.x + 40U, (uint)i.y + 9U)) / 0.38f);
+            m = max(l.x, l.y) <= k * 1.001f && k > 0.0f ? 1.0f : 0.0f;
+        } else if (kind == K_DIAG) {
+            float t = pano ? (v.x + v.y) * 0.35355f + 0.5f : (uv.x + uv.y) * 0.5f, k = unit(p * 1.8f - t * 0.8f), s = frac(t * 9.0f);
+            m = smoothstep(0.0f, 0.03f, k * 1.03f - s); dark = 0.35f * (1.0f - m) * smoothstep(-0.18f, 0.0f, k - s) * step(0.001f, k);
+        } else if (kind == K_INK || kind == K_BURN) {
+            float n = cloud(pano ? v * 2.6f + 3.0f : (float3)(v.xy * 4.2f, 0.0f) + 3.0f), z = kind == K_INK ? 0.62f * n + 0.55f * r : n * 0.8f + (pano ? 0.5f + 0.5f * v.z : 1.0f - uv.y) * 0.3f, k = -0.08f + 1.22f * p, d = z - k;
+            m = 1.0f - smoothstep(-0.02f, 0.02f, d);
+            if (kind == K_INK) dark = 0.75f * exp(-d * d / 0.0025f) * smoothstep(0.0f, 0.12f, p) * smoothstep(0.0f, 0.12f, 1.0f - p);
+            else { hue = (float3)(0.62f, -0.27f, 0.27f); g = exp(-d * d / 0.0006f); dark = 0.85f * (1.0f - m) * exp(-d / 0.07f); }
+        } else if (kind == K_RIPPLE) {
+            float k = 1.0f + 0.22f * bump * sin(r * 34.0f - p * 26.0f) * (1.0f - 0.6f * r);
+            m = smoothstep(-0.12f, 0.12f, p * 1.3f - 0.15f - r); qa = qb = zoom(uv, k, pano);
+        } else if (kind == K_BLINDS) m = frac(uv.y * 10.0f) < unit(p * 1.6f - uv.y * 0.6f) ? 1.0f : 0.0f;
+        else if (kind == K_PIXEL) {
+            float cell = 0.004f + 0.09f * bump * bump;
+            float2 n = max((float2)(floor(aspect / cell), floor(1.0f / cell)), 2.0f);
+            m = smoothstep(0.4f, 0.6f, p); qa = qb = (floor(uv * n) + 0.5f) / n;
+        } else if (kind == K_WEAVE) {
+            /* Belah ketupat bertangga seperti tenun ikat, terbuka dari tengah layar. */
+            float2 w = uv * (float2)(floor(aspect * 5.0f + 0.5f), 5.0f), i = floor(w), l = fabs(floor((w - i) * 14.0f) - 6.5f) / 14.0f;
+            float d = l.x + l.y, odd = frac((i.x + i.y) * 0.5f) > 0.25f ? 1.0f - d : d, k = unit(p * 1.7f - r * 0.7f);
+            m = odd < k * 1.02f && k > 0.0f ? 1.0f : 0.0f;
+        } else {
+            float t = atan2(v.y, v.x), s = r * (1.0f + 0.42f * cos(5.0f * (t + 1.5708f) + M_PI_F - p * 2.0f)), k = p * p * 1.75f;
+            m = 1.0f - smoothstep(-0.006f, 0.006f, s - k); g = 0.9f * exp(-(s - k) * (s - k) / 0.0002f) * step(0.004f, p);
+        }
+        c = mix(tap(a, qa, pano), tap(b, qb, pano), m);
+        if (luma) c.x = mix(16.0f + (c.x * 255.0f - 16.0f) * (1.0f - dark), 16.0f + 219.0f * hue.x, g) / 255.0f;
+        else c.xy = mix(128.0f + (c.xy * 255.0f - 128.0f) * (1.0f - dark), 128.0f + 224.0f * hue.yz, g) / 255.0f;
     } else {
         /* K_CIRCLE pada bola: lingkaran membesar dari arah depan */
         float s = acos(clamp(dir_of(uv).z, -1.0f, 1.0f)) / M_PI_F + (0.5f - p) * 3.0f;

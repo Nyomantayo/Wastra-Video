@@ -3,6 +3,7 @@
  * dipercepat, atau disisipkan, semuanya digeser supaya tetap berada di atas gambar yang sama. Dipakai applyOps() untuk opsi
  * `ripple`, sehingga hasilnya sama untuk UI dan AI agent.
  */
+import { groupOf, groupSpan, retimeGroup } from './groups.ts';
 import type { AudioItem, CaptionItem, Marker, Media, Overlay, Project } from './project.ts';
 import { layoutClips, toSourceTime, toTimelineTime, type PlacedClip } from './timeline.ts';
 import { trackOf } from './tracks.ts';
@@ -118,9 +119,20 @@ export function ripple(before: Project, p: Project, media: (id: string) => Pick<
     return (s1 - s0) / speed < 0.05 ? 'gone' : { start: toTimelineTime(c, s0), in: s0, duration: (s1 - s0) / speed };
   };
 
+  /** Bagian-bagian satu grup (mis. template judul) masuk bergiliran, jadi grupnya digeser sebagai satu kesatuan. null = ikut terhapus. */
+  const groups = new Map<string, ReturnType<typeof retimeGroup> | null>();
+  const placeGroup = (group: string) => {
+    const list = groupOf(before.overlays, group), now = new Map(p.overlays.map((o) => [o.id, o]));
+    if (list.length < 2 || list.some((o) => { const n = now.get(o.id); return n && (n.start !== o.start || n.duration !== o.duration); })) return undefined;
+    const span = groupSpan(list), to = place(span, true, false);
+    return to && retimeGroup(list, set(span.start, to.start), to.end === null ? span.duration : Math.max(1, set(span.duration, to.end - to.start)));
+  };
   if (!trackOf(p, 'overlay').locked) p.overlays = p.overlays.flatMap((cur): Overlay[] => {
     const old = oldOverlay.get(cur.id);
     if (!old || old.start !== cur.start || old.duration !== cur.duration) return [cur];
+    if (cur.group && !groups.has(cur.group)) { const g = placeGroup(cur.group); if (g !== undefined) groups.set(cur.group, g); }
+    const own = cur.group ? groups.get(cur.group) : undefined;
+    if (own !== undefined) return own ? [{ ...cur, ...own.get(cur.id) }] : [];
     if (cur.type === 'video') {
       const s = synced(cur, cur.speed);
       if (s === 'gone') return [];

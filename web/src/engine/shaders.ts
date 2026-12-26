@@ -482,6 +482,74 @@ ${RANDOM}
 vec3 A(vec2 p) { return texture(a, vec2(p.x, 1.0 - p.y)).rgb; }
 vec3 B(vec2 p) { return texture(b, vec2(p.x, 1.0 - p.y)).rgb; }
 vec3 AB(vec2 p, vec2 q, float m) { return mix(A(mirror(p)), B(mirror(q)), m); }
+float lump(ivec3 i) { return rnd(uint(i.x + 512) + 1031u * uint(i.y + 512), uint(i.z + 512)); }
+float cloud1(vec3 q) {
+  vec3 f = floor(q), t = q - f;
+  ivec3 i = ivec3(f);
+  t = t * t * (3.0 - 2.0 * t);
+  float x = mix(mix(lump(i), lump(i + ivec3(1, 0, 0)), t.x), mix(lump(i + ivec3(0, 1, 0)), lump(i + ivec3(1, 1, 0)), t.x), t.y);
+  float y = mix(mix(lump(i + ivec3(0, 0, 1)), lump(i + ivec3(1, 0, 1)), t.x), mix(lump(i + ivec3(0, 1, 1)), lump(i + ivec3(1, 1, 1)), t.x), t.y);
+  return mix(x, y, t.z);
+}
+float cloud(vec3 q) { return (cloud1(q) * 4.0 + cloud1(q * 2.03 + 7.0) * 2.0 + cloud1(q * 4.1 + 19.0)) / 7.0; }
+float unit(float x) { return clamp(x, 0.0, 1.0); }
+/** Transisi 21 ke atas: letak sampel, bagian gambar baru, digelapkan, dan disinari. Kembar dengan cabang K_SWIRL .. K_STAR di effects.cl. */
+vec3 shaped(float p, float e, float bump, float aspect) {
+  vec3 v = vec3((uv.x - 0.5) * aspect, uv.y - 0.5, 0.0), hue = vec3(1.0, 0.0, 0.0);
+  float r = length(v.xy) / (0.5 * sqrt(aspect * aspect + 1.0)), m = 0.0, dark = 0.0, g = 0.0;
+  vec2 qa = uv, qb = uv;
+  if (type == 21) {
+    float k = unit(1.0 - r);
+    m = smoothstep(0.35, 0.65, p); qa = spinAt(uv, 9.0 * e * k * k, aspect); qb = spinAt(uv, -9.0 * (1.0 - e) * k * k, aspect);
+  } else if (type == 22) {
+    float d = (p - 0.5) / 0.16;
+    m = p < 0.5 ? 0.0 : 1.0; g = exp(-d * d); qa = qb = (uv - 0.5) * (1.0 - 0.1 * bump) + 0.5;
+  } else if (type == 23) {
+    float R = 0.09, f = 1.0 - e * (1.0 + R + 0.12), x = uv.x, d = x - f, s;
+    m = 1.0;
+    if (d > R) dark = 0.45 * exp(-(d - R) / 0.05) * smoothstep(0.0, 0.1, 1.0 - f);
+    else if (d >= 0.0) {
+      float t = asin(d / R);
+      s = f + R * (PI - t);
+      if (s <= 1.0) { m = 0.0; qa.x = s; g = 0.72; dark = 0.35 * d / R; }
+      else if (f + R * t <= 1.0) { m = 0.0; qa.x = f + R * t; dark = 0.3 * d / R; }
+      else dark = 0.45 * smoothstep(0.0, 0.1, 1.0 - f);
+    } else {
+      s = f + PI * R - d;
+      m = 0.0;
+      if (s <= 1.0) { qa.x = s; g = 0.72; } else dark = 0.35 * exp(-(s - 1.0) / 0.04) * smoothstep(0.0, 0.1, 1.0 - f);
+    }
+    hue.x = 0.93;
+  } else if (type == 24) {
+    vec2 n = vec2(floor(aspect * 8.0 + 0.5), 8.0), w = uv * n, i = min(floor(w), n - 1.0), l = abs(w - i - 0.5) * 2.0;
+    float k = unit((p - 0.62 * rnd(uint(i.x) + 40u, uint(i.y) + 9u)) / 0.38);
+    m = max(l.x, l.y) <= k * 1.001 && k > 0.0 ? 1.0 : 0.0;
+  } else if (type == 25) {
+    float t = (uv.x + uv.y) * 0.5, k = unit(p * 1.8 - t * 0.8), s = fract(t * 9.0);
+    m = smoothstep(0.0, 0.03, k * 1.03 - s); dark = 0.35 * (1.0 - m) * smoothstep(-0.18, 0.0, k - s) * step(0.001, k);
+  } else if (type == 26 || type == 28) {
+    float n = cloud(vec3(v.xy * 4.2, 0.0) + 3.0), z = type == 26 ? 0.62 * n + 0.55 * r : n * 0.8 + (1.0 - uv.y) * 0.3, k = -0.08 + 1.22 * p, d = z - k;
+    m = 1.0 - smoothstep(-0.02, 0.02, d);
+    if (type == 26) dark = 0.75 * exp(-d * d / 0.0025) * smoothstep(0.0, 0.12, p) * smoothstep(0.0, 0.12, 1.0 - p);
+    else { hue = vec3(0.62, -0.27, 0.27); g = exp(-d * d / 0.0006); dark = 0.85 * (1.0 - m) * exp(-d / 0.07); }
+  } else if (type == 27) {
+    float k = 1.0 + 0.22 * bump * sin(r * 34.0 - p * 26.0) * (1.0 - 0.6 * r);
+    m = smoothstep(-0.12, 0.12, p * 1.3 - 0.15 - r); qa = qb = (uv - 0.5) * k + 0.5;
+  } else if (type == 29) m = fract(uv.y * 10.0) < unit(p * 1.6 - uv.y * 0.6) ? 1.0 : 0.0;
+  else if (type == 30) {
+    float cell = 0.004 + 0.09 * bump * bump;
+    vec2 n = max(vec2(floor(aspect / cell), floor(1.0 / cell)), 2.0);
+    m = smoothstep(0.4, 0.6, p); qa = qb = (floor(uv * n) + 0.5) / n;
+  } else if (type == 31) {
+    vec2 w = uv * vec2(floor(aspect * 5.0 + 0.5), 5.0), i = floor(w), l = abs(floor((w - i) * 14.0) - 6.5) / 14.0;
+    float d = l.x + l.y, odd = fract((i.x + i.y) * 0.5) > 0.25 ? 1.0 - d : d, k = unit(p * 1.7 - r * 0.7);
+    m = odd < k * 1.02 && k > 0.0 ? 1.0 : 0.0;
+  } else {
+    float t = atan(v.y, v.x), s = r * (1.0 + 0.42 * cos(5.0 * (t + 1.5708) + PI - p * 2.0)), k = p * p * 1.75;
+    m = 1.0 - smoothstep(-0.006, 0.006, s - k); g = 0.9 * exp(-(s - k) * (s - k) / 0.0002) * step(0.004, p);
+  }
+  return toRgb(mix(toYuv(AB(qa, qb, m)) * (1.0 - dark), hue, g));
+}
 vec3 fadeTo(vec3 bg) {
   const float phase = 0.2;
   vec3 x = mix(bg, A(uv), smoothstep(1.0 - phase, 1.0, progress));
@@ -529,6 +597,17 @@ void main() {
       float o = rnd(row, n + 11u) > 0.55 ? (rnd(row, n + 37u) - 0.5) * 0.22 * bump : 0.0, m = rnd(wide, n + 71u) < smoothstep(0.1, 0.9, p) ? 1.0 : 0.0;
       vec2 q = uv + vec2(o, 0.0), s = vec2(0.012 * bump, 0.0);
       c = toRgb(vec3(toYuv(AB(q, q, m)).x, toYuv(AB(q + s, q + s, m)).y, toYuv(AB(q - s, q - s, m)).z));
+    } else if (type >= 21) c = shaped(p, e, bump, aspect);
+    else if (type >= 17) {
+      bool up = type >= 19;
+      float way = type == 17 || type == 19 ? 1.0 : -1.0, len = speed * 0.13;
+      for (int i = 0; i < 24; i++) {
+        float x = (up ? uv.y : uv.x) + way * (e + ((float(i) + 0.5) / 24.0 - 0.5) * len), y = x - way;
+        bool first = way > 0.0 ? x < 1.0 : x >= 0.0;
+        vec2 q = up ? vec2(uv.x, first ? x : y) : vec2(first ? x : y, uv.y);
+        c += first ? A(mirror(q)) : B(mirror(q));
+      }
+      c /= 24.0;
     } else {
       float d = uv.x - (-0.35 + 1.7 * p) + 0.12 * sin(uv.y * 5.0 + p * 3.0), g = exp(-d * d / 0.09) * bump;
       vec3 k = toYuv(AB(uv, uv, smoothstep(0.3, 0.7, p)));

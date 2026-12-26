@@ -1,4 +1,4 @@
-import { ChartNoAxesColumn, ChevronLeft, ChevronRight, Diamond, Map as MapIcon, Maximize, Pause, Play, Settings2, SkipBack, Sparkle, StepBack, StepForward, TriangleAlert, Volume2, VolumeX } from 'lucide-react';
+import { ChartNoAxesColumn, Frame, ChevronLeft, ChevronRight, Diamond, Map as MapIcon, Maximize, Pause, Play, Settings2, SkipBack, Sparkle, StepBack, StepForward, TriangleAlert, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { projectDuration } from '../../../shared/timeline.ts';
 import { player, usePlayback } from '../engine/player.ts';
@@ -16,7 +16,7 @@ import { cx, IconButton } from '../ui/kit.tsx';
 import { openMenu } from '../ui/Menu.tsx';
 
 export function Transport() {
-  const playing = usePlayback((s) => s.playing), rate = usePlayback((s) => s.rate), minimap = useUi((s) => s.minimap), sharp = useUi((s) => s.sharp), meter = useUi((s) => s.meter), [level, setLevel] = useState(1), code = useRef<HTMLSpanElement>(null);
+  const playing = usePlayback((s) => s.playing), rate = usePlayback((s) => s.rate), minimap = useUi((s) => s.minimap), sharp = useUi((s) => s.sharp), safe = useUi((s) => s.safe), meter = useUi((s) => s.meter), [level, setLevel] = useState(1), code = useRef<HTMLSpanElement>(null);
   const project = useEditor((s) => s.project!), has360 = useApp((s) => project.clips.some((c) => s.media.find((m) => m.id === c.mediaId)?.is360));
   useEffect(() => player.onTime((t) => { if (code.current) code.current.textContent = timecode(t, player.project?.canvas.fps ?? 30); }), []);
   const volume = (v: number) => { setLevel(v); player.mixer.level = v; player.mixer.applyLevel(); };
@@ -38,6 +38,7 @@ export function Transport() {
         <IconButton icon={Settings2} tip="Pilihan preview" onClick={(e) => openMenu(e, [
           ...(has360 ? [{ label: 'Peta panorama', icon: MapIcon, on: minimap, run: () => setPreview({ minimap: !minimap }) }] : []),
           { label: 'Tajam saat jeda', icon: Sparkle, on: sharp, run: () => setPreview({ sharp: !sharp }) },
+          { label: 'Garis area aman', icon: Frame, on: safe, run: () => setPreview({ safe: !safe }) },
           { label: 'Tandai bagian tanpa detail', icon: TriangleAlert, on: useColor.getState().zebra, run: () => useColor.setState((s) => ({ zebra: !s.zebra })) },
           { label: 'Pengukur suara', icon: ChartNoAxesColumn, on: meter, run: () => setPreview({ meter: !meter }) },
         ])} />

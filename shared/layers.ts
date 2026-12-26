@@ -115,8 +115,9 @@ export function wordTimes(c: CaptionItem): number[] {
   return w.map((x) => { const t = c.start + ((c.end - c.start) * sum) / total; sum += x.length + 1.5; return t; });
 }
 /** Teks yang tampil pada waktu t beserta nomor kata yang sedang diucapkan. */
-export function captionAt(c: Captions, t: number): { item: CaptionItem; word: number } | null {
+export function captionAt(c: Captions, t: number): { item: CaptionItem; word: number; now: { t: number; times: number[]; end: number } } | null {
   if (!c.visible) return null;
   const item = c.items.findLast((x) => t >= x.start && t < x.end);
-  return item ? { item, word: Math.max(0, wordTimes(item).findLastIndex((x) => x <= t)) } : null;
+  const times = item && wordTimes(item);
+  return item ? { item, word: Math.max(0, times!.findLastIndex((x) => x <= t)), now: { t, times: times!, end: item.end } } : null;
 }

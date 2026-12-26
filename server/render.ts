@@ -2,9 +2,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { Clip, type Job, type Media, type Project, type Range } from '../shared/project.ts';
+import { Clip, mediaOf, type Job, type Media, type Project, type Range } from '../shared/project.ts';
 import { censorsFor } from '../shared/layers.ts';
-import { fronts, layoutClips, type PlacedClip } from '../shared/timeline.ts';
+import { fronts, layoutClips, projectDuration, type PlacedClip } from '../shared/timeline.ts';
 import { onAir, videoHidden } from '../shared/tracks.ts';
 import { ROOT, DIR, DISK_RESERVE, freeBytes, RENDER_VERSION } from './lib/paths.ts';
 import { UserError } from './lib/errors.ts';
@@ -94,7 +94,9 @@ function pieceKey(project: Project, x: Piece, t: Target, extra: unknown): string
   // Yang hanya mengubah suara tidak boleh membuat gambarnya dirender ulang.
   const look = (p: PlacedClip | null) => p && !videoHidden(project) && (({ name: _n, note: _o, volume: _v, audioEnhance: _e, volumeKeys: _k, audioFx: _f, audioMix: _m, audioCut: _c, audioFrom: _r, take: _t, ...c }) => ({ ...c, transition: 0, src: statSync(getMedia(c.mediaId).path).mtimeMs, prep: getMedia(c.mediaId).createdAt, log: log(c.mediaId), group: project.groups.find((g) => g.id === c.group) ?? 0, shake: c.steady.mode === 'off' ? 0 : shakeStamp(c.mediaId) }))(p.clip);
   return createHash('sha1').update(JSON.stringify([RENDER_VERSION, project.canvas, project.master, t, t.mode === '360' ? x.front : 0, x.count, x.aFirst, x.bFirst, look(x.a), look(x.b), x.a ? x.b.clip.transition.type : 0,
-    project.overlays.filter((o) => o.start < t1 && o.start + o.duration > t0).map((o) => ({ ...o, start: +(o.start - t0).toFixed(4), volume: 0, lane: 0, ...(o.type === 'video' ? { audioEnhance: 0, volumeKeys: 0, audioFx: 0, audioMix: 0 } : {}), hidden: o.type === 'video' ? [censorsFor(project.clips, o.mediaId), log(o.mediaId)] : 0, shake: o.type === 'video' && o.steady.mode !== 'off' ? shakeStamp(o.mediaId) : 0 })),
+    project.overlays.filter((o) => o.start < t1 && o.start + o.duration > t0).map((o) => ({ ...o, start: +(o.start - t0).toFixed(4), volume: 0, lane: 0, group: 0, groupName: 0,
+      // Bilah kemajuan mengikuti seluruh video, jadi letak potongannya di timeline ikut menentukan gambarnya.
+      ...(o.type === 'shape' && o.of === 'project' && (o.shape === 'progress' || o.shape === 'ring') && { whole: [+t0.toFixed(4), +projectDuration(project).toFixed(4)] }), ...(o.type === 'video' ? { audioEnhance: 0, volumeKeys: 0, audioFx: 0, audioMix: 0 } : {}), hidden: o.type === 'video' ? [censorsFor(project.clips, o.mediaId), log(o.mediaId)] : 0, shake: o.type === 'video' && o.steady.mode !== 'off' ? shakeStamp(o.mediaId) : 0 })),
     { ...project.captions, items: project.captions.visible ? project.captions.items.filter((c) => c.start < t1 && c.end > t0).map((c) => [c.text, +(c.start - t0).toFixed(4), +(c.end - t0).toFixed(4), c.wordStarts?.map((w) => +(w - t0).toFixed(4))]) : [] }, extra, ...(x.part ?? [])])).digest('hex').slice(0, 24);
 }
 
@@ -112,7 +114,7 @@ export function exportProject(id: string, o: { quality: Quality; mode: OutputMod
   const project = onAir(structuredClone(getProject(id).project));
   if (!project.clips.length) throw new UserError('Proyek belum punya klip. Tambahkan minimal satu klip ke timeline.');
   for (const c of project.clips) { readyMedia(c.mediaId); if (c.audioFrom) readyMedia(c.audioFrom.mediaId); }
-  for (const a of [...project.audio, ...project.overlays.filter((x) => x.type !== 'text')]) readyMedia(a.mediaId);
+  for (const a of [...project.audio, ...project.overlays.flatMap((o) => { const mediaId = mediaOf(o); return mediaId ? [{ mediaId }] : []; })]) readyMedia(a.mediaId);
   const t: Target = o.mode === '360' ? { width: o.width ?? 3840, height: (o.width ?? 3840) / 2, mode: '360' } : { width: even(project.canvas.width * o.scale), height: even(project.canvas.height * o.scale), mode: 'flat' };
   if (o.deep) t.deep = true;
   if (Math.max(t.width, t.height) > 8192) throw new UserError('Resolusi hasil melebihi 8192 piksel; kecilkan skala.');
@@ -132,9 +134,9 @@ export function exportProject(id: string, o: { quality: Quality; mode: OutputMod
     for (const x of list) {
       const file = join(DIR.render, `${pieceKey(project, x, t, encode)}.mp4`);
       if (!existsSync(file)) {
-        const { g, out } = await pieceGraph(project, x, t), { args, input } = g.build(out, [...encode, `${file}.part.mp4`]);
+        const { g, out } = await pieceGraph(project, x, t), { args, input, pipes } = g.build(out, [...encode, `${file}.part.mp4`]);
         await ffmpeg({
-          args, input, signal, cwd: ROOT,
+          args, input, pipes, signal, cwd: ROOT,
           onProgress: (sec) => progress((0.95 * (done + sec * fps)) / frames, `Merender scene ${x.b.index + 1} dari ${project.clips.length}`),
         });
         renameSync(`${file}.part.mp4`, file);
@@ -201,8 +203,8 @@ async function limited<T>(fn: () => Promise<T>): Promise<T> {
   try { return await fn(); } finally { active--; waiting.shift()?.(); }
 }
 async function grab(g: Graph, out: string, q = 3): Promise<Buffer> {
-  const chunks: Buffer[] = [], { args, input } = g.jpeg(out, q);
-  await ffmpeg({ args, input, cwd: ROOT, onStdout: (c) => chunks.push(c) });
+  const chunks: Buffer[] = [], { args, input, pipes } = g.jpeg(out, q);
+  await ffmpeg({ args, input, pipes, cwd: ROOT, onStdout: (c) => chunks.push(c) });
   if (!chunks.length) throw new UserError('Frame tidak bisa dirender pada waktu itu');
   return Buffer.concat(chunks);
 }

@@ -1,4 +1,4 @@
-import { AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, BringToFront, ClipboardPaste, Copy, CopyPlus, SendToBack, Trash2 } from 'lucide-react';
+import { AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, BringToFront, ClipboardPaste, Copy, CopyPlus, Group, SendToBack, Trash2 } from 'lucide-react';
 import type { OpInput } from '../../../../shared/ops.ts';
 import { TRANSITIONS } from '../../../../shared/project.ts';
 import { layoutClips } from '../../../../shared/timeline.ts';
@@ -10,6 +10,7 @@ import { clock } from '../../lib/format.ts';
 import { useKeyText } from '../../lib/keymap.ts';
 import { moveLayer } from '../../lib/timeline-edit.ts';
 import { getMedia } from '../../state/app.ts';
+import { makeGroup } from '../titles/groups.ts';
 import { commit, setDraft, useEditor, type Picked } from '../../state/editor.ts';
 import { Button, IconButton, Section, Slider } from '../../ui/kit.tsx';
 
@@ -55,6 +56,7 @@ export function MultiInspector() {
         <ul className="pick-list">{counts.map(([k, n]) => <li key={k}><b className="num">{n}</b> {NAMES[k]}</li>)}</ul>
         <p className="hint">Geser salah satunya di timeline untuk memindahkan semuanya. Tekan <kbd>{keys('deselect')}</kbd> untuk melepas pilihan.</p>
         <Button block icon={ClipboardPaste} data-keys={keys('pasteLook')} data-tip="Tiru warna, efek, atau gaya dari yang terakhir disalin" onClick={openPasteLook}>Tempel tampilan</Button>
+        {overlays.length > 1 && <Button block icon={Group} data-keys={keys('group')} data-tip="Selalu dipindah, diperbesar, dan dihapus bersama" onClick={makeGroup}>Satukan jadi grup</Button>}
       </Section>
       {loud.length > 0 && (
         <Section title="Suara" aside={`${loud.length} item`}>

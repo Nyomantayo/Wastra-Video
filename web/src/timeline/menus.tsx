@@ -1,9 +1,10 @@
 /** Menu klik kanan timeline. Semua isinya juga bisa dibuka dari keyboard (tombol Menu atau Shift F10). */
-import { ArrowLeftToLine, ArrowRightToLine, ArrowDown, ArrowUp, Blend, Bookmark, BringToFront, ClipboardPaste, Copy, CopyPlus, Eye, Headphones, Layers, Link2, ListChecks, Lock, Maximize, PaintRoller, Rows3, Scissors, ScissorsLineDashed, SendToBack, SquareDashedMousePointer, Trash2, Unlink2, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, ArrowDown, ArrowUp, Blend, Bookmark, BringToFront, ClipboardPaste, Copy, CopyPlus, Eye, Group, Headphones, Layers, Link2, ListChecks, Lock, Maximize, PaintRoller, Rows3, Scissors, ScissorsLineDashed, SendToBack, SquareDashedMousePointer, Trash2, Ungroup, Unlink2, Volume2, VolumeX } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import type { TrackId } from '../../../shared/project.ts';
 import { TRACK_LABEL, trackOf } from '../../../shared/tracks.ts';
 import { player } from '../engine/player.ts';
+import { breakGroup, makeGroup, pickedOverlays, wholeGroup } from '../features/titles/groups.ts';
 import { attachSound, detachSound } from '../features/audio/sound.ts';
 import { addMarker, duplicateSelection, removeSelection, splitAtPlayhead } from '../lib/actions.ts';
 import { clipboard, copySelection, openPasteLook, paste } from '../lib/clipboard.ts';
@@ -61,6 +62,12 @@ export function clipMenu(): MenuItem[] {
     { label: 'Hapus', icon: Trash2, keys: keyText('remove'), danger: true, run: removeSelection },
   ];
 }
+/** Satukan atau lepas grup; hanya muncul saat bisa dipakai. */
+function groupItems(): MenuItem[] {
+  const list = pickedOverlays(), groups = new Set(list.map((o) => o.group).filter(Boolean)), whole = wholeGroup(doc().overlays, useEditor.getState().picked);
+  return [...(list.length > 1 && !whole ? [{ label: 'Satukan jadi grup', icon: Group, keys: keyText('group'), run: makeGroup }] : []), ...(groups.size ? [{ label: 'Lepas grup', icon: Ungroup, keys: keyText('ungroup'), run: breakGroup }] : [])];
+}
+export const groupMenu = (e: MouseEvent) => openMenu(e, itemMenu());
 export function itemMenu(): MenuItem[] {
   const layers: MenuItem[] = has('overlay') ? ['line',
     { label: 'Paling atas', icon: BringToFront, run: () => moveLayer('front') }, { label: 'Naikkan', icon: ArrowUp, keys: keyText('layerUp'), run: () => moveLayer('up') },
@@ -69,7 +76,7 @@ export function itemMenu(): MenuItem[] {
     { label: 'Potong di playhead', icon: ScissorsLineDashed, keys: keyText('split'), run: splitAtPlayhead },
     { label: 'Buang sebelum playhead', icon: ArrowRightToLine, keys: keyText('trimStart'), run: () => trimToPlayhead('start') },
     { label: 'Buang setelah playhead', icon: ArrowLeftToLine, keys: keyText('trimEnd'), run: () => trimToPlayhead('end') },
-    'line', ...copyItems(), ...soundItem(), ...layers, 'line',
+    'line', ...copyItems(), ...soundItem(), ...groupItems(), ...layers, 'line',
     { label: 'Hapus', icon: Trash2, keys: keyText('remove'), danger: true, run: removeSelection },
   ];
 }

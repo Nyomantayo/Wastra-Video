@@ -1,4 +1,6 @@
 import { useEditor } from '../state/editor.ts';
+import { GroupInspector } from '../features/titles/GroupInspector.tsx';
+import { wholeGroup } from '../features/titles/groups.ts';
 import { MultiInspector } from '../features/arrange/MultiInspector.tsx';
 import { AudioInspector } from './AudioInspector.tsx';
 import { ClipInspector } from './ClipInspector.tsx';
@@ -8,7 +10,9 @@ import { CaptionInspector, MarkerInspector } from './SmallInspectors.tsx';
 
 /** Panel kanan mengikuti apa yang sedang dipilih. */
 export function Inspector() {
-  const selection = useEditor((s) => s.selection), project = useEditor((s) => s.project!), many = useEditor((s) => s.picked.length > 1);
+  const selection = useEditor((s) => s.selection), project = useEditor((s) => s.project!), picked = useEditor((s) => s.picked), many = picked.length > 1;
+  const group = many ? wholeGroup(project.overlays, picked) : null;
+  if (group) return <GroupInspector key={group[0]!.group} items={group} />;
   if (many) return <MultiInspector />;
   if (selection?.kind === 'overlay') {
     const o = project.overlays.find((x) => x.id === selection.id);

@@ -5,13 +5,15 @@ import { player, usePlayback } from '../engine/player.ts';
 import { SoundTools, TrackFields, VolumeFields, type Heard, type Put } from '../features/audio/SoundTools.tsx';
 import { More } from '../features/common/bits.tsx';
 import { SteadyFields } from '../features/motion/SteadySection.tsx';
+import { CutFields } from '../features/titles/ShapeFields.tsx';
+import type { SetOverlay } from '../features/titles/fields.ts';
 import { pipCamera, pipSource } from '../lib/camera-edit.ts';
 import { poseNow, putPose } from '../lib/overlay-keys.ts';
 import { useMedia } from '../state/app.ts';
 import { setUi, useUi } from '../state/ui.ts';
 import { Button, ColorField, Section, Segmented, Slider, Switch } from '../ui/kit.tsx';
 
-type Set = (patch: Partial<Omit<VideoOverlay, 'id' | 'type'>>, final?: boolean) => void;
+type Set = SetOverlay;
 const SHAPES = [
   { id: 'wide', label: 'Lebar', icon: RectangleHorizontal, aspect: 16 / 9, radius: 0.08 },
   { id: 'square', label: 'Kotak', icon: Square, aspect: 1, radius: 0.08 },
@@ -60,16 +62,17 @@ function PipSound({ o, set, media }: { o: VideoOverlay; set: Set; media: Media }
 }
 
 export function PipFields({ o, set }: { o: VideoOverlay; set: Set }) {
-  const media = useMedia(o.mediaId), aim = useUi((s) => s.aim === o.id), shape = SHAPES.find((s) => Math.abs(s.aspect - o.aspect) < 0.02 && (s.radius === 0.5) === (o.radius > 0.45));
+  const media = useMedia(o.mediaId), aim = useUi((s) => s.aim === o.id), shape = SHAPES.find((s) => Math.abs(s.aspect - o.aspect) < 0.02 && (s.radius === 0.5) === (o.radius > 0.45) && o.mask === 'none');
   usePlayback((s) => s.time);
   const src = pipSource(o, player.time), view = cameraAt(o.camera, src), look = (patch: Partial<CameraState>, f = true) => set({ camera: pipCamera(o, src, patch) }, f);
   return (
     <>
       <Section title="Bentuk">
-        <div className="chip-grid four">{SHAPES.map((s) => <button key={s.id} type="button" aria-pressed={s === shape} onClick={() => set({ aspect: s.aspect, radius: s.radius })}><s.icon size={13} />{s.label}</button>)}</div>
+        <div className="chip-grid four">{SHAPES.map((s) => <button key={s.id} type="button" aria-pressed={s === shape} onClick={() => set({ aspect: s.aspect, radius: s.radius, mask: 'none' })}><s.icon size={13} />{s.label}</button>)}</div>
         <Slider label="Ukuran" value={o.width} min={0.05} max={1} step={0.005} mul={100} unit="%" onChange={(width, f) => set({ width }, f)} />
         <Switch label="Garis tepi" checked={o.border !== null} onChange={(v) => set({ border: v ? { color: '#ffffff', width: 0.025 } : null })} />
         {o.border && <><ColorField label="Warna garis" value={o.border.color} onChange={(color, f) => set({ border: { ...o.border!, color } }, f)} /><Slider label="Tebal garis" value={o.border.width} min={0.005} max={0.1} step={0.005} mul={1000} onChange={(width, f) => set({ border: { ...o.border!, width } }, f)} /></>}
+        <CutFields o={o} set={set} />
       </Section>
       {media?.is360 && <Section title="Arah pandang">
         <Button size="small" icon={Hand} tone={aim ? 'primary' : undefined} aria-pressed={aim} onClick={() => setUi({ aim: aim ? null : o.id })}>{aim ? 'Selesai mengarahkan' : 'Arahkan dengan menggeser'}</Button>

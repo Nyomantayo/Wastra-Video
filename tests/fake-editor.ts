@@ -70,6 +70,7 @@ export class FakeEditor {
     const analyzed = (result: unknown): Job => Object.assign(job('analyze', 'Analisis'), { result });
     switch (key) {
       case 'GET health': return { ok: true, gpu: { opencl: true, name: 'Fake' }, disk: { freeBytes: 5e10 } };
+      case 'GET templates': return { mine: [] };
       case 'GET library': return [{ path: 'C:\\video\\baru.insv', name: 'baru.insv', size: 1e8, kind: 'insv', mediaId: null }];
       case 'GET media': return [...this.media.values()];
       case 'POST media/': { const m = media({ id: 'med_baru', kind: 'insv', name: 'baru.insv', path: body.path, status: 'processing', progress: 0.5 }); this.media.set(m.id, m); setTimeout(() => Object.assign(m, { status: 'ready', progress: 1 }), 300); return m; }

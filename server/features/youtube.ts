@@ -14,7 +14,7 @@ import { findMedia, getMedia, getProject } from '../lib/store.ts';
 import { spokenInfo, VOICES } from '../lib/tts.ts';
 import { exportInfo } from '../render.ts';
 import { cameraAt } from '../../shared/camera.ts';
-import type { Clip, Media, Project } from '../../shared/project.ts';
+import { mediaOf, type Clip, type Media, type Project } from '../../shared/project.ts';
 import { clipsAt, layoutClips, projectDuration, toSourceTime } from '../../shared/timeline.ts';
 
 /** Nama berkas tetap per proyek, supaya mencoba berkali-kali tidak menumpuk berkas. */
@@ -204,7 +204,7 @@ const comma = (v: number) => v.toFixed(1).replace('.', ',');
 export interface Check { ok: boolean; text: string }
 function makeChecks(p: Project, is360: boolean, duration: number, chapterProblem: string | null, chapters: Chapter[]): Check[] {
   const checks: Check[] = [], add = (ok: boolean, text: string) => checks.push({ ok, text });
-  const used = [...new Set([...p.clips.map((c) => c.mediaId), ...p.overlays.flatMap((o) => (o.type === 'text' ? [] : [o.mediaId])), ...p.audio.map((a) => a.mediaId)])], media = used.map((id) => findMedia(id)).filter((m): m is Media => !!m);
+  const used = [...new Set([...p.clips.map((c) => c.mediaId), ...p.overlays.flatMap((o) => mediaOf(o) ?? []), ...p.audio.map((a) => a.mediaId)])], media = used.map((id) => findMedia(id)).filter((m): m is Media => !!m);
   const lost = media.filter((m) => m.status !== 'ready' || !existsSync(m.path));
   if (lost.length || media.length < used.length) add(false, `File ini belum siap atau tidak ditemukan: ${lost.map((m) => m.name).join(', ') || 'media yang sudah dihapus'}. Ekspor akan gagal sampai filenya dikembalikan.`);
   const { width, height, fps } = p.canvas, short = Math.min(width, height);

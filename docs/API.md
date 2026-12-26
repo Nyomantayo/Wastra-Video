@@ -61,6 +61,12 @@ Isi `ops` selengkapnya ada di `shared/ops.ts` (dan `editor360://guide` untuk AI 
 | `clip.update {patch: {steady, optics}}` | Hanya video dan foto biasa, juga di `overlay.update` untuk video kecil. `steady`: `mode` `off`, `smooth` (seperti gimbal), `still` (seperti tripod), `amount` 0..1, `crop` 0..0.4 atau `null` = secukupnya. `optics`: `barrel`, `tiltX`, `tiltY`, -1..1. Rumusnya di `shared/steady.ts` dan `shared/warp.ts`. |
 | `items.move {ids, by}` | Geser teks, gambar, video kecil, suara, teks otomatis, atau penanda sekaligus, `by` detik. |
 | `overlay.order {id, to?: 'front'\|'back'\|'up'\|'down', lane?}` | Urutan tumpukan: yang lebih atas menutupi yang di bawahnya. `lane` = lajur tujuan, 0 paling bawah, -1 lajur baru di bawah semuanya. |
+| `overlay.add {overlay: {type: 'shape', shape, ...}}` | Bentuk (`SHAPES` di `shared/project.ts`): kotak, panah, sorotan, coretan, balon, bintang, bingkai, bilah kemajuan, ikon. `width`, `height`, `strokeWidth` = pecahan sisi terpendek layar. `fill`, `fillTo` (gradasi), `motif` (pola Nusantara), `stroke`, `dash`, `bend` (garis lengkung), `animIn: 'draw'` (digambar saat muncul). |
+| `overlay.update {id, patch}` untuk teks | Tambahan gaya: `gradient`, `outlineWidth`, `shadowStyle`, `glow`, `spacing`, `lineHeight`, `uppercase`, `underline`, `boxRadius`, `boxPadX`, `boxPadY`, `curve`, `accent` (untuk kata yang ditulis `*begini*`), `letters` `{in, out, loop, by, inTime, outTime}` (animasi per huruf, kata, atau baris), `count` `{from, to, time, decimals, clock}` (angka berjalan di tempat `{n}`), `origin` (tepi yang tetap saat isinya berubah). |
+| `overlay.update {id, patch}` untuk semua jenis | `blend` (`normal`, `multiply`, `screen`, `overlay`, `add`, `soft`), `loop`, `loopTime`, `animInTime`, `animOutTime`. Gambar dan video kecil: `mask` (potongan bentuk), `flipX`, `flipY`. |
+| `overlays.group {ids, group, name?}` | Satukan overlay menjadi satu grup; `group: null` melepasnya. Satu grup = satu lajur di timeline. (Berbeda dari `group.*` yang mewarnai beberapa klip.) |
+| `overlays.move {group, dx?, dy?, scale?, x?, y?}` `overlays.time {group, start, duration}` | Geser (pecahan layar), perbesar terhadap titik `x, y`, dan atur waktu seluruh grup. Urutan masuk tiap bagiannya tetap. |
+| `overlays.color {group, from, to}` `overlays.remove {group}` | Ganti satu warna di semua bagian, atau hapus grupnya. |
 | `clip.detachAudio {id, newId?}` / `clip.attachAudio {id}` | Suara klip menjadi item audio sendiri (`kind: 'clip'`, `clipId`) yang bisa digeser dan dipotong terpisah, lalu disatukan lagi. Selama terpisah, ia tetap ikut bila klipnya dipindah, dipotong, atau diubah kecepatannya. |
 | `track.update {track, patch}` | `track`: `overlay`, `caption`, `video`, `clip` (suara yang dipisahkan dari klipnya), `voice`, `sfx`, `music`. `patch`: `muted`, `solo`, `hidden`, `locked`. Berlaku sama di preview dan ekspor; isi trek terkunci menolak diubah. |
 | `project.update {master: {name?, amount?, grade?, color?, small?}}` | Warna seluruh video, dipasang sesudah warna tiap klip. `amount` = kekuatan 0..1, `small` = ikut mewarnai video kecil. |
@@ -89,6 +95,16 @@ Rumusnya satu untuk preview dan ekspor (`shared/sound.ts`, `mix.ts`, `dsp.ts`). 
 | `GET /api/luts` | `{ luts: string[] }`, nama file di folder `luts` tanpa `.cube`. |
 | `GET /api/luts/:name` | Isi file `.cube`. |
 | `PUT /api/luts?name=` (isi file) | Tambah LUT; ditolak bila bukan `.cube` yang benar. |
+
+## Template judul
+
+| Rute | Isi |
+|---|---|
+| `GET /api/templates?builtin=1` | `{mine, builtin?}`. `mine` = buatan pemakai (folder `templates` di workspace, bisa dipakai di semua proyek), `builtin` = 56 bawaan dari `shared/templates.ts`. |
+| `POST /api/templates` `{name, category, duration, canvas, anchor, width, items}` | Simpan template; `id` boleh kosong. Bentuknya `Template` di `shared/templates.ts`. |
+| `DELETE /api/templates/:id` | Dipindah ke folder `trash`. |
+
+Memasang template: `placeTemplate(template, canvas, start, detik)` menghasilkan daftar overlay satu grup untuk `overlay.add`; letak dan ukurannya menyesuaikan bentuk video.
 
 ## Warna
 Urutan perhitungannya, sekali jalan dengan ketelitian pecahan: rekaman log → `grade` → `color` (pipet putih, LUT, per warna, roda, kurva) → `masks` → grup → seluruh video.

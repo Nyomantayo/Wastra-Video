@@ -165,7 +165,16 @@ function FrameSection({ clip, is360 }: { clip: Clip; is360: boolean }) {
 }
 
 // ---------- transisi ----------
-export const TRANSITION_LABELS: Record<(typeof TRANSITIONS)[number], string> = { none: 'Potong', dissolve: 'Larut', fadeblack: 'Lewat hitam', fadewhite: 'Lewat putih', wipeleft: 'Sapu kiri', wiperight: 'Sapu kanan', slideleft: 'Geser kiri', slideright: 'Geser kanan', circleopen: 'Lingkaran', zoomin: 'Zoom', blur: 'Buram', whipleft: 'Sentak kiri', whipright: 'Sentak kanan', spin: 'Putar', zoomblur: 'Zoom kilat', glitch: 'Glitch', lightleak: 'Cahaya' };
+export const TRANSITION_LABELS: Record<(typeof TRANSITIONS)[number], string> = { none: 'Potong', dissolve: 'Larut', fadeblack: 'Lewat hitam', fadewhite: 'Lewat putih', wipeleft: 'Sapu kiri', wiperight: 'Sapu kanan', slideleft: 'Geser kiri', slideright: 'Geser kanan', circleopen: 'Lingkaran', zoomin: 'Zoom', blur: 'Buram', whipleft: 'Sentak kiri', whipright: 'Sentak kanan', spin: 'Putar', zoomblur: 'Zoom kilat', glitch: 'Glitch', lightleak: 'Cahaya',
+  pushleft: 'Dorong kiri', pushright: 'Dorong kanan', pushup: 'Dorong ke atas', pushdown: 'Dorong ke bawah', swirl: 'Pusaran', flash: 'Kilat', page: 'Balik halaman', blocks: 'Kotak-kotak', diagonal: 'Garis miring', ink: 'Tinta', ripple: 'Riak air', burn: 'Terbakar', blinds: 'Kerai', pixelate: 'Mozaik', weave: 'Tenun', star: 'Bintang' };
+/** Kelompok supaya puluhan transisi mudah dicari; yang paling sering dipakai di atas. */
+const TRANSITION_GROUPS: [string, (typeof TRANSITIONS)[number][]][] = [
+  ['Dasar', ['none', 'dissolve', 'fadeblack', 'fadewhite', 'blur', 'flash']],
+  ['Bergeser', ['pushleft', 'pushright', 'pushup', 'pushdown', 'slideleft', 'slideright', 'wipeleft', 'wiperight', 'page']],
+  ['Kamera cepat', ['whipleft', 'whipright', 'zoomin', 'zoomblur', 'spin', 'swirl', 'glitch']],
+  ['Bentuk', ['circleopen', 'star', 'diagonal', 'blinds', 'blocks', 'pixelate', 'weave']],
+  ['Cahaya dan alam', ['lightleak', 'burn', 'ink', 'ripple']],
+];
 function TransitionSection({ clip, closed }: { clip: Clip; closed?: boolean }) {
   const set = changeClip(clip.id), t = clip.transition;
   const play = () => {
@@ -178,9 +187,12 @@ function TransitionSection({ clip, closed }: { clip: Clip; closed?: boolean }) {
   };
   return (
     <Section title="Transisi masuk" aside={TRANSITION_LABELS[t.type]} open={!closed}>
-      <div className="chip-grid">
-        {TRANSITIONS.map((type) => <button key={type} type="button" aria-pressed={t.type === type} onClick={() => { set({ transition: { type } }); if (type !== 'none') play(); }}>{type === 'wipeleft' || type === 'slideleft' || type === 'whipleft' ? <ArrowLeft size={12} /> : type === 'wiperight' || type === 'slideright' || type === 'whipright' ? <ArrowRight size={12} /> : null}{TRANSITION_LABELS[type].replace(/ (kiri|kanan)$/, '')}</button>)}
-      </div>
+      {TRANSITION_GROUPS.map(([name, types]) => (
+        <div key={name} className="stack" style={{ gap: 5 }}>
+          <span className="label">{name}</span>
+          <div className="chip-grid">{types.map((type) => <button key={type} type="button" aria-pressed={t.type === type} onClick={() => { set({ transition: { type } }); if (type !== 'none') play(); }}>{type === 'wipeleft' || type === 'slideleft' || type === 'whipleft' ? <ArrowLeft size={12} /> : type === 'wiperight' || type === 'slideright' || type === 'whipright' ? <ArrowRight size={12} /> : null}{TRANSITION_LABELS[type].replace(/ (kiri|kanan)$/, '')}</button>)}</div>
+        </div>
+      ))}
       {t.type !== 'none' && <Slider label="Lama" value={t.duration} min={0.1} max={3} step={0.05} digits={2} unit=" dtk" onChange={(duration, f) => set({ transition: { duration } }, f)} />}
       <p className="hint">Perpindahan dari klip sebelumnya ke klip ini.</p>
     </Section>

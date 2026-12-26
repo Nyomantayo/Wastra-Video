@@ -120,7 +120,8 @@ export const Fx = z.object({
 });
 export type Fx = z.infer<typeof Fx>;
 
-export const TRANSITIONS = ['none', 'dissolve', 'fadeblack', 'fadewhite', 'wipeleft', 'wiperight', 'slideleft', 'slideright', 'circleopen', 'zoomin', 'blur', 'whipleft', 'whipright', 'spin', 'zoomblur', 'glitch', 'lightleak'] as const;
+export const TRANSITIONS = ['none', 'dissolve', 'fadeblack', 'fadewhite', 'wipeleft', 'wiperight', 'slideleft', 'slideright', 'circleopen', 'zoomin', 'blur', 'whipleft', 'whipright', 'spin', 'zoomblur', 'glitch', 'lightleak',
+  'pushleft', 'pushright', 'pushup', 'pushdown', 'swirl', 'flash', 'page', 'blocks', 'diagonal', 'ink', 'ripple', 'burn', 'blinds', 'pixelate', 'weave', 'star'] as const;
 export const Transition = z.object({ type: z.enum(TRANSITIONS).default('none'), duration: num(0, 5).default(0.6) });
 
 /** Kurva kecepatan (TimeShift). Di antara dua titik, kecepatan berubah linear terhadap waktu sumber. */
@@ -227,7 +228,13 @@ export type Clip = z.infer<typeof Clip>;
 
 /** Nama font. Selain bawaan, bisa juga font milik pengguna atau yang terpasang di komputer; daftarnya di shared/fonts.ts dan GET /api/fonts. */
 const Font = z.string().trim().min(1).max(100);
-export const OVERLAY_ANIMS = ['none', 'fade', 'slide-up', 'slide-left', 'pop', 'zoom'] as const;
+export const OVERLAY_ANIMS = ['none', 'fade', 'slide-up', 'slide-left', 'pop', 'zoom', 'slide-down', 'slide-right', 'fly-up', 'fly-down', 'fly-left', 'fly-right', 'drop', 'spin', 'flip', 'swing', 'blur', 'wipe', 'grow', 'draw'] as const;
+export const OVERLAY_LOOPS = ['none', 'pulse', 'heartbeat', 'float', 'sway', 'shake', 'spin', 'blink'] as const;
+export const BLENDS = ['normal', 'multiply', 'screen', 'overlay', 'add', 'soft'] as const;
+export type Blend = (typeof BLENDS)[number];
+/** Bentuk potongan untuk gambar dan video kecil. */
+export const CUTOUTS = ['none', 'circle', 'heart', 'star', 'hexagon', 'diamond', 'blob', 'arch'] as const;
+export type Cutout = (typeof CUTOUTS)[number];
 /** Menempelkan overlay ke arah tertentu di dunia 360, jadi seolah berada di lokasi itu. */
 export const Anchor = z.object({
   clipId: Id.describe('klip 360 tempat overlay menempel'),
@@ -252,10 +259,31 @@ const overlayBase = {
   rotation: num(-360, 360).default(0).describe('derajat, + = searah jarum jam'),
   animIn: z.enum(OVERLAY_ANIMS).default('fade'),
   animOut: z.enum(OVERLAY_ANIMS).default('fade'),
+  animInTime: num(0.05, 10).default(0.45).describe('lama animasi masuk, detik'),
+  animOutTime: num(0.05, 10).default(0.45).describe('lama animasi keluar, detik'),
+  loop: z.enum(OVERLAY_LOOPS).default('none').describe('gerakan berulang selama tampil'),
+  loopTime: num(0.1, 30).default(1.2).describe('detik untuk satu putaran gerakan berulang'),
+  blend: z.enum(BLENDS).default('normal').describe('cara warnanya bercampur dengan gambar di bawahnya'),
+  group: Id.nullable().default(null).describe('overlay dengan group yang sama dipindahkan, diperbesar, dan dihapus bersama (mis. satu template judul)'),
+  groupName: z.string().max(80).default(''),
   keys: z.array(OverlayKey).max(200).default([]).describe('kosong = diam. Bila terisi, x, y, rotation, dan opacity diambil dari titik-titik ini'),
   anchor: Anchor.nullable().default(null).describe('null = posisi tetap di layar (x,y). Bila terisi, x,y menjadi geseran dari titik jangkar: 0.5 = tepat di titik'),
   lane: z.number().int().min(0).max(200).default(0).describe('lajur yang diinginkan di timeline, 0 = paling bawah. Urutan tumpukannya ditentukan urutan daftar; ubah dengan overlay.order'),
 };
+/** Animasi isi teks: tiap huruf, kata, atau baris bergerak bergiliran. Rumusnya di shared/letters.ts. */
+export const TEXT_ANIMS = ['none', 'type', 'fade', 'rise', 'drop', 'pop', 'blur', 'slide', 'flip', 'spin', 'reveal'] as const;
+export const TEXT_LOOPS = ['none', 'wave', 'shake', 'pulse', 'blink', 'sweep', 'karaoke'] as const;
+export const Letters = z.object({
+  in: z.enum(TEXT_ANIMS).default('none'),
+  out: z.enum(TEXT_ANIMS).default('none'),
+  loop: z.enum(TEXT_LOOPS).default('none').describe('sweep = kilau warna lewat berulang, karaoke = warna menyapu kata demi kata sepanjang tampil'),
+  by: z.enum(['letter', 'word', 'line']).default('letter'),
+  inTime: num(0.1, 20).default(0.8).describe('sampai seluruh teks muncul, detik'),
+  outTime: num(0.1, 20).default(0.5),
+  loopTime: num(0.2, 30).default(1.6),
+  color: Color.default('#ffd60a').describe('warna sapuan (sweep, karaoke)'),
+});
+export type Letters = z.infer<typeof Letters>;
 export const TextOverlay = z.object({
   ...overlayBase,
   type: z.literal('text'),
@@ -266,11 +294,28 @@ export const TextOverlay = z.object({
   italic: z.boolean().default(false),
   color: Color.default('#ffffff'),
   align: z.enum(['left', 'center', 'right']).default('center'),
+  origin: z.enum(['center', 'left', 'right']).default('center').describe('x menunjuk tengah, tepi kiri, atau tepi kanan teks. left dan right membuat tepi itu tetap di tempatnya saat isi teks diganti'),
   maxWidth: num(0.1, 1).default(0.85).describe('lebar maksimum sebelum pindah baris, pecahan lebar layar'),
   boxColor: Color.nullable().default(null).describe('warna kotak latar teks, null = tanpa kotak'),
   boxOpacity: num(0, 1).default(0.6),
   outline: Color.nullable().default(null),
   shadow: z.boolean().default(true),
+  gradient: z.object({ to: Color, angle: num(0, 360).default(180) }).nullable().default(null).describe('isi huruf bergradasi dari color ke to; 180 = atas ke bawah'),
+  outlineWidth: num(0, 0.6).default(0.14).describe('tebal garis tepi, pecahan tinggi huruf'),
+  shadowStyle: z.object({ color: Color.default('#000000'), opacity: num(0, 1).default(0.6), blur: num(0, 1).default(0.15), distance: num(0, 1).default(0.08), angle: num(0, 360).default(135).describe('arah jatuhnya: 0 = atas, 90 = kanan, 180 = bawah') }).nullable().default(null).describe('null = bayangan lembut bawaan; hanya berlaku bila shadow true. Jarak dan buram dalam pecahan tinggi huruf'),
+  glow: z.object({ color: Color, size: num(0.02, 1.5).default(0.35), strength: num(0, 1).default(0.8) }).nullable().default(null).describe('cahaya di sekeliling huruf'),
+  spacing: num(-0.2, 2).default(0).describe('jarak tambahan antarhuruf, pecahan tinggi huruf'),
+  lineHeight: num(0.6, 3).default(1.22),
+  uppercase: z.boolean().default(false),
+  underline: z.boolean().default(false),
+  boxRadius: num(0, 1).default(0.22).describe('sudut kotak, pecahan tinggi huruf'),
+  boxPadX: num(0, 3).default(0.45),
+  boxPadY: num(0, 3).default(0.25),
+  boxLines: z.boolean().default(false).describe('kotak mengikuti tiap baris'),
+  curve: num(-340, 340).default(0).describe('teks melengkung, derajat busur; + = tengahnya naik'),
+  accent: z.object({ color: Color.nullable().default(null), box: Color.nullable().default(null), bold: z.boolean().default(true), font: Font.nullable().default(null) }).nullable().default(null).describe('gaya *kata yang diapit bintang*; null = tanda bintang ditampilkan apa adanya'),
+  count: z.object({ from: z.number().min(-1e9).max(1e9).default(0), to: z.number().min(-1e9).max(1e9).default(100), time: num(0.1, 36000).default(2), decimals: z.number().int().min(0).max(4).default(0), ease: z.boolean().default(true).describe('false = laju tetap, mis. hitung mundur'), clock: z.boolean().default(false).describe('tampil sebagai menit:detik') }).nullable().default(null).describe('angka berjalan; {n} di dalam text diganti angkanya'),
+  letters: Letters.prefault({}),
 });
 export const ImageOverlay = z.object({
   ...overlayBase,
@@ -280,7 +325,43 @@ export const ImageOverlay = z.object({
   radius: num(0, 0.5).default(0),
   grade: Grade.prefault({}),
   tone: ColorPlus.prefault({}).describe('warna lanjutan, isinya sama dengan color pada klip'),
+  mask: z.enum(CUTOUTS).default('none'),
+  flipX: z.boolean().default(false).describe('cermin kiri-kanan'),
+  flipY: z.boolean().default(false).describe('cermin atas-bawah'),
 });
+/** Motif hias yang digambar dari rumus (shared/motif.ts). */
+export const MOTIFS = ['kawung', 'parang', 'tumpal', 'tenun', 'songket', 'truntum', 'megamendung', 'poleng'] as const;
+export type Motif = (typeof MOTIFS)[number];
+export const SHAPES = ['rect', 'ellipse', 'line', 'arrow', 'spotlight', 'scribble', 'underline', 'bubble', 'star', 'triangle', 'polygon', 'heart', 'burst', 'ribbon', 'frame', 'progress', 'ring', 'thumb', 'bell', 'pin', 'check', 'cross', 'play', 'cursor'] as const;
+/** Bentuk: kotak, panah, sorotan, coretan, bingkai, ikon. Ukurannya pecahan SISI TERPENDEK layar, jadi bentuknya sama di video mendatar maupun tegak. */
+export const ShapeOverlay = z.object({
+  ...overlayBase,
+  type: z.literal('shape'),
+  shape: z.enum(SHAPES),
+  width: num(0.005, 8).default(0.3).describe('pecahan sisi terpendek layar; untuk garis dan panah = panjangnya'),
+  height: num(0.002, 8).default(0.3).describe('pecahan sisi terpendek layar; untuk panah = tinggi lengkungannya'),
+  fill: Color.nullable().default('#f2b632'),
+  fillTo: Color.nullable().default(null).describe('terisi = gradasi dari fill ke warna ini'),
+  fillAngle: num(0, 360).default(180),
+  fillOpacity: num(0, 1).default(1).describe('kepekatan isi; untuk spotlight = kegelapan sekelilingnya'),
+  stroke: Color.nullable().default(null),
+  strokeWidth: num(0, 0.3).default(0.01).describe('tebal garis, pecahan sisi terpendek layar'),
+  dash: num(0, 10).default(0).describe('panjang putus-putus dalam kelipatan tebal garis; 0 = garis utuh'),
+  brush: z.boolean().default(false).describe('tebal garis menipis di ujung seperti goresan tangan'),
+  radius: num(0, 0.5).default(0).describe('sudut membulat, pecahan sisi terpendek bentuknya'),
+  points: z.number().int().min(3).max(60).default(5).describe('jumlah sudut bintang, ledakan, atau segi banyak'),
+  bend: num(-2, 2).default(0).describe('lengkungan garis dan panah, pecahan panjangnya'),
+  heads: z.enum(['none', 'end', 'both']).default('end').describe('kepala panah'),
+  tail: z.object({ x: num(-3, 3).default(-0.25), y: num(-3, 3).default(0.8) }).prefault({}).describe('ujung balon ucapan dari titik tengahnya, dalam pecahan lebar dan tinggi bentuk'),
+  soft: num(0, 1).default(0).describe('tepi memudar (sorotan)'),
+  shadow: z.boolean().default(false),
+  motif: z.enum(MOTIFS).nullable().default(null).describe('motif Nusantara di dalam bentuk'),
+  motifColor: Color.default('#ffffff'),
+  motifOpacity: num(0, 1).default(1),
+  motifSize: num(0.01, 1).default(0.08).describe('besar satu motif, pecahan sisi terpendek layar'),
+  of: z.enum(['project', 'overlay']).default('project').describe('bilah kemajuan mengikuti seluruh video, atau lama tampilnya sendiri'),
+});
+export type ShapeOverlay = z.infer<typeof ShapeOverlay>;
 /** Layar hijau: warna latar menjadi tembus pandang. */
 export const ChromaKey = z.object({ color: Color.default('#00d000'), similarity: num(0.01, 0.6).default(0.16).describe('makin besar makin banyak warna mirip yang hilang'), blend: num(0, 0.5).default(0.06).describe('kelembutan tepi'), spill: num(0, 1).default(0.8).describe('hapus pantulan warna latar di tepi objek') });
 export type ChromaKey = z.infer<typeof ChromaKey>;
@@ -306,12 +387,17 @@ export const VideoOverlay = z.object({
   grade: Grade.prefault({}),
   tone: ColorPlus.prefault({}).describe('warna lanjutan, isinya sama dengan color pada klip'),
   chroma: ChromaKey.nullable().default(null).describe('hilangkan latar satu warna (layar hijau)'),
+  mask: z.enum(CUTOUTS).default('none').describe('bentuk potongan; tidak berlaku bersama layar hijau'),
+  flipX: z.boolean().default(false),
+  flipY: z.boolean().default(false),
 });
 export type VideoOverlay = z.infer<typeof VideoOverlay>;
-export const Overlay = z.discriminatedUnion('type', [TextOverlay, ImageOverlay, VideoOverlay]);
+export const Overlay = z.discriminatedUnion('type', [TextOverlay, ImageOverlay, VideoOverlay, ShapeOverlay]);
 export type TextOverlay = z.infer<typeof TextOverlay>;
 export type ImageOverlay = z.infer<typeof ImageOverlay>;
 export type Overlay = z.infer<typeof Overlay>;
+/** Media yang dipakai overlay; teks dan bentuk tidak memakai media. */
+export const mediaOf = (o: { type: string }): string | null => ('mediaId' in o ? (o.mediaId as string) : null);
 
 export const AudioItem = z.object({
   id: Id,
@@ -334,7 +420,7 @@ export const AudioItem = z.object({
 });
 export type AudioItem = z.infer<typeof AudioItem>;
 
-export const CAPTION_STYLES = ['klasik', 'kotak', 'tebal', 'sorot', 'minimal'] as const;
+export const CAPTION_STYLES = ['klasik', 'kotak', 'tebal', 'sorot', 'minimal', 'membesar', 'warna', 'karaoke', 'muncul', 'neon', 'garis'] as const;
 export const CaptionItem = z.object({
   id: Id, start: z.number().min(0), end: z.number().positive(), text: z.string().min(1).max(500),
   wordStarts: z.array(z.number().min(0)).max(200).optional().describe('waktu timeline mulai tiap kata (gaya "sorot"); diabaikan bila jumlahnya tidak sama dengan jumlah kata'),

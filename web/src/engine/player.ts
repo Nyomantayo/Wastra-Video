@@ -18,14 +18,14 @@ import type { Look } from '../viewer/sphere.ts';
 import { Assets } from './assets.ts';
 import { follow } from './follow.ts';
 import { Mixer } from './mixer.ts';
-import { drawOverlays, type Box } from './overlays.ts';
+import { drawOverlays, needsBase, type Box } from './overlays.ts';
 import { boardSize, Renderer, type Board, type Content, type Scene } from './renderer.ts';
 import { MAX_SLOTS, VideoPool, type VideoSlot } from './video-pool.ts';
 
 /** rate = kecepatan putar preview (J/K/L): 1, 2, 4, atau negatif untuk mundur. Tidak memengaruhi hasil ekspor. */
 export const usePlayback = create<{ playing: boolean; time: number; buffering: boolean; failed: boolean; rate: number }>(() => ({ playing: false, time: 0, buffering: false, failed: false, rate: 1 }));
 
-const PRELOAD_SECONDS = 4, NO_GRADE = Grade.parse({}), NO_COLOR = ColorPlus.parse({});
+const PRELOAD_SECONDS = 4, NOBODY: ReadonlySet<string> = new Set(), NO_GRADE = Grade.parse({}), NO_COLOR = ColorPlus.parse({});
 /** Bagian klip atau video kecil yang menentukan gambarnya. */
 type Shot = Pick<Clip, 'mediaId' | 'stabilization' | 'grade'> & { stepDamping?: number; camera: readonly CameraKeyframe[]; censors?: readonly Censor[]; color: ColorPlus; masks?: readonly Mask[]; group?: string | null; steady?: Steady; optics?: Optics };
 /** Satu video yang harus siap saat ini; id = id klip atau id overlay. */
@@ -34,6 +34,10 @@ const playable = (mediaId: string) => { const m = getMedia(mediaId); return m &&
 
 /** Dari arah pandang penonton ke arah layar datar yang menghadap yaw, pitch. */
 const boardRotation = (l: Look, yaw: number, pitch: number): Mat3 => mul(transpose(viewRotation({ yaw, pitch, roll: 0 }, 'off', null, 0, 1)), viewRotation({ yaw: l.yaw, pitch: l.pitch, roll: 0 }, 'off', null, 0, 1));
+
+/** Salinan overlay tanpa jangkar; disimpan supaya gambarnya di preview tidak dibuat ulang tiap bingkai. */
+const freed = new WeakMap<Overlay, Overlay>();
+const loose = (o: Overlay) => { let c = freed.get(o); if (!c) freed.set(o, (c = { ...o, anchor: null })); return c; };
 
 class Player {
   readonly mixer = new Mixer();
@@ -47,7 +51,7 @@ class Player {
   /** kotak overlay yang sedang terlihat, piksel kanvas overlay */
   boxes = new Map<string, Box>();
   /** overlay yang sedang dipilih/diedit */
-  editing: string | null = null;
+  editing: ReadonlySet<string> = NOBODY;
   /** dipakai perekam suara supaya jam tetap jalan walau tab tersembunyi */
   keepAlive = false;
   /** mode penonton: pandangan bebas terhadap arah depan video 360; null = kamera klip seperti biasa */
@@ -72,6 +76,8 @@ class Player {
   private minimap: CanvasRenderingContext2D | null = null;
   private minimapAt = 0;
   private boardCtx: CanvasRenderingContext2D | null = null;
+  /** salinan gambar klip untuk mode campuran */
+  private baseCtx: CanvasRenderingContext2D | null = null;
   private fronts = new Map<string, number>();
   private raf = 0;
   private last = 0;
@@ -382,7 +388,7 @@ class Player {
       if (!overlayState(o, t).visible) continue;
       const at = o.anchor && anchorAt(o, this.layout, shown), last = groups.at(-1);
       if (o.anchor && !at) continue;
-      if (at) groups.push({ yaw: at.yaw - this.frontOf(at.clip, at.src), pitch: at.pitch, pinned: true, items: [{ ...o, anchor: null }] });
+      if (at) groups.push({ yaw: at.yaw - this.frontOf(at.clip, at.src), pitch: at.pitch, pinned: true, items: [loose(o)] });
       else if (last && !last.pinned) last.items.push(o);
       else groups.push({ yaw: 0, pitch: 0, pinned: false, items: [o] });
     }
@@ -390,7 +396,7 @@ class Player {
     if (said && groups.at(-1)?.pinned !== false) groups.push({ yaw: 0, pitch: 0, pinned: false, items: [] });
     return groups.map((g, i) => {
       const captions = said && i === groups.length - 1 ? project.captions : { ...project.captions, visible: false };
-      drawOverlays(ctx, { ...project, overlays: g.items, captions }, t, { assets: this.assets!, inset: this.inset, tint: this.tint, layout: this.layout, shown, editing: null });
+      drawOverlays(ctx, { ...project, overlays: g.items, captions }, t, { assets: this.assets!, inset: this.inset, tint: this.tint, layout: this.layout, shown, editing: NOBODY });
       return { tex: renderer.upload(i, ctx.canvas), rot: boardRotation(l, g.yaw, g.pitch) };
     });
   }
@@ -414,7 +420,12 @@ class Player {
     const slot = to && this.sources.get(to.clip.id), shown = this.playing && to && slot && slot.frameTime >= 0 ? toTimelineTime(to, slot.frameTime) : t;
     const { look } = this;
     if (look) { overlayCtx.clearRect(0, 0, overlayCtx.canvas.width, overlayCtx.canvas.height); this.boxes = new Map(); }
-    else this.boxes = drawOverlays(overlayCtx, project, t, { assets: this.assets, inset: this.inset, tint: this.tint, layout: this.layout, shown, editing: this.playing ? null : this.editing });
+    else {
+      const mixed = needsBase(project.overlays, t), scenes = () => renderer.draw(from ? this.sceneFor(from, t) : null, to ? this.sceneFor(to, t) : null, mix, [], undefined);
+      // Mode campuran memerlukan warna di bawahnya: gambar klipnya disalin dulu, baru dipakai lagi oleh video kecil.
+      if (mixed) { scenes(); const c = (this.baseCtx ??= document.createElement('canvas').getContext('2d')!), { width, height } = renderer.canvas; if (c.canvas.width !== width || c.canvas.height !== height) { c.canvas.width = width; c.canvas.height = height; } c.drawImage(renderer.canvas, 0, 0); }
+      this.boxes = drawOverlays(overlayCtx, project, t, { assets: this.assets, inset: this.inset, tint: this.tint, layout: this.layout, shown, editing: this.playing ? NOBODY : this.editing, base: mixed ? this.baseCtx!.canvas : null });
+    }
     // Video kecil memakai kanvas utama sebagai tempat menggambar, jadi semua layar disiapkan sebelum frame utama.
     const boards = look ? this.boards(look, t, shown) : [];
     renderer.zebra = this.zebra;
@@ -481,6 +492,8 @@ class Player {
     this.minimap.drawImage(main, 0, main.height - h, w, h, 0, 0, out.width, out.height);
   }
 
+  /** Ukuran kanvas overlay, satuan yang dipakai `boxes`. */
+  get size() { const c = this.overlayCtx?.canvas; return { width: c?.width || 1, height: c?.height || 1 }; }
   /** Overlay teratas di titik (piksel kanvas overlay). */
   hit(x: number, y: number): string | null {
     let found: string | null = null;

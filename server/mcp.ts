@@ -21,6 +21,8 @@ import { BUILTIN_FONTS } from '../shared/fonts.ts';
 import { PAUSE, planCuts, wordsOnTimeline, type MediaSpeech, type Scene } from '../shared/speech.ts';
 import { roomToFollow, thin, typicalSize } from '../web/src/features/smart/path.ts';
 import { beatsOnTimeline, snapCuts } from '../web/src/features/sound/beats.ts';
+import { palette, recolor } from '../shared/groups.ts';
+import { builtinTemplates, placeTemplate, type Template } from '../shared/templates.ts';
 import { GUIDE, INSTRUCTIONS, scenarioPrompt } from './mcp/guide.ts';
 import {
   anchor, bare, CameraSpec, cameraKeys, captionOps, captionsOf, clock, describe, diagnose, findScene, fitClip, LEAD, moveCaption, newId, PlainCamera, r2, resolveView, rippled, short, stretchCamera, TEXT_POSITIONS, TEXT_STYLES, ToolError, View, withRipple, type MediaMap,
@@ -582,12 +584,28 @@ export function createMcpServer(baseUrl: string): McpServer {
     return show(f.jpeg, `Camera of scene ${s.index + 1} (${c.id}) set: ${now}.${outside.length ? ` Note: ${outside.length} keyframe(s) lie outside the scene's source range ${r2(c.in)}-${r2(c.out)}.` : ''}\n${f.text}`);
   });
 
+  /** Template judul: teksnya diisi berurutan; nomor dan angka berjalan dibiarkan. */
+  const addDesign = async (p: Project, media: Awaited<ReturnType<typeof load>>['media'], id: string, texts: string[], at: ReturnType<typeof placeAt>, seconds: number | undefined, color?: string) => {
+    const { mine } = await api.json<{ mine: Template[] }>('GET', '/api/templates'), all = [...builtinTemplates(), ...mine], t = all.find((x) => x.id === id);
+    if (!t) throw new ToolError(`There is no design "${id}". Designs: ${all.map((x) => x.id).join(', ')}`);
+    let items = placeTemplate(t, p.canvas, at.start, seconds ?? (at.scene ? clamp(r2(at.scene.end - at.start), 1, t.duration) : t.duration));
+    const words = items.filter((o) => o.type === 'text' && !o.count && /\p{L}/u.test(o.text));
+    if (texts.length > words.length) throw new ToolError(`Design "${id}" has ${words.length} text${words.length === 1 ? '' : 's'}: ${words.map((o) => (o.type === 'text' ? `"${short(o.text, 40)}"` : '')).join(', ')}`);
+    items = items.map((o) => { const i = words.indexOf(o); return o.type === 'text' && texts[i] !== undefined ? { ...o, text: texts[i] } : o; });
+    const main = palette(items)[0];
+    if (color && main) items = items.map((o) => recolor(o, main, color));
+    const kept = words.slice(texts.length).map((o) => (o.type === 'text' ? `"${short(o.text, 40)}" (${o.id})` : ''));
+    return (await commit(p, media, items.map((overlay) => ({ op: 'overlay.add', overlay }) as OpInput), { note: `Design ${id} added as group ${items[0]!.group}.${kept.length ? ` Still the sample text: ${kept.join(', ')}; change it with update_item.` : ''}` })).result;
+  };
   tool('add_text', {
     title: 'Tambah teks', kind: 'add',
-    input: { project_id: projectId, text: textBody, ...place, duration: z.number().min(0.1).max(36000).optional().describe('seconds; default: until the scene ends, or 4 s with `start`'), ...textLook, pin: pinTo },
-    description: 'Put text on the video: title, subtitle, caption or lower third. Place it in a scene (scene_id + offset) or at a timeline time. With pin it becomes a label standing in the 360 world. For spoken words use set_captions. Texts already described in build_scenario do not need this.',
+    input: { project_id: projectId, text: textBody, ...place, duration: z.number().min(0.1).max(36000).optional().describe('seconds; default: until the scene ends, or 4 s with `start`'), ...textLook, pin: pinTo,
+      design: z.string().max(64).optional().describe('id of a ready-made animated design (list in the guide, or one the user saved): title card, name tag, location, steps, counter, price... `text` fills its first text and more_texts the next ones; color replaces its main colour; the other look fields and pin are ignored'),
+      more_texts: z.array(textBody).max(20).optional().describe('with design: the 2nd, 3rd... text') },
+    description: 'Put text on the video: title, subtitle, caption or lower third. With design it becomes a finished animated title made of several parts that move as one group. Place it in a scene (scene_id + offset) or at a timeline time. With pin it becomes a label standing in the 360 world. For spoken words use set_captions. Texts already described in build_scenario do not need this.',
   }, async (a) => {
-    const { project: p, media } = await load(a.project_id), { project_id: _p, scene_id, offset, start: abs, duration, pin: to, ...look } = a, at = placeAt(p, { scene_id, offset, start: abs });
+    const { project: p, media } = await load(a.project_id), { project_id: _p, scene_id, offset, start: abs, duration, pin: to, design, more_texts: more, ...look } = a, at = placeAt(p, { scene_id, offset, start: abs });
+    if (design) return addDesign(p, media, design, [a.text, ...(more ?? [])], at, duration, a.color);
     const overlay = { ...makeText({ ...look, ...(to ? { x: a.x ?? 0.5, y: a.y ?? 0.5 } : {}) }, at.start, duration ?? (at.scene ? Math.max(0.5, r2(at.scene.end - at.start)) : 4), p.canvas), ...pinned(at, to, media) };
     return (await commit(p, media, [{ op: 'overlay.add', overlay }], { note: `Text added: ${overlay.id}.` })).result;
   });
@@ -667,7 +685,7 @@ export function createMcpServer(baseUrl: string): McpServer {
   const ALL = ['start', 'duration', 'x', 'y', 'opacity', 'rotation', 'animIn', 'animOut', 'pin', 'motion', 'keys', 'layer'];
   const FIELDS = {
     text: ['text', ...ALL, 'font', 'size', 'bold', 'italic', 'color', 'align', 'maxWidth', 'boxColor', 'boxOpacity', 'outline', 'shadow'],
-    image: ['mediaId', ...ALL, 'width', 'radius'], video: ['mediaId', ...ALL, 'width', 'radius', 'softness', 'aspect', 'border', 'in', 'speed', 'volume', 'volumeKeys', 'sound_preset', 'camera', 'green_screen'], audio: ['name', 'start', 'duration', 'in', 'volume', 'volumeKeys', 'fadeIn', 'fadeOut', 'loop', 'enhance', 'sound_preset', 'crossfade'],
+    shape: [...ALL, 'width', 'height', 'radius'], image: ['mediaId', ...ALL, 'width', 'radius'], video: ['mediaId', ...ALL, 'width', 'radius', 'softness', 'aspect', 'border', 'in', 'speed', 'volume', 'volumeKeys', 'sound_preset', 'camera', 'green_screen'], audio: ['name', 'start', 'duration', 'in', 'volume', 'volumeKeys', 'fadeIn', 'fadeOut', 'loop', 'enhance', 'sound_preset', 'crossfade'],
   };
   tool('update_item', {
     title: 'Ubah teks/gambar/audio', kind: 'change', input: { project_id: projectId, item_id: z.string().min(1).describe('ovl_... or aud_... id from get_project'), changes: itemChanges.describe('only the fields to change') },
@@ -676,7 +694,7 @@ export function createMcpServer(baseUrl: string): McpServer {
     const { project: p, media } = await load(a.project_id), o = p.overlays.find((x) => x.id === a.item_id), s = p.audio.find((x) => x.id === a.item_id), type = o?.type ?? (s ? 'audio' : null);
     if (!type) throw new ToolError(`There is no text, image or audio "${a.item_id}" in this project. Ids: ${[...p.overlays, ...p.audio].map((x) => x.id).join(', ') || 'none'}${p.captions.items.some((c) => c.id === a.item_id) ? '. That one is a caption: use set_captions.' : ''}`);
     const patch = defined(a.changes) as Record<string, unknown>, wrong = Object.keys(patch).filter((k) => !FIELDS[type].includes(k));
-    if (wrong.length) throw new ToolError(`${wrong.join(', ')} cannot be set on ${{ audio: 'an audio item', image: 'an image', video: 'a small video', text: 'a text' }[type]}. Possible: ${FIELDS[type].join(', ')}`);
+    if (wrong.length) throw new ToolError(`${wrong.join(', ')} cannot be set on ${{ audio: 'an audio item', image: 'an image', video: 'a small video', text: 'a text', shape: 'a shape' }[type]}. Possible: ${FIELDS[type].join(', ')}`);
     if (o && 'pin' in patch) {
       const scene = clipsAt(layoutClips(p.clips), a.changes.start ?? o.start).to, moved = a.changes.pin ? pinned({ scene }, a.changes.pin, media) : { anchor: null };
       delete patch.pin;

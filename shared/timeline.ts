@@ -1,6 +1,7 @@
 /** Perhitungan posisi di timeline, dipakai UI dan ekspor. */
 import { cameraAt, valuesAt } from './camera.ts';
 import { wrapDeg } from './math.ts';
+import { backOut, bounceOut, easeOut, noise } from './pen.ts';
 import type { AudioItem, Clip, Overlay, Project } from './project.ts';
 
 type Pace = Pick<Clip, 'in' | 'speed'> & { speedCurve?: Clip['speedCurve'] };
@@ -116,28 +117,59 @@ export type Pose = Record<(typeof POSE)[number], number>;
 export const overlayPose = (o: Pick<Overlay, 'x' | 'y' | 'rotation' | 'opacity' | 'keys'>, local: number): Pose =>
   o.keys.length ? valuesAt(o.keys, local, POSE) : { x: o.x, y: o.y, scale: 1, rotation: o.rotation, opacity: o.opacity };
 
-export const ANIM_SECONDS = 0.45;
-/** Keadaan overlay pada waktu timeline t: letak dari titik geraknya, ditambah animasi masuk/keluar. dx/dy pecahan tinggi layar, scale terhadap titik tengah overlay. */
-export function overlayState(o: Overlay, t: number): { visible: boolean; alpha: number; dx: number; dy: number; scale: number; pose: Pose } {
-  const local = t - o.start, pose = overlayPose(o, local);
-  if (local < 0 || local >= o.duration) return { visible: false, alpha: 0, dx: 0, dy: 0, scale: 1, pose };
-  const span = Math.min(ANIM_SECONDS, o.duration / 2);
-  const ein = Math.min(1, local / span), eout = Math.min(1, (o.duration - local) / span);
-  const ease = (x: number) => 1 - (1 - x) ** 3;
-  /** melewati ukuran akhir sedikit lalu kembali, seperti stiker yang ditempel */
-  const bounce = (x: number) => 1 + 2.7 * (x - 1) ** 3 + 1.7 * (x - 1) ** 2;
-  let alpha = 1, dx = 0, dy = 0, scale = 1;
-  if (o.animIn !== 'none') alpha *= ein;
-  if (o.animOut !== 'none') alpha *= eout;
-  if (o.animIn === 'slide-up') dy += 0.06 * (1 - ease(ein));
-  if (o.animIn === 'slide-left') dx += 0.06 * (1 - ease(ein));
-  if (o.animOut === 'slide-up') dy -= 0.06 * (1 - ease(eout));
-  if (o.animOut === 'slide-left') dx -= 0.06 * (1 - ease(eout));
-  if (o.animIn === 'pop') scale *= Math.max(0.01, bounce(ein));
-  if (o.animOut === 'pop') scale *= Math.max(0.01, bounce(eout));
-  if (o.animIn === 'zoom') scale *= 1.5 - 0.5 * ease(ein);
-  if (o.animOut === 'zoom') scale *= 1.5 - 0.5 * ease(eout);
-  return { visible: true, alpha: alpha * pose.opacity, dx, dy, scale: scale * pose.scale, pose };
+/**
+ * Keadaan overlay pada waktu timeline t: letak dari titik geraknya, ditambah animasi masuk/keluar dan gerakan berulang.
+ * dx/dy/blur pecahan tinggi layar, scale terhadap titik tengah overlay, sx/sy = pengali tambahan per sumbu, turn = putaran tambahan (derajat),
+ * from..to = bagian lebarnya yang tampil (animasi sapuan).
+ */
+export interface OverlayState { visible: boolean; alpha: number; dx: number; dy: number; scale: number; sx: number; sy: number; turn: number; blur: number; from: number; to: number; pose: Pose }
+/** Mengubah keadaan menurut satu animasi. p: 0 = belum tampil, 1 = di tempatnya; way = 1 masuk, -1 keluar (arahnya dibalik supaya gerakannya berlanjut). */
+function animate(s: OverlayState, kind: Overlay['animIn'], p: number, way: 1 | -1): void {
+  if (kind === 'none') return;
+  const rest = 1 - easeOut(p);
+  if (kind === 'wipe') { if (way > 0) s.to = Math.min(s.to, p); else s.from = Math.max(s.from, 1 - p); return; }
+  if (kind === 'grow') { s.sx *= Math.max(0.001, easeOut(p)); return; }
+  s.alpha *= kind === 'drop' || kind === 'swing' || kind === 'flip' ? Math.min(1, p * 3) : kind.startsWith('fly') ? Math.min(1, p * 5) : p;
+  if (kind === 'slide-up') s.dy += 0.06 * rest * way;
+  else if (kind === 'slide-down') s.dy -= 0.06 * rest * way;
+  else if (kind === 'slide-left') s.dx += 0.06 * rest * way;
+  else if (kind === 'slide-right') s.dx -= 0.06 * rest * way;
+  else if (kind === 'fly-up') s.dy += 1.1 * rest * way;
+  else if (kind === 'fly-down') s.dy -= 1.1 * rest * way;
+  else if (kind === 'fly-left') s.dx += 1.9 * rest * way;
+  else if (kind === 'fly-right') s.dx -= 1.9 * rest * way;
+  else if (kind === 'pop') s.scale *= Math.max(0.01, backOut(p));
+  else if (kind === 'zoom') s.scale *= 1.5 - 0.5 * easeOut(p);
+  else if (kind === 'drop') s.dy -= way > 0 ? 0.5 * (1 - bounceOut(p)) : -0.5 * rest;
+  else if (kind === 'spin') { s.turn -= 200 * rest * way; s.scale *= Math.max(0.01, easeOut(p)); }
+  else if (kind === 'flip') s.sx *= Math.max(0.001, Math.sin((p * Math.PI) / 2));
+  else if (kind === 'swing') s.turn += 38 * (1 - p) ** 2 * Math.cos(p * Math.PI * 3) * way;
+  else if (kind === 'blur') s.blur = Math.max(s.blur, 0.035 * (1 - p));
+}
+export function overlayState(o: Overlay, t: number): OverlayState {
+  const local = t - o.start, pose = overlayPose(o, local), s: OverlayState = { visible: true, alpha: 1, dx: 0, dy: 0, scale: 1, sx: 1, sy: 1, turn: 0, blur: 0, from: 0, to: 1, pose };
+  if (local < 0 || local >= o.duration) return { ...s, visible: false, alpha: 0 };
+  const half = o.duration / 2, draws = o.type === 'shape', kind = (k: Overlay['animIn']) => (k === 'draw' ? (draws ? 'none' : 'wipe') : k);
+  animate(s, kind(o.animIn), Math.min(1, local / Math.min(o.animInTime, half)), 1);
+  animate(s, kind(o.animOut), Math.min(1, (o.duration - local) / Math.min(o.animOutTime, half)), -1);
+  if (o.loop !== 'none') {
+    const turn = local / o.loopTime, wave = Math.sin(turn * Math.PI * 2);
+    if (o.loop === 'pulse') s.scale *= 1 + 0.03 * (1 - Math.cos(turn * Math.PI * 2));
+    else if (o.loop === 'heartbeat') { const k = ((turn % 1) + 1) % 1, beat = (at: number) => Math.max(0, 1 - Math.abs(k - at) / 0.1); s.scale *= 1 + 0.12 * Math.max(beat(0.12), 0.75 * beat(0.36)); }
+    else if (o.loop === 'float') s.dy -= 0.012 * wave;
+    else if (o.loop === 'sway') s.turn += 5 * wave;
+    else if (o.loop === 'shake') { const n = Math.floor(local * 14); s.dx += (noise(1, n) - 0.5) * 0.012; s.dy += (noise(2, n) - 0.5) * 0.012; s.turn += (noise(3, n) - 0.5) * 3; }
+    else if (o.loop === 'spin') s.turn += 360 * turn;
+    else if (o.loop === 'blink') s.alpha *= ((turn % 1) + 1) % 1 < 0.6 ? 1 : 0.12;
+  }
+  s.alpha *= pose.opacity;
+  s.scale *= pose.scale;
+  return s;
+}
+/** Bagian bentuk yang sudah digambar (0..1) pada detik ke-`local`; dipelankan di awal dan akhir seperti gerakan tangan. */
+export function drawnAt(o: Pick<Overlay, 'animIn' | 'animOut' | 'animInTime' | 'animOutTime' | 'duration'>, local: number): number {
+  const half = o.duration / 2, soft = (x: number) => { const v = Math.max(0, Math.min(1, x)); return v * v * (3 - 2 * v); };
+  return Math.min(o.animIn === 'draw' ? soft(local / Math.min(o.animInTime, half)) : 1, o.animOut === 'draw' ? soft((o.duration - local) / Math.min(o.animOutTime, half)) : 1);
 }
 /** Posisi keyframe sederhana (sensor, jangkar) pada waktu sumber t; linear dan memilih putaran terpendek. */
 export function pointAt(keys: readonly { t: number; yaw: number; pitch: number }[], t: number): { yaw: number; pitch: number } {

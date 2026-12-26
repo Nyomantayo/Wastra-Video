@@ -3,7 +3,7 @@ import { clamp } from '../../../shared/math.ts';
 import { newId, type OpInput } from '../../../shared/ops.ts';
 import type { AudioItem, Clip, Overlay, Project, Track, TrackId } from '../../../shared/project.ts';
 import { clipsAt, layoutClips, projectDuration, speedAt, toSourceTime, type PlacedClip } from '../../../shared/timeline.ts';
-import { overlayLanes, trackOf, type OrderTo } from '../../../shared/tracks.ts';
+import { layersOf, overlayLanes, trackOf, type OrderTo } from '../../../shared/tracks.ts';
 import { player } from '../engine/player.ts';
 import { rightPart } from '../features/audio/sound.ts';
 import { splitOps, splitWord } from '../features/captions/edit.ts';
@@ -59,15 +59,27 @@ export function splitAudioOps(a: AudioItem, t: number, id: string): OpInput[] {
   return [{ op: 'audio.update', id: a.id, patch: { duration: left, fadeOut: 0 } }, { op: 'audio.add', item: { ...a, id, ...rightPart(a, left, getMedia(a.mediaId)?.duration ?? 0), fadeIn: 0 } }];
 }
 export function splitOverlayOps(o: Overlay, t: number, id: string): OpInput[] {
-  const left = t - o.start;
-  return [{ op: 'overlay.update', id: o.id, patch: { duration: left, animOut: 'none' } }, { op: 'overlay.add', overlay: { ...o, ...(o.type === 'video' && { in: o.in + left * o.speed }), id, start: t, duration: o.duration - left, animIn: 'none', keys: shiftPoses(o, left) } }];
+  // Huruf tidak perlu muncul dua kali: animasinya hanya tersisa di awal potongan pertama dan akhir potongan kedua.
+  const left = t - o.start, first = o.type === 'text' ? { letters: { ...o.letters, out: 'none' as const } } : {}, second = o.type === 'text' ? { letters: { ...o.letters, in: 'none' as const } } : {};
+  return [{ op: 'overlay.update', id: o.id, patch: { duration: left, animOut: 'none', ...first } }, { op: 'overlay.add', overlay: { ...o, ...second, ...(o.type === 'video' && { in: o.in + left * o.speed }), id, start: t, duration: o.duration - left, animIn: 'none', keys: shiftPoses(o, left) } as Overlay }];
+}
+/** Potong beberapa overlay sekaligus. Isi grup yang terpotong terbagi menjadi dua grup, jadi tiap potongan tetap bergerak bersama. */
+export function splitOverlaysOps(list: readonly Overlay[], t: number): { ops: OpInput[]; right: Picked[] } {
+  const ops: OpInput[] = [], right: Picked[] = [], next = new Map<string, string>();
+  for (const l of layersOf(list)) if (l.items.length > 1 && inside(l, t)) next.set(l.items[0]!.group!, newId('grp'));
+  for (const o of list) {
+    const group = (o.group && next.get(o.group)) || o.group;
+    if (inside(o, t)) { const id = newId('ovl'); ops.push(...splitOverlayOps({ ...o, group }, t, id)); right.push({ kind: 'overlay', id }); }
+    else if (o.start >= t - MIN && group !== o.group) { ops.push({ op: 'overlay.update', id: o.id, patch: { group } }); right.push({ kind: 'overlay', id: o.id }); }
+  }
+  return { ops, right };
 }
 /** Potong semua yang melintasi playhead: klip, teks, gambar, suara, dan teks otomatis. Trek terkunci dilewati. */
 export function splitAll() {
   const p = doc(), t = player.time;
   if (!p) return;
   const open = (id: TrackId) => !trackOf(p, id).locked, ops: OpInput[] = [], right: Picked[] = [];
-  for (const o of open('overlay') ? p.overlays : []) if (inside(o, t)) { const id = newId('ovl'); ops.push(...splitOverlayOps(o, t, id)); right.push({ kind: 'overlay', id }); }
+  if (open('overlay')) { const cut = splitOverlaysOps(p.overlays, t); ops.push(...cut.ops); right.push(...cut.right); }
   for (const a of p.audio) if (open(a.kind) && inside(a, t)) { const id = newId('aud'); ops.push(...splitAudioOps(a, t, id)); right.push({ kind: 'audio', id }); }
   const said = open('caption') ? p.captions.items.find((c) => t > c.start && t < c.end) : undefined, cut = said && splitOps(said, splitWord(said, { time: t }));
   if (cut) { ops.push(...cut.ops); right.push({ kind: 'caption', id: cut.id }); }
@@ -116,7 +128,7 @@ export function moveLayer(to: OrderTo) {
   const p = doc(), { picked } = useEditor.getState(), ids = picked.filter((x) => x.kind === 'overlay').map((x) => x.id);
   if (!p || !ids.length) { toast('Pilih teks, gambar, atau video kecil dulu.', { key: 'layer' }); return; }
   // Yang paling dekat dengan tujuannya dipindah lebih dulu, supaya urutan di antara mereka tetap.
-  const order = p.overlays.filter((o) => ids.includes(o.id)).map((o) => o.id);
+  const order = layersOf(p.overlays).filter((l) => l.items.some((o) => ids.includes(o.id))).map((l) => l.id);
   if (to === 'up' || to === 'back') order.reverse();
   const before = overlayLanes(p.overlays);
   if (commit(order.map((id): OpInput => ({ op: 'overlay.order', id, to })))) {

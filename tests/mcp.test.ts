@@ -227,6 +227,16 @@ test('kamera, musik, pengaturan, operasi mentah', async () => {
   assert.equal(p().audio[0]!.duration, 6); assert.equal(p().audio[0]!.loop, false);
   await ok('add_text', { project_id: id, text: 'Kiri bawah', style: 'lower_third', scene_id: '1' });
   const t = p().overlays[0]!; assert.ok(t.x < 0.5 && t.y > 0.7 && t.y < 0.8);
+  const before = p().overlays.length;
+  await ok('add_text', { project_id: id, design: 'nama-garis', text: 'Ayu Lestari', more_texts: ['Pembuat keramik'], color: '#aa0000', scene_id: '1' });
+  const parts = p().overlays.slice(before), group = parts[0]!.group;
+  assert.ok(group && parts.length >= 3 && parts.every((o) => o.group === group));
+  assert.deepEqual(parts.flatMap((o) => (o.type === 'text' ? [o.text] : [])), ['Ayu Lestari', 'Pembuat keramik']);
+  assert.ok(JSON.stringify(parts).includes('#aa0000'));
+  assert.match((await call('add_text', { project_id: id, design: 'tidak-ada', text: 'x', start: 0 })).text, /no design "tidak-ada".*nama-garis/s);
+  assert.match((await call('add_text', { project_id: id, design: 'nama-garis', text: 'a', more_texts: ['b', 'c', 'd'], start: 0 })).text, /has 2 texts/);
+  await ok('apply_operations', { project_id: id, operations: [{ op: 'overlays.remove', group }] });
+  assert.equal(p().overlays.length, before);
   await ok('update_project', { project_id: id, preset: 'square-1080', background: { type: 'blur' }, ducking: { amount: 0.4 } });
   const w = p().overlays[0]!; assert.ok(w.x < 0.5 && w.x > 0.1);
   assert.equal(p().canvas.width, 1080); assert.equal(p().ducking.enabled, true); assert.equal(p().ducking.amount, 0.4);

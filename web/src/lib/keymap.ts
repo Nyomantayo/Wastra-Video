@@ -19,7 +19,7 @@ export const COMMANDS = [
     ['key', 'Pasang atau hapus keyframe'], ['prevKey', 'Ke keyframe sebelumnya'], ['nextKey', 'Ke keyframe berikutnya'],
   ] },
   { group: 'Lainnya', items: [
-    ['layerUp', 'Naikkan lapisan'], ['layerDown', 'Turunkan lapisan'], ['zoomIn', 'Perbesar timeline'], ['zoomOut', 'Perkecil timeline'], ['fit', 'Tampilkan seluruh video'], ['compare', 'Tahan: lihat warna aslinya'], ['undo', 'Urungkan'], ['redo', 'Ulangi'], ['help', 'Buka daftar ini'],
+    ['group', 'Satukan jadi grup'], ['ungroup', 'Lepas grup'], ['layerUp', 'Naikkan lapisan'], ['layerDown', 'Turunkan lapisan'], ['zoomIn', 'Perbesar timeline'], ['zoomOut', 'Perkecil timeline'], ['fit', 'Tampilkan seluruh video'], ['compare', 'Tahan: lihat warna aslinya'], ['undo', 'Urungkan'], ['redo', 'Ulangi'], ['help', 'Buka daftar ini'],
   ] },
 ] as const;
 export type CommandId = (typeof COMMANDS)[number]['items'][number][0];
@@ -29,7 +29,7 @@ const WASTRA: Record<CommandId, string[]> = {
   split: ['s'], splitAll: ['ctrl+shift+k'], trimStart: ['q'], trimEnd: ['w'], remove: ['delete', 'backspace'], removeKeep: ['shift+delete'], ripple: ['r'], snap: ['n'],
   selectAll: ['ctrl+a'], copy: ['ctrl+c'], cut: ['ctrl+x'], paste: ['ctrl+v'], pasteLook: ['ctrl+alt+v'], duplicate: ['ctrl+d'], deselect: ['escape'], menu: ['shift+f10', 'contextmenu'],
   markIn: ['i'], markOut: ['o'], markClip: ['shift+x'], clearRange: ['x'], marker: ['m'], key: ['p'], prevKey: ['['], nextKey: [']'],
-  layerUp: ['alt+arrowup'], layerDown: ['alt+arrowdown'], zoomIn: ['=', '+'], zoomOut: ['-'], fit: ['shift+z'], compare: ['b'], undo: ['ctrl+z'], redo: ['ctrl+shift+z', 'ctrl+y'], help: ['?'],
+  group: ['ctrl+g'], ungroup: ['ctrl+shift+g'], layerUp: ['alt+arrowup'], layerDown: ['alt+arrowdown'], zoomIn: ['=', '+'], zoomOut: ['-'], fit: ['shift+z'], compare: ['b'], undo: ['ctrl+z'], redo: ['ctrl+shift+z', 'ctrl+y'], help: ['?'],
 };
 const PREMIERE: Partial<Record<CommandId, string[]>> = {
   split: ['ctrl+k', 'ctrl+b'], snap: ['s', 'n'], markClip: ['x'], clearRange: ['ctrl+shift+x'], fit: ['\\', 'shift+z'], prevKey: ['shift+[', '['], nextKey: ['shift+]', ']'],

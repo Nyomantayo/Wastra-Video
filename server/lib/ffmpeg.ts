@@ -1,5 +1,6 @@
 /** Pembungkus proses FFmpeg/ffprobe. */
 import { spawn, type ChildProcess } from 'node:child_process';
+import type { Writable } from 'node:stream';
 import { UserError } from './errors.ts';
 
 export const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -11,6 +12,8 @@ export interface RunOptions {
   args: string[];
   /** data mentah yang ditulis ke stdin (mis. gambar parameter), dibuat bertahap supaya hemat memori */
   input?: AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
+  /** aliran tambahan yang dibaca FFmpeg sebagai pipe:3, pipe:4, dst. (gambar yang berubah tiap bingkai) */
+  pipes?: (AsyncIterable<Uint8Array> | Iterable<Uint8Array>)[];
   onStdout?: (chunk: Buffer) => void;
   /** detik output yang sudah selesai */
   onProgress?: (sec: number, speed: number) => void;
@@ -22,6 +25,22 @@ export class FfmpegError extends Error {}
 /** Alamat file di dalam teks filter. Titik dua drive, koma, dan kurung siku punya arti khusus di sana, di dua lapis pembacaan. */
 export const filterPath = (file: string) => file.replaceAll('\\', '/').replace(/[':]/g, '\\$&').replace(/[\\'[\],;]/g, '\\$&');
 
+/** Tulis bertahap: potongan berikutnya baru dibuat setelah yang sebelumnya diambil FFmpeg, jadi memori tetap kecil. */
+function feed(to: Writable, from: NonNullable<RunOptions['input']>): void {
+  let closed = false, wake = () => {};
+  // FFmpeg boleh menutup masukannya lebih awal (jumlah frame sudah cukup); itu bukan galat.
+  const stop = () => { closed = true; wake(); };
+  to.on('error', stop);
+  to.on('close', stop);
+  to.on('drain', () => wake());
+  void (async () => {
+    for await (const chunk of from) {
+      if (closed) break;
+      if (!to.write(chunk)) await new Promise<void>((r) => { wake = r; if (closed) r(); });
+    }
+    to.end();
+  })().catch((e: Error) => { console.error('Gambar untuk FFmpeg gagal dibuat:', e.message); to.destroy(); });
+}
 function track(p: ChildProcess) {
   children.add(p);
   p.on('close', () => children.delete(p));
@@ -36,7 +55,7 @@ export function startFfmpeg(args: string[], stdout: 'pipe' | 'ignore', o: { stdi
 
 export async function ffmpeg(o: RunOptions): Promise<void> {
   const args = ['-hide_banner', '-nostdin', '-v', 'error', ...(o.onProgress ? ['-progress', 'pipe:2', '-nostats'] : []), '-y', ...o.args];
-  const p = spawn(FFMPEG, args, { stdio: [o.input ? 'pipe' : 'ignore', o.onStdout ? 'pipe' : 'ignore', 'pipe'], cwd: o.cwd, windowsHide: true });
+  const p = spawn(FFMPEG, args, { stdio: [o.input ? 'pipe' : 'ignore', o.onStdout ? 'pipe' : 'ignore', 'pipe', ...(o.pipes ?? []).map(() => 'pipe' as const)], cwd: o.cwd, windowsHide: true });
   track(p);
   const kill = () => p.kill();
   o.signal?.addEventListener('abort', kill, { once: true });
@@ -53,22 +72,8 @@ export async function ffmpeg(o: RunOptions): Promise<void> {
     }
   });
   if (o.onStdout) p.stdout!.on('data', o.onStdout);
-  if (o.input) {
-    const stdin = p.stdin!;
-    let closed = false, wake = () => {};
-    // FFmpeg boleh menutup stdin lebih awal (jumlah frame sudah cukup); itu bukan galat.
-    const stop = () => { closed = true; wake(); };
-    stdin.on('error', stop);
-    stdin.on('close', stop);
-    stdin.on('drain', () => wake());
-    void (async () => {
-      for await (const chunk of o.input!) {
-        if (closed) break;
-        if (!stdin.write(chunk)) await new Promise<void>((r) => { wake = r; if (closed) r(); });
-      }
-      stdin.end();
-    })();
-  }
+  if (o.input) feed(p.stdin!, o.input);
+  o.pipes?.forEach((x, i) => feed(p.stdio[i + 3] as Writable, x));
   const code = await new Promise<number | null>((res, rej) => { p.on('error', rej); p.on('close', res); });
   o.signal?.removeEventListener('abort', kill);
   if (o.signal?.aborted) throw new FfmpegError('Dibatalkan');

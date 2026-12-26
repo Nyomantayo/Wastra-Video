@@ -7,13 +7,14 @@ import type { AudioItem, Clip, Media, Overlay, OverlayKey, Project } from '../..
 import { clipsAt, layoutClips, overlayPose, projectDuration, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
 import { player, usePlayback } from '../engine/player.ts';
 import { splitOps, splitWord } from '../features/captions/edit.ts';
+import { wholeGroup } from '../features/titles/groups.ts';
 import { getMedia, useApp } from '../state/app.ts';
-import { commit, isMulti, select, useEditor } from '../state/editor.ts';
+import { commit, isMulti, select, selectMany, useEditor } from '../state/editor.ts';
 import { setUi, toast } from '../state/ui.ts';
 import { nameMarker } from '../timeline/Markers.tsx';
 import { addKeyOps, cameraMode, cleanCamera, keyNear } from './camera-edit.ts';
 import { baseName } from './format.ts';
-import { duplicatePicked, removePicked, splitAudioOps, splitOverlayOps } from './timeline-edit.ts';
+import { duplicatePicked, removePicked, splitAudioOps, splitOverlayOps, splitOverlaysOps } from './timeline-edit.ts';
 
 export const IMAGE_SECONDS = 5;
 const doc = () => useEditor.getState().project;
@@ -93,6 +94,12 @@ function clipOf(p: Project): string | null {
 export function splitAtPlayhead() {
   const p = doc(), s = selection(), t = player.time;
   if (!p) return;
+  const group = wholeGroup(p.overlays, useEditor.getState().picked);
+  if (group) {
+    const { ops, right } = splitOverlaysOps(group, t);
+    if (right.length && ops.length) { if (commit(ops)) selectMany(right); } else toast('Taruh playhead di tengah grup ini dulu, lalu potong.');
+    return;
+  }
   if (s?.kind === 'audio' || s?.kind === 'overlay') {
     const item = s.kind === 'audio' ? p.audio.find((a) => a.id === s.id) : p.overlays.find((o) => o.id === s.id);
     if (item && t > item.start + 0.1 && t < item.start + item.duration - 0.1) {

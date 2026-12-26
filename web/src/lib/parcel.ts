@@ -1,6 +1,6 @@
 /** Isi papan klip: menyalin, menempel, dan menempel tampilan. Murni (tanpa browser) supaya bisa diuji. */
 import { applyOps, newId, type OpInput } from '../../../shared/ops.ts';
-import type { AudioItem, CameraKeyframe, CaptionItem, Clip, Marker, Media, Overlay, Project } from '../../../shared/project.ts';
+import { mediaOf, type AudioItem, type CameraKeyframe, type CaptionItem, type Clip, type Marker, type Media, type Overlay, type Project } from '../../../shared/project.ts';
 import { layoutClips } from '../../../shared/timeline.ts';
 import type { Picked } from '../state/editor.ts';
 
@@ -14,7 +14,6 @@ export interface Parcel {
   /** nama media, untuk pesan bila medianya tidak ada di tempat tujuan */
   names: Record<string, string>;
 }
-const mediaOf = (o: Overlay) => (o.type === 'text' ? null : o.mediaId);
 
 export function pack(p: Project, picked: readonly Picked[], media: Lookup): Parcel | null {
   const ids = new Set(picked.filter((x) => x.kind !== 'transition').map((x) => x.id)), has = (x: { id: string }) => ids.has(x.id);
@@ -61,11 +60,13 @@ export function unpack(p: Project, parcel: Parcel, to: { time: number; index?: n
   const placed = new Map(clips.length ? layoutClips(applyOps(p, ops, media).clips).map((c) => [c.clip.id, c]) : []);
   const first = clips.length ? placed.get(ids.get(clips[0]!.clip.id)!)!.start : to.time, origin = clips.length ? clips[0]!.at : parcel.start;
   const by = (t: number) => { const host = clips.findLast((c) => t >= c.at - 0.02); return host ? placed.get(ids.get(host.clip.id)!)!.start - host.at : first - origin; };
+  /** Salinan sebuah grup menjadi grup baru, supaya tidak ikut bergerak bersama aslinya. */
+  const groups = new Map<string, string>(), groupOf = (g: string | null) => { if (!g) return null; if (!groups.has(g)) groups.set(g, newId('grp')); return groups.get(g)!; };
   for (const o of parcel.overlays) {
     if (!have(mediaOf(o))) continue;
     const id = newId('ovl'), clipId = o.anchor && (ids.get(o.anchor.clipId) ?? (p.clips.some((c) => c.id === o.anchor!.clipId) ? o.anchor.clipId : null));
     // Titik 360 tempatnya menempel tidak ada di sini: jadikan teks biasa di tengah layar.
-    ops.push({ op: 'overlay.add', overlay: { ...o, id, start: r4(o.start + by(o.start)), ...(o.anchor ? (clipId ? { anchor: { ...o.anchor, clipId } } : { anchor: null, x: 0.5, y: 0.5 }) : {}) } });
+    ops.push({ op: 'overlay.add', overlay: { ...o, id, group: groupOf(o.group), start: r4(o.start + (o.group ? by(Math.min(...parcel.overlays.filter((x) => x.group === o.group).map((x) => x.start))) : by(o.start))), ...(o.anchor ? (clipId ? { anchor: { ...o.anchor, clipId } } : { anchor: null, x: 0.5, y: 0.5 }) : {}) } });
     picked.push({ kind: 'overlay', id });
   }
   for (const a of parcel.audio) {
@@ -105,7 +106,7 @@ export const LOOK_PARTS: { id: LookPart; label: string; hint: string }[] = [
 const pickKeys = <T extends object>(x: T, keys: readonly string[]) => structuredClone(Object.fromEntries(Object.entries(x).filter(([k]) => keys.includes(k))));
 const CLIP_LOOK: Partial<Record<LookPart, string[]>> = { color: ['grade', 'color'], fx: ['fx', 'motionBlur', 'denoise'], sound: ['volume', 'audioEnhance', 'audioFx'], frame: ['fit', 'scale', 'x', 'y', 'radius'] };
 /** Selain isi, waktu, letak, dan gerakannya, semua yang dimiliki sebuah teks adalah gayanya. */
-const NOT_STYLE = ['id', 'type', 'text', 'start', 'duration', 'lane', 'anchor', 'x', 'y', 'rotation', 'opacity', 'keys', 'animIn', 'animOut'];
+const NOT_STYLE = ['id', 'type', 'text', 'start', 'duration', 'lane', 'anchor', 'x', 'y', 'rotation', 'opacity', 'keys', 'animIn', 'animOut', 'animInTime', 'animOutTime', 'loop', 'loopTime', 'letters', 'count', 'group', 'groupName'];
 
 type Source = { clip?: Clip; overlay?: Overlay; audio?: AudioItem };
 export const lookSource = (parcel: Parcel): Source => ({ clip: parcel.clips[0]?.clip, overlay: parcel.overlays[0], audio: parcel.audio[0] });
@@ -147,10 +148,10 @@ export function lookOps(p: Project, parcel: Parcel, picked: readonly Picked[], p
       const o = p.overlays.find((y) => y.id === x.id), from = s.overlay, patch: Record<string, unknown> = {};
       if (!o) continue;
       if (parts.has('text') && o.type === 'text' && from.type === 'text') Object.assign(patch, pickKeys(from, Object.keys(from).filter((k) => !NOT_STYLE.includes(k))));
-      if (parts.has('frame') && o.type === from.type && o.type !== 'text') Object.assign(patch, pickKeys(from, ['width', 'radius', 'border', 'softness', 'aspect']));
+      if (parts.has('frame') && o.type === from.type && o.type !== 'text') Object.assign(patch, pickKeys(from, from.type === 'shape' ? Object.keys(from).filter((k) => !NOT_STYLE.includes(k)) : ['width', 'radius', 'border', 'softness', 'aspect', 'mask', 'flipX', 'flipY', 'blend']));
       if (o.type === 'video' && from.type === 'video') Object.assign(patch, parts.has('color') ? pickKeys(from, ['grade', 'tone', 'chroma']) : {}, parts.has('sound') ? pickKeys(from, ['volume', 'audioEnhance', 'audioFx']) : {}, parts.has('steady') ? pickKeys(from, ['steady', 'optics']) : {});
       if (parts.has('place') && !o.anchor) Object.assign(patch, from.anchor ? pickKeys(from, ['rotation', 'opacity']) : pickKeys(from, ['x', 'y', 'rotation', 'opacity']));
-      if (parts.has('motion')) Object.assign(patch, pickKeys(from, ['animIn', 'animOut']), {
+      if (parts.has('motion')) Object.assign(patch, pickKeys(from, ['animIn', 'animOut', 'animInTime', 'animOutTime', 'loop', 'loopTime']), o.type === 'text' && from.type === 'text' ? { letters: from.letters } : {}, {
         // Gerakannya dipakai di tempat item itu sendiri, kecuali letaknya juga ditempel.
         keys: from.keys.map((k) => ({ ...k, t: Math.round(k.t * (o.duration / from.duration) * 1000) / 1000, ...(parts.has('place') ? {} : { x: k.x - from.x + o.x, y: k.y - from.y + o.y }) })),
       });

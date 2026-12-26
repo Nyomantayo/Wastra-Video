@@ -10,7 +10,7 @@ import { useShortcuts } from '../lib/shortcuts.ts';
 import { BackgroundPanel } from '../panels/BackgroundPanel.tsx';
 import { MediaPanel } from '../panels/MediaPanel.tsx';
 import { MusicPanel } from '../panels/MusicPanel.tsx';
-import { TextPanel } from '../panels/TextPanel.tsx';
+import { TitlePanel } from '../features/titles/TitlePanel.tsx';
 import { VoicePanel } from '../panels/VoicePanel.tsx';
 import { LevelMeter } from '../features/audio/LevelMeter.tsx';
 import { Stage } from '../preview/Stage.tsx';
@@ -36,7 +36,7 @@ const TABS: { id: LeftTab; label: string; icon: LucideIcon }[] = [
   FEATURE_TABS.smart,
   { id: 'background', label: 'Latar', icon: Wallpaper },
 ];
-const PANELS = { media: MediaPanel, text: TextPanel, music: MusicPanel, voice: VoicePanel, background: BackgroundPanel, ...FEATURE_PANELS };
+const PANELS = { media: MediaPanel, text: TitlePanel, music: MusicPanel, voice: VoicePanel, background: BackgroundPanel, ...FEATURE_PANELS };
 
 export default function Editor({ id }: { id: string }) {
   const loaded = useEditor((s) => s.project?.id === id), error = useEditor((s) => s.loadError), mediaLoaded = useApp((s) => s.mediaLoaded);

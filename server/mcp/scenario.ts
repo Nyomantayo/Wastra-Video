@@ -193,7 +193,7 @@ export function diagnose(p: Project, media: MediaMap): string[] {
   });
   for (const a of p.audio) if (a.kind === 'music' && layout.length && a.start + a.duration < total - 0.5) out.push(`Music ${a.id} stops at ${clock(a.start + a.duration)} but the video runs to ${clock(total)}. Set its duration (and loop) with update_item if that is not intended.`);
   for (const o of p.overlays) {
-    const what = o.type === 'text' ? `Text "${short(o.text, 24)}" (${o.id})` : `${o.type === 'video' ? 'Small video' : 'Image overlay'} ${o.id}`;
+    const what = o.type === 'text' ? `Text "${short(o.text, 24)}" (${o.id})` : `${o.type === 'video' ? 'Small video' : o.type === 'shape' ? `Shape ${o.shape}` : 'Image overlay'} ${o.id}`;
     if (layout.length && o.start >= total - 0.05) out.push(`${what} starts at ${clock(o.start)}, after the end of the video (${clock(total)}).`);
     // Pada video 360 penonton menoleh sendiri, jadi arah mana pun bisa terlihat.
     if (o.anchor && p.output !== '360' && layout.length && ![0.05, 0.25, 0.5, 0.75, 0.95].some((k) => {
@@ -248,8 +248,8 @@ export function describe(p: Project, media: MediaMap, state: { canUndo?: boolean
   }
   if (!layout.length) lines.push('(empty: use build_scenario)');
   const span = (i: { start: number; duration: number }) => `${clock(i.start)}-${clock(i.start + i.duration)}`, at = (i: Overlay | AudioItem) => { const n = sceneNo(i); return n ? ` [scene ${n}]` : ''; };
-  if (p.overlays.length) lines.push('', 'TEXT, IMAGES & SMALL VIDEOS (timeline time)');
-  for (const o of p.overlays) lines.push(`- ${o.id} ${o.type} ${o.type === 'text' ? `"${short(o.text, 80)}" ${o.font} size ${o.size}` : `${media.get(o.mediaId)?.name ?? o.mediaId} width ${o.width}`} ${span(o)}${at(o)} ${o.anchor ? `pinned to yaw ${r2(o.anchor.keys[0]!.yaw)} pitch ${r2(o.anchor.keys[0]!.pitch)}${o.anchor.keys.length > 1 ? ` and following (${o.anchor.keys.length} points)` : ''}` : `at ${o.x},${o.y}`}${o.keys.length ? `, moving (${o.keys.slice(0, 4).map((k) => `t${r2(k.t)} ${r2(k.x)},${r2(k.y)} x${r2(k.scale)}`).join(' -> ')}${o.keys.length > 4 ? ` ... ${o.keys.length} keys` : ''})` : ''}${o.type === 'video' && o.chroma ? `, green screen ${o.chroma.color}` : ''}`);
+  if (p.overlays.length) lines.push('', 'TEXT, SHAPES, IMAGES & SMALL VIDEOS (timeline time)');
+  for (const o of p.overlays) lines.push(`- ${o.id} ${o.type} ${o.type === 'text' ? `"${short(o.text, 80)}" ${o.font} size ${o.size}` : o.type === 'shape' ? `${o.shape} ${r2(o.width)}x${r2(o.height)} of the short side` : `${media.get(o.mediaId)?.name ?? o.mediaId} width ${o.width}`}${o.group ? ` [group ${o.group}${o.groupName ? ` "${short(o.groupName, 30)}"` : ''}]` : ''} ${span(o)}${at(o)} ${o.anchor ? `pinned to yaw ${r2(o.anchor.keys[0]!.yaw)} pitch ${r2(o.anchor.keys[0]!.pitch)}${o.anchor.keys.length > 1 ? ` and following (${o.anchor.keys.length} points)` : ''}` : `at ${o.x},${o.y}`}${o.keys.length ? `, moving (${o.keys.slice(0, 4).map((k) => `t${r2(k.t)} ${r2(k.x)},${r2(k.y)} x${r2(k.scale)}`).join(' -> ')}${o.keys.length > 4 ? ` ... ${o.keys.length} keys` : ''})` : ''}${o.type === 'video' && o.chroma ? `, green screen ${o.chroma.color}` : ''}`);
   const cap = p.captions;
   if (cap.items.length) {
     lines.push('', `CAPTIONS (timeline time): ${cap.items.length} lines, style ${cap.style}, size ${cap.size}, y ${cap.y}${cap.visible ? '' : ', HIDDEN'}`);
@@ -271,7 +271,7 @@ export function describe(p: Project, media: MediaMap, state: { canUndo?: boolean
   const data = {
     project_id: p.id, name: p.name, rev: p.rev, duration: r2(total), canvas: p.canvas, output: p.output, ducking: p.ducking, captions: cap.items.length, warnings,
     scenes: layout.map(({ clip: c, index, start, end }) => ({ scene: index + 1, id: c.id, name: c.name, media_id: c.mediaId, start: r2(start), end: r2(end), source_in: r2(c.in), source_out: r2(c.out), speed: c.speed, camera_keyframes: c.camera.length })),
-    overlays: p.overlays.map((o) => ({ id: o.id, type: o.type, start: r2(o.start), end: r2(o.start + o.duration), scene: sceneNo(o), ...(o.type === 'text' ? { text: short(o.text, 80) } : { media_id: o.mediaId }) })),
+    overlays: p.overlays.map((o) => ({ id: o.id, type: o.type, start: r2(o.start), end: r2(o.start + o.duration), scene: sceneNo(o), ...(o.type === 'text' ? { text: short(o.text, 80) } : o.type === 'shape' ? { shape: o.shape } : { media_id: o.mediaId }), ...(o.group && { group: o.group }) })),
     chapters: marks.filter((m) => m.kind === 'chapter').map((m) => ({ id: m.id, t: r2(m.t), name: m.name })),
     audio: p.audio.map((a) => ({ id: a.id, kind: a.kind, media_id: a.mediaId, start: r2(a.start), end: r2(a.start + a.duration), volume: a.volume })),
   };

@@ -9,6 +9,7 @@ import './styles/home.css';
 import './styles/editor.css';
 import './styles/timeline.css';
 import './styles/color.css';
+import './styles/titles.css';
 import './features/features.css';
 import './features/audio/audio.css';
 

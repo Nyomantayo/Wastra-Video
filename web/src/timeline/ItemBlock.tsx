@@ -4,6 +4,7 @@ import { clamp } from '../../../shared/math.ts';
 import { heardTrack, mixOf } from '../../../shared/sound.ts';
 import { clipDuration, sourceAt } from '../../../shared/timeline.ts';
 import type { OpInput } from '../../../shared/ops.ts';
+import { SHAPE_LABELS } from '../../../shared/shapes.ts';
 import type { AudioItem, ImageOverlay, Overlay, VideoOverlay, VolumeKey } from '../../../shared/project.ts';
 import { player } from '../engine/player.ts';
 import { putOps, shiftVolume } from '../features/audio/sound.ts';
@@ -69,7 +70,7 @@ export const ItemBlock = memo(function ItemBlock(props: Props) {
       onDoubleClick={() => { player.pause(); player.seek(item.start + Math.min(0.5, item.duration / 2)); }}
       onContextMenu={(e) => blockMenu(e, kind, item.id)}>
       {!tiny && <>
-        {kind === 'audio' ? <Sound a={props.item} zoom={zoom} width={width} left={left} view={props.view} height={height} active={selected && !locked} /> : props.item.type === 'text' ? <Name>{props.item.text}</Name> : props.item.type === 'image' ? <Picture o={props.item} /> : <Film o={props.item} zoom={zoom} width={width} left={left} view={props.view} height={height} active={selected && !locked} />}
+        {kind === 'audio' ? <Sound a={props.item} zoom={zoom} width={width} left={left} view={props.view} height={height} active={selected && !locked} /> : props.item.type === 'text' ? <Name>{props.item.accent ? props.item.text.replaceAll('*', '') : props.item.text}</Name> : props.item.type === 'shape' ? <Name>{SHAPE_LABELS[props.item.shape]}</Name> : props.item.type === 'image' ? <Picture o={props.item} /> : <Film o={props.item} zoom={zoom} width={width} left={left} view={props.view} height={height} active={selected && !locked} />}
         {kind === 'overlay' && width > 24 && props.item.keys.map((k, i) => k.t >= 0 && k.t <= item.duration && <i key={i} className="pose-key" style={{ left: clamp(k.t * zoom, 6, width - 6) }} />)}
         {!locked && <><i className="trim l" onPointerDown={act('left')} /><i className="trim r" onPointerDown={act('right')} /></>}
       </>}

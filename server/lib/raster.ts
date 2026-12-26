@@ -2,10 +2,13 @@
 import { createHash } from 'node:crypto';
 import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { captionWords, wordTimes } from '../../shared/layers.ts';
-import type { CaptionItem, Captions, ImageOverlay, TextOverlay } from '../../shared/project.ts';
-import { drawCaption, drawText, measureText, type TextContext } from '../../shared/text.ts';
+import { createCanvas, loadImage, type SKRSContext2D } from '@napi-rs/canvas';
+import { captionAt, captionWords, wordTimes } from '../../shared/layers.ts';
+import type { Pen } from '../../shared/pen.ts';
+import type { CaptionItem, Captions, Cutout, ImageOverlay, ShapeOverlay, TextOverlay } from '../../shared/project.ts';
+import { maskLines, trace } from '../../shared/shapes.ts';
+import { shapeSheet, textSheet, type Sheet } from '../../shared/sheet.ts';
+import { captionByWord, captionKey, captionMoves, drawCaption, type TextContext } from '../../shared/text.ts';
 import { useFont } from './fonts.ts';
 import { DIR, RENDER_VERSION } from './paths.ts';
 
@@ -24,43 +27,112 @@ export function scriptFile(text: string): string {
   if (!existsSync(file)) { writeFileSync(`${file}.tmp`, text); renameSync(`${file}.tmp`, file); }
   return file;
 }
-export interface Sprite { file: string; x: number; y: number; width: number; height: number }
+/** Gambar yang berubah selama tampil: `pictures` menghasilkan piksel RGBA (sudah dikali alfa) berurutan, `when` = rumus setpts nomor frame hasil dari nomor gambar N. */
+export interface Stream { when: string; pictures: () => Generator<Uint8Array> }
+export interface Sprite { file: string; x: number; y: number; width: number; height: number; stream?: Stream }
+/** Bagian potongan video yang sedang dirender: detik ke-`local` overlay pada frame pertama, laju, dan jumlah frame. */
+export interface Span { local: number; fps: number; count: number }
 
-/** Teks dirender hanya sebesar kotaknya + ruang bayangan. x,y = posisi pojok kiri atas di kanvas. */
-export async function textSprite(o: TextOverlay, w: number, h: number): Promise<Sprite> {
-  useFont(o.font);
-  const probe = createCanvas(8, 8).getContext('2d') as unknown as TextContext;
-  const b = measureText(probe, o, w, h), pad = Math.ceil(b.fontSize * 0.5);
-  const x = Math.floor(b.x - pad), y = Math.floor(b.y - pad), width = even(b.width + pad * 2), height = even(b.height + pad * 2);
-  const { id: _i, start: _s, duration: _d, animIn: _a, animOut: _b, opacity: _o, ...look } = o;
-  const file = await cached(['teks', look, w, h], () => {
-    const c = createCanvas(width, height), ctx = c.getContext('2d');
-    ctx.translate(-x, -y);
-    drawText(ctx as unknown as TextContext, o, w, h);
+const pen = (c: SKRSContext2D) => c as unknown as Pen;
+const probe = () => pen(createCanvas(8, 8).getContext('2d'));
+/** Jumlah sambungan waktu dalam rumus setpts; lebih dari ini gambar pendek dikirim berulang saja. */
+const MAX_BENDS = 120;
+/** Hanya gambar yang benar-benar berbeda yang digambar dan dikirim; selebihnya digandakan di GPU. */
+export function streamOf(width: number, height: number, at: readonly { frame: number; draw: (c: SKRSContext2D) => void }[], count: number): Stream {
+  const runs = at.map((x, i) => ({ ...x, length: (at[i + 1]?.frame ?? count) - (i ? x.frame : 0) }));
+  let least = 4;
+  while (runs.filter((r) => r.length >= least).length > MAX_BENDS) least *= 2;
+  const bends: string[] = [];
+  let n = 0;
+  for (const r of runs) { if (r.length >= least) { bends.push(`gt(N,${n})*${r.length - 1}`); n++; } else n += r.length; }
+  return {
+    when: ['N', ...bends].join('+'),
+    *pictures() {
+      const c = createCanvas(width, height), ctx = c.getContext('2d');
+      for (const r of runs) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+        ctx.save(); r.draw(ctx); ctx.restore();
+        // Gambar kecil antre di memori Node saat kanvasnya sudah dipakai untuk gambar berikutnya, jadi harus disalin.
+        const raw = c.data(), bytes = raw.length < 1 << 20 ? Buffer.from(raw) : raw;
+        for (let k = r.length >= least ? 1 : r.length; k > 0; k--) yield bytes;
+      }
+    },
+  };
+}
+/** Lembar gambar -> satu PNG bila isinya diam sepanjang potongan ini, atau aliran gambar bila berubah. */
+async function sheetSprite(s: Sheet, look: unknown, at: Span, duration: number): Promise<Sprite> {
+  const { x, y, width, height } = s, seen: { frame: number; key: string; local: number }[] = [];
+  for (let j = 0; j < at.count; j++) {
+    const local = at.local + j / at.fps;
+    if (local < 0 || local >= duration) continue;
+    const key = s.key(local);
+    if (seen.at(-1)?.key !== key) seen.push({ frame: j, key, local });
+  }
+  const draw = (local: number) => (c: SKRSContext2D) => { c.translate(-x, -y); s.paint(pen(c), local); };
+  if (seen.length > 1) return { file: '', x, y, width, height, stream: streamOf(width, height, seen.map((k) => ({ frame: k.frame, draw: draw(k.local) })), at.count) };
+  const only = seen[0] ?? { key: s.key(duration / 2), local: duration / 2 };
+  const file = await cached(['lembar', look, width, height, only.key], () => {
+    const c = createCanvas(width, height);
+    draw(only.local)(c.getContext('2d'));
     return c.toBuffer('image/png');
   });
   return { file, x, y, width, height };
 }
+/** Pengaturan yang tidak mengubah gambarnya sendiri, hanya letak dan waktunya. */
+const still = ({ id: _i, start: _s, opacity: _o, keys: _k, anchor: _a, group: _g, groupName: _n, blend: _b, loop: _l, loopTime: _t, ...look }: TextOverlay | ShapeOverlay) => look;
+
+/** Teks dirender hanya sebesar kotaknya + ruang bayangan. x,y = posisi pojok kiri atas di kanvas. */
+export function textSprite(o: TextOverlay, w: number, h: number, at: Span): Promise<Sprite> {
+  useFont(o.font);
+  if (o.accent?.font) useFont(o.accent.font);
+  return sheetSprite(textSheet(probe(), o, w, h), ['teks', still(o), w, h], at, o.duration);
+}
+export const shapeSprite = (o: ShapeOverlay, w: number, h: number, total: number, at: Span, part: 'all' | 'hole' | 'edge' = 'all'): Promise<Sprite> => sheetSprite(shapeSheet(o, w, h, total, part), ['bentuk', part, still(o), w, h], at, o.duration);
+
+/** Potong kanvas mengikuti bentuk; bentuk 'none' memakai sudut membulat. */
+function cut(c: SKRSContext2D, mask: Cutout, radius: number, w: number, h: number): void {
+  c.beginPath();
+  if (mask === 'none') c.roundRect(0, 0, w, h, radius * Math.min(w, h));
+  else { c.save(); c.translate(w / 2, h / 2); trace(pen(c), [{ p: maskLines(mask, w, h), closed: true }]); c.restore(); }
+}
 export async function imageSprite(o: ImageOverlay, path: string, w: number, h: number): Promise<Sprite> {
   const img = await loadImage(path);
   const width = even(o.width * w), height = even((o.width * w * img.height) / img.width);
-  const file = await cached(['gambar', path, width, height, o.radius], () => {
+  const file = await cached(['gambar', path, width, height, o.radius, o.mask, o.flipX, o.flipY], () => {
     const c = createCanvas(width, height), ctx = c.getContext('2d');
-    if (o.radius > 0) { ctx.beginPath(); ctx.roundRect(0, 0, width, height, o.radius * Math.min(width, height)); ctx.clip(); }
+    if (o.radius > 0 || o.mask !== 'none') { cut(ctx, o.mask, o.radius, width, height); ctx.clip(); }
+    if (o.flipX || o.flipY) { ctx.translate(o.flipX ? width : 0, o.flipY ? height : 0); ctx.scale(o.flipX ? -1 : 1, o.flipY ? -1 : 1); }
     ctx.drawImage(img, 0, 0, width, height);
     return c.toBuffer('image/png');
   });
   return { file, x: Math.round(o.x * w - width / 2), y: Math.round(o.y * h - height / 2), width, height };
 }
+/** Topeng bentuk untuk video kecil (alfa penuh = terlihat), atau garis tepinya sebagai gambar tembus pandang. */
+export const maskSprite = (mask: Cutout, w: number, h: number, border?: { color: string; width: number }) => cached(['bentuk video', mask, w, h, border ?? 0], () => {
+  const c = createCanvas(w, h), ctx = c.getContext('2d');
+  cut(ctx, mask, 0, w, h);
+  // Garis tepi berada di dalam bentuknya: tebalnya digandakan karena separuh luarnya terpotong.
+  if (border) { ctx.clip(); ctx.lineJoin = 'round'; ctx.lineWidth = border.width * Math.min(w, h) * 2; ctx.strokeStyle = border.color; ctx.stroke(); }
+  else { ctx.fillStyle = '#fff'; ctx.fill(); }
+  return c.toBuffer('image/png');
+});
 /**
  * Teks otomatis sepanjang t0..t1 sebagai daftar gambar (demuxer concat) selebar layar.
  * Satu gambar per perubahan tulisan, jadi panjang video tidak memengaruhi jumlah gambar.
  */
-export async function captionStrip(c: Captions, items: readonly CaptionItem[], t0: number, t1: number, w: number, h: number): Promise<{ file: string; y: number; height: number }> {
+export async function captionStrip(c: Captions, items: readonly CaptionItem[], t0: number, t1: number, w: number, h: number, span: Pick<Span, 'fps' | 'count'>): Promise<{ file: string; y: number; height: number; stream?: Stream }> {
   if (c.font) useFont(c.font);
-  const probe = createCanvas(8, 8).getContext('2d') as unknown as TextContext;
-  const boxes = items.map((x) => drawCaption(probe, c, x.text, 0, w, h)), pad = c.size * Math.min(w, h);
+  const boxes = items.map((x) => drawCaption(probe(), c, x.text, 0, w, h)), pad = c.size * Math.min(w, h);
   const top = Math.max(0, Math.floor(Math.min(...boxes.map((b) => b.y)) - pad)), bottom = Math.min(h, Math.ceil(Math.max(...boxes.map((b) => b.y + b.height)) + pad)), height = Math.max(2, Math.ceil((bottom - top) / 2) * 2);
+  if (captionMoves(c.style)) {
+    const own = { ...c, items: [...items] }, seen: { frame: number; key: string; draw: (k: SKRSContext2D) => void }[] = [];
+    for (let j = 0; j < span.count; j++) {
+      const now = captionAt(own, t0 + j / span.fps), key = now && captionWords(now.item.text).length ? `${now.item.id} ${captionKey(c.style, now.word, now.now)}` : '';
+      if (seen.at(-1)?.key !== key) seen.push({ frame: j, key, draw: (k) => { if (!key) return; k.translate(0, -top); drawCaption(k as unknown as TextContext, c, now!.item.text, now!.word, w, h, now!.now); } });
+    }
+    return { file: '', y: top, height, stream: streamOf(w, height, seen, span.count) };
+  }
   const look = [c.style, ...(c.font ? [c.font] : []), c.size, c.y, c.color, c.accent, w, h, top, height];
   const image = (text: string, word: number) => cached(['caption', look, text, word], () => {
     const k = createCanvas(w, height), ctx = k.getContext('2d');
@@ -68,13 +140,13 @@ export async function captionStrip(c: Captions, items: readonly CaptionItem[], t
     if (text) drawCaption(ctx as unknown as TextContext, c, text, word, w, h);
     return k.toBuffer('image/png');
   });
-  // Titik ganti tulisan: awal/akhir teks, dan tiap kata pada gaya "sorot".
+  // Titik ganti tulisan: awal/akhir teks, dan tiap kata pada gaya yang menandai kata.
   const cuts = new Set([t0, t1]);
-  for (const x of items) for (const t of [x.start, x.end, ...(c.style === 'sorot' ? wordTimes(x) : [])]) if (t > t0 && t < t1) cuts.add(t);
+  for (const x of items) for (const t of [x.start, x.end, ...(captionByWord(c.style) ? wordTimes(x) : [])]) if (t > t0 && t < t1) cuts.add(t);
   const at = [...cuts].sort((a, b) => a - b), lines = ['ffconcat version 1.0'];
   for (let i = 0; i < at.length - 1; i++) {
     const mid = (at[i]! + at[i + 1]!) / 2, x = items.findLast((k) => mid >= k.start && mid < k.end);
-    const word = x && c.style === 'sorot' ? Math.max(0, wordTimes(x).findLastIndex((t) => t <= mid)) : 0;
+    const word = x && captionByWord(c.style) ? Math.max(0, wordTimes(x).findLastIndex((t) => t <= mid)) : 0;
     const file = await image(x && captionWords(x.text).length ? x.text : '', word);
     lines.push(`file '${file.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`, 'option framerate 1000', `duration ${(at[i + 1]! - at[i]!).toFixed(6)}`);
   }

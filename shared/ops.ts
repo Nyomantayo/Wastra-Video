@@ -4,9 +4,10 @@
  */
 import { z } from 'zod';
 import { cameraAt } from './camera.ts';
-import { AudioItem, CameraKeyframe, Canvas, ClipGroup, ColorPlus, CaptionItem, Captions, Clip, Grade, ImageOverlay, Marker, Master, Overlay, Project, Range, TextOverlay, Track, TRACKS, VideoOverlay, AudioFx, type Media, type TrackId, type VolumeKey } from './project.ts';
+import { AudioItem, CameraKeyframe, Canvas, ClipGroup, ColorPlus, CaptionItem, Captions, Clip, Grade, ImageOverlay, Marker, Master, Overlay, Project, Range, ShapeOverlay, TextOverlay, Track, TRACKS, VideoOverlay, AudioFx, type Media, type TrackId, type VolumeKey } from './project.ts';
 import { jointsOf } from './sound.ts';
 import { remap, remapClip, remapKeys, remapSound, volumes } from './derive.ts';
+import { groupOf, recolor, retimeGroup, scaleOverlay, shiftOverlay } from './groups.ts';
 import { wrapDeg } from './math.ts';
 import { ripple } from './ripple.ts';
 import { clipDuration, layoutClips, sourceAt, toSourceTime, toTimelineTime, turns, type PlacedClip } from './timeline.ts';
@@ -69,9 +70,14 @@ export const Op = z.discriminatedUnion('op', [
   z.object({ op: z.literal('clip.source'), id: Id, mediaId: Id }).describe('pindahkan klip ke media turunannya (gerak lambat halus, putar mundur) atau kembali ke asalnya; potongan, kamera, dan sensornya ikut dipetakan'),
   z.object({ op: z.literal('camera.set'), id: Id, key: CameraKeyframe }).describe('tambah/timpa satu keyframe (dianggap sama bila selisih < 0,04 dtk)'),
   z.object({ op: z.literal('camera.remove'), id: Id, t: z.number() }),
-  z.object({ op: z.literal('overlay.add'), overlay: z.discriminatedUnion('type', [TextOverlay.partial({ id: true }), ImageOverlay.partial({ id: true }), VideoOverlay.partial({ id: true })]) }),
+  z.object({ op: z.literal('overlay.add'), overlay: z.discriminatedUnion('type', [TextOverlay.partial({ id: true }), ImageOverlay.partial({ id: true }), VideoOverlay.partial({ id: true }), ShapeOverlay.partial({ id: true })]) }),
   z.object({ op: z.literal('overlay.update'), id: Id, patch: z.record(z.string(), z.unknown()) }),
   z.object({ op: z.literal('overlay.remove'), id: Id }),
+  z.object({ op: z.literal('overlays.group'), ids: z.array(Id).min(1).max(200), group: Id.nullable(), name: z.string().max(80).default('') }).describe('satukan overlay menjadi grup, atau lepaskan (group null)'),
+  z.object({ op: z.literal('overlays.move'), group: Id, dx: z.number().min(-5).max(5).default(0), dy: z.number().min(-5).max(5).default(0), scale: z.number().min(0.05).max(20).default(1), x: z.number().optional(), y: z.number().optional() }).describe('geser (pecahan layar) lalu perbesar seluruh grup terhadap titik x,y; bawaan: titik tengah grup'),
+  z.object({ op: z.literal('overlays.time'), group: Id, start: z.number().min(0), duration: z.number().min(0.3) }).describe('waktu tampil seluruh grup; urutan masuk tiap bagiannya tetap'),
+  z.object({ op: z.literal('overlays.color'), group: Id, from: z.string(), to: z.string().regex(/^#[0-9a-fA-F]{6}$/) }).describe('ganti satu warna di semua bagian grup'),
+  z.object({ op: z.literal('overlays.remove'), group: Id }),
   z.object({ op: z.literal('overlay.order'), id: Id, to: z.enum(['front', 'back', 'up', 'down']).optional(), lane: z.number().int().min(-1).max(200).optional().describe('lajur tujuan, 0 = paling bawah, -1 = lajur baru di bawah semuanya') }).describe('urutan tumpukan teks, gambar, dan video kecil: yang lebih atas menutupi yang di bawahnya'),
   z.object({ op: z.literal('audio.add'), item: AudioItem.partial({ id: true }) }),
   z.object({ op: z.literal('audio.update'), id: Id, patch: patchOf(AudioItem.omit({ mediaId: true, audioFx: true })).extend({ audioFx: FxPatch }) }),
@@ -133,7 +139,7 @@ function followClips(p: Project, before: readonly PlacedClip[]): void {
 function trackFor(p: Project, o: Op): TrackId | null {
   const [what, how] = o.op.split('.') as [string, string];
   if (what === 'clip' || what === 'camera') return 'video';
-  if (what === 'overlay') return 'overlay';
+  if (what === 'overlay' || what === 'group') return 'overlay';
   if (o.op === 'audio.add') return o.item.kind;
   if (o.op === 'audio.update' || o.op === 'audio.remove') return p.audio.find((a) => a.id === o.id)?.kind ?? null;
   if (what === 'caption' || (what === 'captions' && !(how === 'update' && Object.keys((o as { patch: object }).patch).every((k) => k === 'visible')))) return 'caption';
@@ -192,6 +198,8 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
     }
     return o;
   };
+  const members = (group: string) => { const list = groupOf(p.overlays, group); if (!list.length) throw new OpError(`Grup "${group}" tidak ditemukan`); return list; };
+  const mapGroup = (group: string, fn: (o: Overlay) => Overlay) => { members(group); p.overlays = p.overlays.map((o) => (o.group === group ? checkOverlay(Overlay.parse(fn(o))) : o)); };
   const byTime = <T extends { start: number }>(list: T[]) => list.sort((a, b) => a.start - b.start);
   const open = (track: TrackId | null) => { if (track && p.tracks[track]?.locked) throw new OpError(`Trek ${TRACK_LABEL[track]} terkunci. Buka gemboknya di kepala trek itu dulu, lalu ulangi.`); };
   const home = new Map<string, string>(), moved = new Set<string>(), keep = new Set<string>();
@@ -373,6 +381,25 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
       case 'overlay.remove':
         find(p.overlays, o.id, 'Overlay');
         p.overlays = p.overlays.filter((x) => x.id !== o.id);
+        break;
+      case 'overlays.group':
+        for (const id of o.ids) find(p.overlays, id, 'Overlay');
+        p.overlays = p.overlays.map((x) => (o.ids.includes(x.id) ? { ...x, group: o.group, groupName: o.group ? o.name : '' } : x));
+        break;
+      case 'overlays.move': {
+        const list = members(o.group), mid = (k: 'x' | 'y') => (Math.min(...list.map((x) => x[k])) + Math.max(...list.map((x) => x[k]))) / 2, px = (o.x ?? mid('x')) + o.dx, py = (o.y ?? mid('y')) + o.dy;
+        mapGroup(o.group, (x) => { const at = shiftOverlay(x, o.dx, o.dy); return o.scale === 1 ? at : scaleOverlay(at, o.scale, px, py); });
+        break;
+      }
+      case 'overlays.time': {
+        const when = retimeGroup(members(o.group), o.start, o.duration);
+        mapGroup(o.group, (x) => ({ ...x, ...when.get(x.id) }));
+        break;
+      }
+      case 'overlays.color': mapGroup(o.group, (x) => recolor(x, o.from, o.to)); break;
+      case 'overlays.remove':
+        members(o.group);
+        p.overlays = p.overlays.filter((x) => x.group !== o.group);
         break;
       case 'overlay.order':
         find(p.overlays, o.id, 'Overlay');

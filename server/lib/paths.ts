@@ -35,6 +35,8 @@ const INSIDE = {
   myFonts: 'fonts',
   /** file LUT (.cube) milik pengguna */
   luts: 'luts',
+  /** template judul buatan pengguna */
+  templates: 'templates',
   /** gaya warna yang disimpan pengguna */
   styles: 'styles',
 } as const;
@@ -62,5 +64,5 @@ export const DISK_RESERVE = 5e9;
 
 /** Sidik jari kode yang menentukan tampilan hasil render; bila berubah, cache lama otomatis tidak dipakai. */
 export const RENDER_VERSION = createHash('sha1').update(
-  ['server/kernel/reframe.cl', 'server/kernel/compose.cl', 'server/kernel/effects.cl', 'server/lib/luts.ts', 'server/lib/grading.ts', 'shared/color.ts', 'shared/log.ts', 'shared/mask.ts', 'server/lib/graph.ts', 'server/lib/params.ts', 'server/lib/raster.ts', 'shared/text.ts', 'shared/camera.ts', 'shared/timeline.ts', 'shared/layers.ts', 'shared/steady.ts', 'shared/warp.ts', 'shared/tracks.ts'].map((f) => readFileSync(join(ROOT, f), 'utf8')).join('\0'),
+  ['server/kernel/reframe.cl', 'server/kernel/compose.cl', 'server/kernel/effects.cl', 'server/lib/luts.ts', 'server/lib/grading.ts', 'shared/color.ts', 'shared/log.ts', 'shared/mask.ts', 'server/lib/graph.ts', 'server/lib/params.ts', 'server/lib/raster.ts', 'shared/text.ts', 'shared/letters.ts', 'shared/pen.ts', 'shared/shapes.ts', 'shared/motif.ts', 'shared/sheet.ts', 'shared/camera.ts', 'shared/timeline.ts', 'shared/layers.ts', 'shared/steady.ts', 'shared/warp.ts', 'shared/tracks.ts'].map((f) => readFileSync(join(ROOT, f), 'utf8')).join('\0'),
 ).digest('hex').slice(0, 10);
