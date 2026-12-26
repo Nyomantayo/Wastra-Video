@@ -7,6 +7,7 @@
  *   2. sisa pergeseran per arah (paralaks) disimpan sebagai tabel 36 bin yang berubah menurut waktu.
  * Hanya keyframe yang didekode, jadi cepat dan ringan memori.
  */
+import { readFileSync, rmSync } from 'node:fs';
 import { apply, DEG, mul, rotX, rotY, rotZ, transpose, type Mat3, type Vec3 } from '../../shared/math.ts';
 import type { InsvInfo } from './insv.ts';
 import { lensBlock, NEUTRAL_SEAM, SEAM_BINS, type SeamFit } from './params.ts';
@@ -145,7 +146,8 @@ function solve(A: number[][], b: number[]): number[] {
   return x;
 }
 
-export async function calibrateSeam(file: string, info: InsvInfo, duration: number): Promise<SeamTrack> {
+/** `clock` = alamat file sementara untuk waktu tiap gambar yang dibaca; dihapus lagi sesudahnya. */
+export async function calibrateSeam(file: string, info: InsvInfo, duration: number, clock: string): Promise<SeamTrack> {
   const neutral: SeamTrack = { ...NEUTRAL_SEAM, times: [0], tables: [NEUTRAL_SEAM.table], matches: 0 };
   if (!info.lenses) return neutral;
   const mapA = stripMap(lensBlock(info, 0, NEUTRAL_SEAM)), mapB = stripMap(lensBlock(info, 1, NEUTRAL_SEAM));
@@ -155,15 +157,20 @@ export async function calibrateSeam(file: string, info: InsvInfo, duration: numb
   let idx = 0;
   const read = (cuda: boolean) => ffmpegFrames({
     args: [...(cuda ? ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda'] : []), '-skip_frame', 'nokey', '-i', file,
-      '-filter_complex', `${chain(0, 'a', cuda)};${chain(1, 'b', cuda)};[a][b]vstack[v]`, '-map', '[v]', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'],
+      '-filter_complex', `${chain(0, 'a', cuda)};${chain(1, 'b', cuda)};[a][b]vstack,split[v][w]`, '-map', '[v]', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-', '-map', '[w]', '-fps_mode', 'passthrough', '-f', 'mkvtimestamp_v2', clock],
     frameBytes: IMG * IMG * 2,
     onFrame: (buf) => {
       const A = sample(buf.subarray(0, IMG * IMG), mapA), B = sample(buf.subarray(IMG * IMG), mapB);
-      matchStrips(A, B, idx++ * every, matches);
+      matchStrips(A, B, idx++, matches);
     },
   });
-  // Tanpa kartu NVIDIA keyframe-nya didekode prosesor: lebih lama, hasilnya setara.
-  await read(true).catch(() => { matches.length = idx = 0; return read(false); });
+  try {
+    // Tanpa kartu NVIDIA keyframe-nya didekode prosesor: lebih lama, hasilnya setara.
+    await read(true).catch(() => { matches.length = idx = 0; return read(false); });
+    // Yang terbaca hanya keyframe, jadi jaraknya bisa hampir dua kali `every`: waktunya diambil dari FFmpeg, bukan dihitung dari nomor urut.
+    const at = readFileSync(clock, 'utf8').split('\n').filter((x) => /^\d/.test(x)).map((x) => Number(x) / 1000);
+    for (const m of matches) m.t = at[m.t]!;
+  } finally { rmSync(clock, { force: true }); }
   if (matches.length < 40) return neutral;
 
   // Setel rotasi lensa belakang (x,y,z) dengan Gauss-Newton + bobot Huber; prior menahan nilai yang tak teramati.

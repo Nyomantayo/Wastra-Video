@@ -174,7 +174,7 @@ async function prepare(m: Media, v: any, info: any, moves: AnimKind | null = nul
     report(0.03, true);
     // Bila penyetelan gagal (mis. gambar gelap total), kalibrasi pabrik tetap dipakai.
     const seam = await new Promise<SeamTrack>((res, rej) => {
-      const w = new Worker(new URL('./lib/calibrate-worker.ts', import.meta.url), { workerData: { file: m.path, duration: m.duration } });
+      const w = new Worker(new URL('./lib/calibrate-worker.ts', import.meta.url), { workerData: { file: m.path, duration: m.duration, clock: file('part.sambungan.txt') } });
       w.once('message', res); w.once('error', rej);
     }).catch((e): SeamTrack => { console.error('Setel sambungan gagal, pakai kalibrasi pabrik:', e); return { ...NEUTRAL_SEAM, times: [0], tables: [NEUTRAL_SEAM.table], matches: 0 }; });
     tech.seam = seam;
