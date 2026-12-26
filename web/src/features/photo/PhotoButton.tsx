@@ -1,4 +1,4 @@
-import { Camera, Snowflake } from 'lucide-react';
+import { Camera, MapPinned, Snowflake } from 'lucide-react';
 import { useCurrentClip } from '../../lib/actions.ts';
 import { setUi } from '../../state/ui.ts';
 import { IconButton } from '../../ui/kit.tsx';
@@ -10,5 +10,6 @@ export function PhotoButton() {
   return <IconButton icon={Camera} tip="Foto dan bekukan gambar" disabled={!c?.media} onClick={(e) => openMenu(e, [
     { label: 'Simpan sebagai foto', icon: Camera, run: () => setUi({ dialog: 'photo' }) },
     { label: 'Bekukan gambar 2 detik', icon: Snowflake, disabled: !video, run: () => void freezeFrame() },
+    ...(c?.is360 ? [{ label: 'Siapkan untuk Google Street View', icon: MapPinned, run: () => setUi({ dialog: 'streetview' }) }] : []),
   ])} />;
 }

@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 export type LeftTab = 'media' | 'text' | 'music' | 'voice' | 'background' | 'captions' | 'smart' | 'sound';
 export type VoiceMode = 'record' | 'type' | 'file';
-export type Dialog = 'export' | 'shortcuts' | 'agent' | 'storage' | 'youtube' | 'shorts' | 'autoedit' | 'photo' | 'viewer' | 'setup' | 'report' | 'board' | 'pastelook' | 'media' | 'queue' | 'versions' | null;
+export type Dialog = 'export' | 'shortcuts' | 'agent' | 'storage' | 'youtube' | 'shorts' | 'autoedit' | 'photo' | 'viewer' | 'setup' | 'report' | 'board' | 'pastelook' | 'media' | 'queue' | 'versions' | 'streetview' | null;
 /** tinggi trek timeline */
 export type RowSize = 's' | 'm' | 'l';
 export type KeyStyle = 'wastra' | 'premiere';

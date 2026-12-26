@@ -1171,13 +1171,19 @@ export function createMcpServer(baseUrl: string): McpServer {
   tool('save_photo', {
     title: 'Simpan foto', kind: 'add',
     input: {
-      media_id: mediaId, t: sec.describe('SOURCE time in seconds'), as: z.enum(['file', 'scene_photo']).default('file').describe('file = JPG in the exports folder. scene_photo = a still that becomes media, so it can be a scene (freeze frame); a 360 still stays 360'),
+      media_id: mediaId, t: sec.describe('SOURCE time in seconds'), as: z.enum(['file', 'scene_photo', 'street_view']).default('file').describe('file = JPG in the exports folder. street_view = 360 JPG with position and compass heading, ready for Google Maps (needs project_id; the user uploads it). scene_photo = a still that becomes media, so it can be a scene (freeze frame); a 360 still stays 360'),
       view: View.optional().describe('file, 360 media: camera direction'), aspect: z.enum(['16:9', '9:16', '1:1', '4:5']).default('16:9'), panorama: z.boolean().default(false).describe('file, 360 media: save the whole panorama instead'), stabilization: stab.default('lock'),
+      project_id: projectId.optional().describe('street_view: its GPS tracks give the position when place is left out'), place: z.string().max(400).optional().describe('street_view: "-8.4095, 115.1889" or a long Google Maps link'), heading: z.number().min(0).max(360).optional().describe('street_view: compass direction of what is at view.yaw (0 north, 90 east). Leave out when unknown, never guess'),
     },
-    description: 'Take a full-quality photo out of a video, or make a freeze frame to use as a scene.',
+    description: 'Take a full-quality photo out of a video, make a freeze frame to use as a scene, or prepare a 360 photo for Google Street View.',
   }, async (a) => {
     const m = await getMedia(a.media_id);
     if (a.as === 'scene_photo') { const x = await api.json<Media>('POST', `/api/media/${m.id}/freeze`, { t: a.t, stabilization: a.stabilization }); return say(`Still made: ${x.id} "${x.name}"${x.is360 ? ' (360, so aim it with a camera)' : ''}. Use it as media_id of a scene (in 0, out = seconds to show).`, { media_id: x.id, name: x.name, is_360: x.is360 }); }
+    if (a.as === 'street_view') {
+      if (!a.project_id) throw new Error('street_view needs project_id');
+      const f = await api.json<ExportFile & { checks: { ok: boolean; text: string }[] }>('POST', `/api/projects/${encodeURIComponent(a.project_id)}/streetview/photo`, { mediaId: m.id, t: a.t, yaw: a.view?.yaw ?? 0, stab: a.stabilization, ...(a.place && { place: a.place }), ...(a.heading !== undefined && { heading: a.heading }) });
+      return say(`Street View photo saved: ${f.path} (${mb(f.size)}).\n${f.checks.map((c) => `${c.ok ? 'ok ' : '!! '}${c.text}`).join('\n')}\nNothing is uploaded. Tell the user to open the place in Google Maps, choose "Tambahkan foto" and pick this file.`, { path: f.path, size: f.size });
+    }
     const [aw, ah] = a.aspect.split(':').map(Number) as [number, number], long = m.is360 ? 3840 : Math.max(m.width, m.height) || 1920, even = (v: number) => Math.round(v / 2) * 2;
     const size = a.panorama && m.is360 ? { w: 7680, h: 3840, projection: 'equirect' } : m.is360 ? { w: even(aw >= ah ? long : (long * aw) / ah), h: even(aw >= ah ? (long * ah) / aw : long) } : { w: m.width, h: m.height };
     const f = await api.json<ExportFile>('POST', `/api/media/${m.id}/photo`, { t: a.t, ...(m.is360 ? resolveView(a.view) : {}), stab: a.stabilization, ...size });
@@ -1312,11 +1318,19 @@ export function createMcpServer(baseUrl: string): McpServer {
   tool('convert_media', {
     title: 'Konversi file', kind: 'add',
     input: {
-      media_id: mediaId, format: z.enum(['mp4-360-4k', 'mp4-360-8k', 'mov-prores-360', 'mp4-flat-1080']).describe('mp4-360-4k: 3840x1920 H.264 panorama, plays and edits everywhere. mp4-360-8k: 7680x3840 H.265, best quality. mov-prores-360: ProRes for professional editors, very large file. mp4-flat-1080: normal 16:9 video looking straight ahead'),
-      stabilization: stab.default('lock'), wait_seconds: wait,
+      media_id: mediaId, format: z.enum(['mp4-360-4k', 'mp4-360-8k', 'mov-prores-360', 'mp4-flat-1080', 'street-view']).describe('street-view: 360 MP4 plus a .gpx with the same name for Google Street View Studio; needs project_id of a project with a GPS track (add_image route). mp4-360-4k: 3840x1920 H.264 panorama, plays and edits everywhere. mp4-360-8k: 7680x3840 H.265, best quality. mov-prores-360: ProRes for professional editors, very large file. mp4-flat-1080: normal 16:9 video looking straight ahead'),
+      stabilization: stab.default('lock'), project_id: projectId.optional().describe('street-view only'), from: sec.optional().describe('street-view: SOURCE start; Google wants 2 to 60 minutes'), to: sec.optional().describe('street-view: SOURCE end'), wait_seconds: wait,
     },
     description: 'Convert a whole clip (for example .insv) to a format other apps can open, without editing it. The original is untouched. For edited video use export_project.',
-  }, async (a, extra) => { const m = await getMedia(a.media_id); return jobResult(await waitJob((await api.json<Job>('POST', '/api/convert', { mediaId: m.id, format: a.format, stabilization: a.stabilization })).id, a.wait_seconds, extra)); });
+  }, async (a, extra) => {
+    const m = await getMedia(a.media_id);
+    if (a.format === 'street-view') {
+      if (!a.project_id) throw new Error('street-view needs project_id');
+      const j = await waitJob((await api.json<Job>('POST', `/api/projects/${encodeURIComponent(a.project_id)}/streetview/video`, { mediaId: m.id, stab: a.stabilization, ...(a.from !== undefined && { from: a.from }), ...(a.to !== undefined && { to: a.to }) })).id, a.wait_seconds, extra), checks = (j.result as { checks?: { ok: boolean; text: string }[] } | undefined)?.checks ?? [];
+      return jobResult(j, checks.length ? `${checks.map((c) => `${c.ok ? 'ok ' : '!! '}${c.text}`).join('\n')}\nThe user uploads the MP4 in Street View Studio, then the .gpx through More, Upload GPX file.\n` : '');
+    }
+    return jobResult(await waitJob((await api.json<Job>('POST', '/api/convert', { mediaId: m.id, format: a.format, stabilization: a.stabilization })).id, a.wait_seconds, extra));
+  });
 
   tool('check_jobs', {
     title: 'Cek pekerjaan', kind: 'look',

@@ -106,6 +106,8 @@ export class FakeEditor {
       case 'POST projects/captions/translate': { const { items } = this.view(p[1]!).e.project.captions; edit([{ op: 'captions.set', items: items.map((c) => ({ ...c, translation: `EN ${c.text}` })) }, { op: 'captions.update', patch: { second: 'en' } }]); return analyzed({ count: items.length, language: 'en' }); }
       case 'POST projects/thumbnail': return { file: 'a_sampul.jpg', path: 'C:\\hasil\\a_sampul.jpg', url: '/api/media/med_vid/frame', size: 1e5, createdAt: '' };
       case 'GET thumb/': return this.image(url.searchParams);
+      case 'POST projects/streetview/photo': return { file: 'sv.jpg', path: 'C:\\hasil\\sv.jpg', url: '/x', size: 7e6, checks: [{ ok: true, text: 'Ukuran' }, { ok: body.heading !== undefined, text: 'Arah' }] };
+      case 'POST projects/streetview/video': return analyzed({ checks: [{ ok: false, text: 'Panjangnya 25 detik' }], fps: 5 });
       case 'GET projects/thumbnail/picks': return { picks: [{ t: 1.5, score: 0.8, file: 'sampul-a.jpg' }, { t: 4, score: 0.7, file: 'sampul-b.jpg' }] };
       case 'POST projects/youtube': return { title: body.title ?? 'Judul', description: 'Isi', tags: ['a', 'b'], chapters: [], checks: [{ ok: false, text: 'Cek musik' }], srt: { file: 'a.id.srt', url: '/x', language: 'id' }, srt2: { file: 'a.en.srt', url: '/y', language: 'en' } };
       case 'POST projects/auto-edit': edit([{ op: 'clip.add', clip: { id: 'clip_auto', mediaId: body.mediaIds[0], in: 0, out: body.duration } as never }]); return analyzed({ summary: 'Satu scene', scenes: [{ clipId: 'clip_auto', reason: 'paling jelas' }] });

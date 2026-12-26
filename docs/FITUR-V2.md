@@ -42,6 +42,18 @@ Aturan umum
 | `GET /api/projects/:id/thumbnail/picks` | | `{ picks: [{ t, score, file }] }`: sampai 6 gambar yang tajam, terang, berwarna, dan saling berbeda |
 | `POST /api/projects/:id/youtube` | `{ title?, about?, language?, is360? }` | `{ title, description, tags, chapters: [{ t, name }], checks: [{ ok, text }], srt: { file, url } atau null }` |
 
+### Google Street View (`server/features/streetview.ts`, `shared/streetview.ts`)
+| Rute | Isi | Hasil |
+|---|---|---|
+| `POST /api/projects/:id/streetview/check` | `{ mediaId, t?, from?, to?, width?, source? }` | `{ sources, untimed, source, width, place, course, video: { seconds, fps, track, checks } }` |
+| `POST /api/projects/:id/streetview/photo` | `{ mediaId, t, yaw?, stab?, place?: "lat, lon" atau tautan, heading?, source? }` | JPG 360 dengan tanda GPano dan EXIF GPS, `checks` |
+| `POST /api/projects/:id/streetview/video` | `{ mediaId, from?, to?, width?, fps?: 'own', stab?, source? }` | pekerjaan; hasilnya MP4 360 tanpa suara dan GPX dengan nama yang sama |
+
+- Tidak ada yang diunggah. `yaw` menjadi tengah foto, dan `heading` adalah arah kompas tengah foto itu; bila tidak diketahui dikosongkan, tidak ditebak.
+- `source` = `gps` (GPS di dalam rekaman) atau id rute proyek yang punya jam. Jam media + `route.offset` = jam GPS. Awal video digeser ke detik bulat karena jam di MP4 tidak menyimpan pecahan detik.
+- Titik rute yang sudah dijarangkan diisi lagi tiap detik; sela yang lebih panjang dari hasil penjarangan dibiarkan, karena itu berarti GPS-nya terputus.
+- Syarat Google (dibaca Desember 2026): [foto](https://support.google.com/maps/answer/7012050) minimal 3840x1920, 2:1, maksimal 75 MB; [video](https://support.google.com/maps/answer/7662671) 2-60 menit, 5 gambar per detik sampai 45 km/jam dan 7 sampai 70 km/jam, jeda GPS maksimal 5 detik; [mengunggah video dan GPX](https://support.google.com/maps/answer/7546470); [tanda foto 360](https://developers.google.com/streetview/spherical-metadata). Halaman bantuan tidak menjelaskan cara Google mencocokkan jam; di [API-nya](https://developers.google.com/streetview/publish/reference/rest/v1/photoSequence/create) jam jejak dan jam video harus bertemu (`NO_OVERLAP_GPS`).
+
 ### Render (`server/render.ts`, agent utama)
 | Rute | Isi | Hasil |
 |---|---|---|

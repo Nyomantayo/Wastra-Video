@@ -79,7 +79,7 @@ function Setup({ onClose, onStart, waiting }: { onClose: () => void; onStart: (i
             <h3>Untuk apa</h3>
             <Options label="Untuk apa" value={target} onChange={choose} options={[...targets, ...(target === 'custom' ? [{ value: 'custom' as const, label: 'Atur sendiri', hint: 'Sesuai pilihan lanjutan' }] : [])]} />
             {target === 'vertical' && !tall && <p className="hint">Proyek ini mendatar, jadi di HP tampil kecil. <button type="button" className="link" onClick={() => setUi({ dialog: 'shorts' })}>Salin menjadi video tegak</button> dulu supaya memenuhi layar.</p>}
-            {at360 && target === 'youtube' && <p className="hint">Sampul, judul, dan petunjuk mengunggahnya ada di <button type="button" className="link" onClick={() => setUi({ dialog: 'youtube' })}>Siapkan untuk YouTube</button>.</p>}
+            {at360 && target === 'youtube' && <p className="hint">Sampul, judul, dan petunjuk mengunggahnya ada di <button type="button" className="link" onClick={() => setUi({ dialog: 'youtube' })}>Siapkan untuk YouTube</button>. Untuk Google Maps, pakai <button type="button" className="link" onClick={() => setUi({ dialog: 'streetview' })}>Siapkan untuk Street View</button>.</p>}
           </div>
           <div className="stack">
             {target === 'whatsapp' ? <>

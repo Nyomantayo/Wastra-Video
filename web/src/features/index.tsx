@@ -18,6 +18,7 @@ import { SmartPanel } from './smart/SmartPanel.tsx';
 import { SoundPanel } from './sound/SoundPanel.tsx';
 import { VersionsDialog } from './versions/VersionsDialog.tsx';
 import { ViewerDialog } from '../viewer/ViewerDialog.tsx';
+import { StreetViewDialog } from './streetview/StreetViewDialog.tsx';
 import { YouTubeDialog } from './youtube/YouTubeDialog.tsx';
 
 export type FeatureTab = 'captions' | 'smart' | 'sound';
@@ -34,6 +35,7 @@ export function FeatureDialogs() {
   if (dialog === 'shorts') return <ShortsDialog onClose={close} />;
   if (dialog === 'autoedit') return <AutoEditDialog onClose={close} />;
   if (dialog === 'photo') return <PhotoDialog onClose={close} />;
+  if (dialog === 'streetview') return <StreetViewDialog onClose={close} />;
   if (dialog === 'board') return <BoardDialog onClose={close} />;
   if (dialog === 'pastelook') return <PasteLookDialog onClose={close} />;
   if (dialog === 'media') return <MediaDialogs />;

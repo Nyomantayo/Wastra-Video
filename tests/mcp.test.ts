@@ -505,6 +505,10 @@ test('video 360, sampul, paket YouTube, foto, efek, dan edit otomatis', async ()
   assert.match((await ok('save_photo', { media_id: 'med_360', t: 3, view: { yaw: 20 }, aspect: '9:16' })).text, /foto\.jpg/);
   const shot = fake.log.findLast((l) => l.url.endsWith('/photo'))!.body; assert.deepEqual([shot.w, shot.h, shot.yaw], [2160, 3840, 20]);
   assert.equal((await ok('save_photo', { media_id: 'med_360', t: 3, as: 'scene_photo' })).data.is_360, true);
+  assert.match((await ok('save_photo', { media_id: 'med_360', t: 3, as: 'street_view', project_id: id, view: { yaw: 40 }, place: '-8.4, 115.3' })).text, /sv\.jpg.*ok Ukuran.*!! Arah.*Nothing is uploaded/s);
+  const sv = fake.log.findLast((l) => l.url.endsWith('/streetview/photo'))!.body; assert.deepEqual([sv.yaw, sv.place, 'heading' in sv], [40, '-8.4, 115.3', false], 'arah yang tidak diketahui tidak ditebak');
+  assert.match((await call('save_photo', { media_id: 'med_360', t: 3, as: 'street_view' })).text, /needs project_id/);
+  assert.match((await ok('convert_media', { media_id: 'med_360', format: 'street-view', project_id: id, from: 1, to: 20, wait_seconds: 5 })).text, /!! Panjangnya 25 detik.*\.gpx/s);
   await ok('add_audio', { project_id: id, sfx: 'whoosh', scene_id: 1, offset: 1 });
   const a = project(id).audio[0]!; assert.deepEqual([a.kind, a.start, a.duration, a.volume], ['sfx', 1, 0.6, 1]);
   assert.match((await call('add_audio', { project_id: id })).text, /either media_id/);

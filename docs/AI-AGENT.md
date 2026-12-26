@@ -111,7 +111,7 @@ Salin lalu sesuaikan:
 | **Warna** | |
 | `match_colors` | Menyamakan warna beberapa scene dengan satu scene atau foto acuan; warna kulit dijaga |
 | `color_area` | Mengubah warna satu bagian saja: langit, wajah (bisa mengikuti), atau satu warna benda |
-| `save_photo` | Mengambil foto dari video, atau gambar beku untuk dijadikan scene |
+| `save_photo` | Mengambil foto dari video, gambar beku untuk dijadikan scene, atau foto 360 yang siap untuk Google Street View |
 | **Teks, gambar, suara** | |
 | `add_text`, `add_image` | Menambah judul, stiker, foto, logo, kode QR, peta rute dari GPX, atau gambar bergerak (GIF, WebP, APNG); bisa ditempel di satu titik di dunia 360 dan bisa bergerak. Dengan `design`, `add_text` memasang salah satu dari 74 template judul beranimasi (atau template buatanmu sendiri) |
 | `add_small_video` | Video kecil di pojok, misalnya wajahmu dari rekaman 360 yang sama, atau animasi berlatar hijau |
@@ -131,7 +131,7 @@ Salin lalu sesuaikan:
 | `export_project` | Mengekspor video jadi (biasa atau 360), seluruhnya, sebagian, atau satu file per bab. Bisa MP4, H.265, AV1, ProRes, GIF, WebP, suara saja, atau satu gambar, dan bisa dibatasi ukurannya, misalnya 16 MB untuk WhatsApp |
 | `make_thumbnail` | Memilihkan gambar terbaik, lalu membuat sampul YouTube 1280×720: delapan gaya tulisan, orang dipisahkan dari latar, panah dan tanda, hapus benda kecil |
 | `youtube_package` | Menyiapkan judul, deskripsi, tag, bab, file subtitle, dan daftar periksa. Mengunggahnya tetap kamu sendiri |
-| `convert_media` | Mengubah `.insv` ke format yang bisa dibuka aplikasi lain |
+| `convert_media` | Mengubah `.insv` ke format yang bisa dibuka aplikasi lain, atau menyiapkan video 360 dan GPX untuk Street View Studio |
 | `check_jobs`, `cancel_job` | Memantau pekerjaan dan membaca hasil pemeriksaannya, membatalkan, serta menjeda, melanjutkan, atau mengurutkan antrean ekspor |
 
 Tidak ada alat yang menghapus file video, foto, atau lagumu. "Melepas" hanya mengeluarkannya dari timeline.
