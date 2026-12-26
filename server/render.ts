@@ -1,6 +1,6 @@
 /** Ekspor proyek, konversi file, dan cuplikan satu frame. */
 import { createHash } from 'node:crypto';
-import { existsSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { Clip, mediaOf, type Job, type Media, type Overlay, type Project, type Range } from '../shared/project.ts';
 import { captionShown, censorsFor } from '../shared/layers.ts';
@@ -77,6 +77,7 @@ export function readyMedia(id: string): Media {
 export function assertFiles(project: Project): void {
   const gone = mediaIds(project).flatMap((id) => { const m = findMedia(id); return m && !existsSync(m.path) ? [m.name] : []; });
   if (gone.length > 1) throw new UserError(`${gone.length} rekaman di proyek ini tidak ditemukan: ${gone.slice(0, 4).join(', ')}${gone.length > 4 ? `, dan ${gone.length - 4} lainnya` : ''}. Buka panel Media, tekan "Cari filenya", lalu ekspor lagi.`, 409);
+  for (const id of mediaIds(project)) { const m = findMedia(id); if (m && !existsSync(m.path)) readyMedia(id); }
 }
 export const even = (v: number) => Math.max(2, Math.round(v / 2) * 2);
 export interface Target { width: number; height: number; mode: OutputMode; draft?: boolean; /** hasil 10-bit */ deep?: boolean }
@@ -103,10 +104,14 @@ function liveKey(project: Project, o: Overlay, t0: number, t1: number): unknown 
 function pieceKey(project: Project, x: Piece, t: Target, extra: unknown): string {
   const fps = exactFps(project.canvas.fps), t0 = x.from / fps, t1 = t0 + x.count / fps;
   const log = (id: string) => { const m = getMedia(id); return m.log ? [m.log, !!m.wide] : 0; };
+  /** Berubah bila file aslinya diganti di alamat yang sama, atau medianya disiapkan ulang. */
+  const fresh = (id: string) => { const m = findMedia(id); return m && [statSync(m.path).mtimeMs, m.createdAt]; }, bg = project.canvas.background;
+  // Yang menempel pada pemandangan mengikuti kamera klipnya, walau gambar klipnya sendiri disembunyikan.
+  const unseen = videoHidden(project) && !project.overlays.some((o) => o.anchor);
   // Yang hanya mengubah suara tidak boleh membuat gambarnya dirender ulang.
-  const look = (p: PlacedClip | null) => p && !videoHidden(project) && (({ name: _n, note: _o, volume: _v, audioEnhance: _e, volumeKeys: _k, slot: _s, audioFx: _f, audioMix: _m, audioCut: _c, audioFrom: _r, take: _t, ...c }) => ({ ...c, transition: 0, src: statSync(getMedia(c.mediaId).path).mtimeMs, prep: getMedia(c.mediaId).createdAt, log: log(c.mediaId), group: project.groups.find((g) => g.id === c.group) ?? 0, shake: c.steady.mode === 'off' ? 0 : shakeStamp(c.mediaId) }))(p.clip);
-  return createHash('sha1').update(JSON.stringify([RENDER_VERSION, project.canvas, project.master, t, t.mode === '360' ? x.front : 0, x.count, x.aFirst, x.bFirst, look(x.a), look(x.b), x.a ? x.b.clip.transition.type : 0,
-    project.overlays.filter((o) => o.start < t1 && o.start + o.duration > t0).map((o) => ({ ...o, start: +(o.start - t0).toFixed(4), volume: 0, lane: 0, group: 0, groupName: 0,
+  const look = (p: PlacedClip | null) => p && !unseen && (({ name: _n, note: _o, volume: _v, audioEnhance: _e, volumeKeys: _k, slot: _s, audioFx: _f, audioMix: _m, audioCut: _c, audioFrom: _r, take: _t, ...c }) => ({ ...c, transition: 0, src: statSync(getMedia(c.mediaId).path).mtimeMs, prep: getMedia(c.mediaId).createdAt, log: log(c.mediaId), group: project.groups.find((g) => g.id === c.group) ?? 0, shake: c.steady.mode === 'off' ? 0 : shakeStamp(c.mediaId), behind: c.matte?.background?.type === 'image' ? fresh(c.matte.background.mediaId) : 0 }))(p.clip);
+  return createHash('sha1').update(JSON.stringify([RENDER_VERSION, project.canvas, bg.type === 'image' ? fresh(bg.mediaId) : 0, project.master, t, t.mode === '360' ? x.front : 0, x.count, x.aFirst, x.bFirst, look(x.a), look(x.b), x.a ? x.b.clip.transition.type : 0,
+    project.overlays.filter((o) => o.start < t1 && o.start + o.duration > t0).map((o) => ({ ...o, start: +(o.start - t0).toFixed(4), volume: 0, lane: 0, group: 0, groupName: 0, ...((o.type === 'image' || o.type === 'video') && { src: fresh(o.mediaId) }),
       // Bilah kemajuan mengikuti seluruh video, jadi letak potongannya di timeline ikut menentukan gambarnya.
       ...(o.type === 'shape' && o.of === 'project' && (o.shape === 'progress' || o.shape === 'ring') && { whole: [+t0.toFixed(4), +projectDuration(project).toFixed(4)] }), ...(((o.type === 'text' || o.type === 'shape') && o.route) && { live: liveKey(project, o, t0, t1) }), ...(o.type === 'video' ? { audioEnhance: 0, volumeKeys: 0, audioFx: 0, audioMix: 0 } : {}), hidden: o.type === 'video' ? [censorsFor(project.clips, o.mediaId), log(o.mediaId)] : 0, shake: o.type === 'video' && o.steady.mode !== 'off' ? shakeStamp(o.mediaId) : 0 })),
     { ...project.captions, second: 0, show: 0, items: project.captions.visible ? project.captions.items.filter((c) => c.start < t1 && c.end > t0).map((x) => captionShown(project.captions, x)).map(({ item: c, below }) => [c.text, below, +(c.start - t0).toFixed(4), +(c.end - t0).toFixed(4), c.wordStarts?.map((w) => +(w - t0).toFixed(4))]) : [] }, extra, ...(x.part ?? [])])).digest('hex').slice(0, 24);
@@ -158,20 +163,21 @@ export function convertMedia(mediaId: string, format: Format, stabilization: Cli
   if (f.pano && !m.is360) throw new UserError('Format 360 hanya untuk video 360.');
   const fps = exactFps(m.fps);
   requireDisk((f.width * f.height * f.bpf * m.frames) / 8);
-  const base = `${slug(m.name.replace(/\.[^.]+$/, ''))}_${format}_${stamp()}`;
   return enqueue('convert', `${m.name} → ${f.label}`, { mediaId }, async ({ signal, progress }) => {
     const clip = Clip.parse({ id: 'c', mediaId, in: 0, out: m.duration, stabilization, fit: 'contain' });
     const g = await Graph.create(f.width, f.height, m.fps, m.frames);
     const out = await g.clip({ canvas: { width: f.width, height: f.height, fps: 30, background: { type: 'color', color: '#000000' } } }, clip, m, 0, { mode: f.pano ? '360' : 'flat' });
     const audio = m.hasAudio ? g.input('-i', mediaFile(m.id, 'audio.m4a')) : -1;
     const video = f.ext === 'mov' ? ['-c:v', 'prores_aw', '-profile:v', '2', '-vendor', 'apl0', '-pix_fmt', 'yuv422p10le', '-color_range', 'tv', '-colorspace', 'bt709', '-color_trc', 'bt709', '-color_primaries', 'bt709'] : await encoderArgs(f.width, f.height, 'high', fps);
-    const target = join(DIR.exports, `${base}.${f.ext}`), part = join(DIR.exports, `${base}.part.${f.ext}`);
+    const name = freeName(DIR.exports, `${slug(m.name.replace(/\.[^.]+$/, ''))}_${format}_${stamp()}`, f.ext), target = join(DIR.exports, name), part = `${target}.part.${f.ext}`;
     const sound = audio < 0 ? [] : ['-map', `${audio}:a`, ...(f.ext === 'mov' ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'copy'])];
     const { args, input } = g.build(out, [...video, ...sound, ...(f.pano ? [] : ['-movflags', '+faststart']), part]);
-    await ffmpeg({ args, input, signal, cwd: ROOT, onProgress: (sec) => progress((sec * fps) / m.frames, 'Mengonversi') });
-    if (f.pano) await markSpherical(part);
-    renameSync(part, target);
-    return { output: exportInfo(`${base}.${f.ext}`) };
+    try {
+      await ffmpeg({ args, input, signal, cwd: ROOT, onProgress: (sec) => progress((sec * fps) / m.frames, 'Mengonversi') });
+      if (f.pano) await markSpherical(part);
+      renameSync(part, target);
+    } finally { rmSync(part, { force: true }); }
+    return { output: exportInfo(name) };
   });
 }
 
@@ -234,16 +240,18 @@ export const clipFrame = (id: string, clipId: string, o: { at?: number; w: numbe
 });
 /** Simpan pandangan sekarang sebagai foto kualitas penuh. */
 export async function savePhoto(id: string, v: FrameView): Promise<ReturnType<typeof exportInfo>> {
-  const name = `${slug(getMedia(id).name.replace(/\.[^.]+$/, ''))}_foto_${stamp()}.jpg`;
-  writeFileSync(join(DIR.exports, name), await mediaFrame(id, v, true));
+  // Namanya dipilih sesudah gambarnya jadi: beberapa foto yang diminta bersamaan tidak boleh memilih nama yang sama.
+  const picture = await mediaFrame(id, v, true), name = freeName(DIR.exports, `${slug(getMedia(id).name.replace(/\.[^.]+$/, ''))}_foto_${stamp()}`, 'jpg');
+  writeFileSync(join(DIR.exports, name), picture);
   return exportInfo(name);
 }
 /** Satu frame menjadi gambar diam di media. Rekaman 360 menjadi panorama utuh, jadi masih bisa dilihat ke segala arah. */
 export async function freezeFrame(id: string, t: number, stab: Clip['stabilization'], look: Partial<Pick<Clip, 'steady' | 'optics'>> = {}): Promise<string> {
   const m = readyMedia(id), w = m.is360 ? Math.min(7680, m.kind === 'insv' ? 7680 : m.width) : m.width, h = m.is360 ? w / 2 : m.height;
   if (look.steady && look.steady.mode !== 'off' && m.kind === 'video' && !m.is360 && !shakeStamp(id)) await analyzeShake(m);
-  const file = join(DIR.uploads, `${slug(m.name.replace(/\.[^.]+$/, ''))}_beku_${t.toFixed(2).replace('.', '-')}_${stamp()}.jpg`);
-  writeFileSync(file, await mediaFrame(id, { t, yaw: 0, pitch: 0, roll: 0, fov: 100, lens: 0, stab, w: even(w), h: even(h), equirect: m.is360, ...look }, true));
+  const picture = await mediaFrame(id, { t, yaw: 0, pitch: 0, roll: 0, fov: 100, lens: 0, stab, w: even(w), h: even(h), equirect: m.is360, ...look }, true);
+  const file = join(DIR.uploads, freeName(DIR.uploads, `${slug(m.name.replace(/\.[^.]+$/, ''))}_beku_${t.toFixed(2).replace('.', '-')}_${stamp()}`, 'jpg'));
+  writeFileSync(file, picture);
   return file;
 }
 export { rational };

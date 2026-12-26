@@ -88,3 +88,12 @@ test('arah depan hasil 360 diam, kecuali klip yang diatur ikut menoleh', () => {
   const cut = run(run(p, { op: 'clip.update', id: 'a', patch: { turnFront: true } }), { op: 'clip.split', id: 'a', at: 4, newId: 'a2' }).clips, f = fronts(cut);
   near(frontAt(cut[0]!, f.get('a')!, 4), frontAt(cut[1]!, f.get('a2')!, 4));
 });
+test('id yang sudah dipakai ditolak, supaya menghapus satu tidak ikut menghapus yang lain', () => {
+  const p = run(base(), { op: 'overlay.add', overlay: { id: 't', type: 'text', text: 'satu', start: 0, duration: 2 } }, { op: 'audio.add', item: { id: 's', mediaId: 'lagu', start: 0, duration: 4 } }, { op: 'marker.add', marker: { id: 'm', t: 1 } });
+  const twice: OpInput[] = [
+    { op: 'clip.add', clip: { id: 'a', mediaId: 'pano', in: 0, out: 2 } }, { op: 'clip.split', id: 'a', at: 3, newId: 'b' }, { op: 'clip.duplicate', id: 'a', newId: 'a' },
+    { op: 'overlay.add', overlay: { id: 't', type: 'text', text: 'dua', start: 3, duration: 2 } }, { op: 'audio.add', item: { id: 's', mediaId: 'lagu', start: 5, duration: 4 } }, { op: 'marker.add', marker: { id: 'm', t: 2 } },
+  ];
+  for (const o of twice) assert.throws(() => run(p, o), (e: Error) => e instanceof OpError && /sudah dipakai/.test(e.message), JSON.stringify(o));
+  assert.equal(run(p, { op: 'clip.remove', id: 'a' }, { op: 'clip.add', clip: { id: 'a', mediaId: 'flat', in: 0, out: 2 } }).clips.length, 2, 'id yang sudah kosong boleh dipakai lagi');
+});

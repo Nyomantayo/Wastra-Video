@@ -1,6 +1,6 @@
 /** Media: file yang hilang, penggantian rekaman, dan impor satu folder. Memakai folder sementara sendiri. */
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -54,6 +54,30 @@ test('rekaman hilang yang ditambahkan lagi dari tempat lain memulihkan media lam
   assert.notEqual((await importFile(join(SRC, 'salinan', 'd.mp4'), { wait: true })).id, m.id);
 });
 
+const ready = async (id: string) => { for (let i = 0; i < 200 && store.getMedia(id).status === 'processing'; i++) await new Promise((r) => setTimeout(r, 50)); return store.getMedia(id); };
+test('media yang dihapus selagi disiapkan tidak muncul lagi', async () => {
+  const path = await make(join(SRC, 'batal.mp4'), 3), m = await importFile(path);
+  store.removeMedia(m.id);
+  // Media berikutnya baru disiapkan sesudah yang tadi selesai.
+  await importFile(await make(join(SRC, 'sesudah.mp4'), 1), { wait: true });
+  assert.equal(store.findMedia(m.id), undefined);
+  assert.ok(!readFileSync(join(DIR, 'media.json'), 'utf8').includes(m.id));
+});
+test('menyiapkan ulang media yang sudah diganti namanya tidak mengubah jenisnya', async () => {
+  const gif = join(SRC, 'stiker.gif'), pano = join(SRC, 'beku.png');
+  await ffmpeg({ args: ['-f', 'lavfi', '-i', 'testsrc2=s=96x96:r=10:d=1', gif] });
+  await ffmpeg({ args: ['-f', 'lavfi', '-i', 'testsrc2=s=1920x960', '-frames:v', '1', pano] });
+  const a = await importFile(gif, { wait: true }), b = await importFile(pano, { is360: true, wait: true });
+  assert.ok(a.kind === 'image' && a.anim && b.is360);
+  for (const m of [a, b]) { store.saveMedia(Object.assign(m, { name: 'Nama baru' })); await importFile(m.path, { name: m.name, force: true, id: m.id, wait: true }); }
+  const [x, y] = [await ready(a.id), await ready(b.id)];
+  assert.deepEqual([x.kind, !!x.anim, x.name], ['image', true, 'Nama baru']);
+  assert.ok(y.is360, 'foto 360 dari frame yang dibekukan tetap 360');
+  const moved = join(SRC, 'pindah-beku.png');
+  renameSync(pano, moved);
+  assert.equal((await judge(y, moved)).verdict, 'same');
+});
+
 const media = (id: string, duration: number, o: object = {}) => ({ id, kind: 'video' as const, duration, is360: false, status: 'ready' as const, hasAudio: true, ...o });
 const list = [media('lama', 20), media('panjang', 30), media('sedang', 12), media('pendek', 3), media('bola', 30, { is360: true, kind: 'equirect' }), media('foto', 0, { kind: 'image', hasAudio: false }), media('lagu', 60, { kind: 'audio' })], cari = (id: string) => list.find((m) => m.id === id);
 
@@ -101,6 +125,14 @@ test('deretan foto menjadi timelapse dengan panjang dan urutan yang benar', asyn
   await ffmpeg({ args: ['-i', m.path, '-vf', 'fps=10', '-pix_fmt', 'gray', '-f', 'rawvideo', 'pipe:1'], onStdout: (c) => px.push(c) });
   const all = Buffer.concat(px), light = Array.from({ length: 20 }, (_, i) => all[i * 96 * 64 + 3000]!);
   assert.ok(light.every((v, i) => !i || v > light[i - 1]!), `urutan: ${light}`);
+  // Satu foto tidak terbaca di tengah jalan: tidak boleh ada video setengah jadi yang tertinggal di folder data. Fotonya berat supaya FFmpeg sudah mulai menulis.
+  const berat = join(SRC, 'berat');
+  mkdirSync(join(berat, 'B_17.jpg'), { recursive: true });
+  await ffmpeg({ args: ['-f', 'lavfi', '-i', "nullsrc=s=1280x720:r=16:d=1,geq='random(1)*255':128:128,format=yuvj420p", '-q:v', '1', '-start_number', '1', join(berat, 'B_%d.jpg')] });
+  const bad = await timelapse(Array.from({ length: 17 }, (_, i) => join(berat, `B_${i + 1}.jpg`)), { rate: 1, name: 'Gagal' });
+  while (!['done', 'error'].includes(bad.status)) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(bad.status, 'error');
+  assert.deepEqual(readdirSync(join(DIR, 'uploads')).filter((f) => f.startsWith('Gagal')), []);
 });
 
 test('sisip menggeser yang sesudahnya, timpa membiarkan sisanya di tempat', async () => {

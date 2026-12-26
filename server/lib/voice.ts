@@ -6,6 +6,7 @@ import { speechNeeds, type Span, type SpeechLookup } from '../../shared/sound.ts
 import { voicedRuns } from './captions.ts';
 import { mediaDir, mediaFile } from './mediadata.ts';
 import { trackFile } from './pcm.ts';
+import { sharing } from './share.ts';
 import { findMedia } from './store.ts';
 import { speechProbability, speechSpans } from './vad.ts';
 import { monoPcm, WHISPER_DIR } from './whisper.ts';
@@ -33,21 +34,19 @@ async function listen(id: string, track: number, part: number, signal?: AbortSig
   return spans.map((s): [number, number] => [Math.max(from, s.start + from - lead), s.end + from - lead]).filter(([a, b]) => b > a);
 }
 
-const running = new Map<string, Promise<unknown>>();
+const running = sharing<[number, number][]>();
 /** Ucapan pada bagian-bagian rekaman yang menyentuh [from, to] (detik media). */
 export async function voiceIn(id: string, track: number, from: number, to: number, signal?: AbortSignal): Promise<Span[]> {
   const file = cacheFile(id, track), out: Span[] = [], last = Math.floor(Math.max(from, to - 1e-6) / VOICE_PART);
   for (let part = Math.floor(from / VOICE_PART); part <= last; part++) {
     let have = read(file)[part];
     if (!have) {
-      const key = `${file}|${part}`;
-      const run = (running.get(key) as Promise<[number, number][]> | undefined) ?? listen(id, track, part, signal).then((spans) => {
+      have = await running(`${file}|${part}`, async (signal) => {
+        const spans = await listen(id, track, part, signal);
         // Dibaca lagi karena bagian lain bisa selesai lebih dulu.
         if (existsSync(mediaDir(id))) { writeFileSync(`${file}.tmp`, JSON.stringify({ ...read(file), [part]: spans })); renameSync(`${file}.tmp`, file); }
         return spans;
-      }).finally(() => running.delete(key));
-      running.set(key, run);
-      have = await run;
+      }, { signal });
     }
     out.push(...have.map(([start, end]) => ({ start, end })));
   }

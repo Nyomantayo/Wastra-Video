@@ -59,7 +59,8 @@ export function parseTarget(label: string): { kind: 'screen' | 'window'; id: num
   const m = /^(screen|window):(\d+):/.exec(label);
   return m ? { kind: m[1] as 'screen' | 'window', id: Number(m[2]) } : null;
 }
-export function watchCursor(target: CursorTarget, file: string): ChildProcess | null {
+/** Mengembalikan cara menghentikannya, yang menunggu sampai berkasnya benar-benar ditutup. */
+export function watchCursor(target: CursorTarget, file: string): (() => Promise<void>) | null {
   const t = process.platform === 'win32' ? parseTarget(target.label) : null;
   if (!t) return null;
   const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '-'], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -68,11 +69,13 @@ export function watchCursor(target: CursorTarget, file: string): ChildProcess | 
   p.stdin!.end(`${script(t.kind, t.id)}\n\n`);
   // Server yang dimatikan paksa tidak sempat menghentikannya, tetapi pipa yang putus akan menghentikan skripnya.
   const stop = () => p.kill(), out = createWriteStream(file, { flags: 'a' });
+  const closed = new Promise<void>((r) => { out.on('close', () => r()); });
+  out.on('error', () => p.kill());
   p.on('error', () => out.end());
   p.on('close', () => process.off('exit', stop));
   process.once('exit', stop);
   p.stdout!.pipe(out);
-  return p;
+  return () => { p.kill(); return closed; };
 }
 
 /** Catatan kursor menjadi letak pada gambar (0..1). `toRec` = ms sejak 1970 -> detik rekaman, null bila sedang dijeda. `ignore` = klik pada kendali perekam. */

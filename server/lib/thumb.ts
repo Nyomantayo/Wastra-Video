@@ -39,7 +39,7 @@ function shotAt(p: Project, t: number, view: View): { clip: Clip; media: ReturnT
 }
 /** Gambar klip tanpa teks dan lapisan lain. */
 async function render(p: Project, { clip, media }: ReturnType<typeof shotAt>, w: number, h: number): Promise<Buffer> {
-  const g = await Graph.create(w, h, 30, 1), out = await g.clip({ canvas: { ...p.canvas, width: w, height: h } }, clip, media, 0, { mode: 'flat' }), chunks: Buffer[] = [];
+  const g = await Graph.create(w, h, 30, 1), out = await g.clip({ canvas: { ...p.canvas, width: w, height: h }, master: p.master, groups: p.groups }, clip, media, 0, { mode: 'flat' }), chunks: Buffer[] = [];
   const { args, input } = g.jpeg(out, 2, true);
   await ffmpeg({ args, input, cwd: ROOT, onStdout: (c) => chunks.push(c) });
   if (!chunks.length) throw new UserError('Gambar pada waktu itu tidak bisa dirender. Coba geser sedikit waktunya.');
@@ -54,7 +54,7 @@ function once<T>(key: string, make: () => Promise<T>): Promise<T> {
   making.set(key, job);
   return job;
 }
-const clipKey = (s: ReturnType<typeof shotAt>, p: Project) => [{ ...s.clip, id: 0, name: 0, note: 0, transition: 0 }, s.media.path, s.media.createdAt, p.canvas.background];
+const clipKey = (s: ReturnType<typeof shotAt>, p: Project) => [{ ...s.clip, id: 0, name: 0, note: 0, transition: 0 }, s.media.path, s.media.createdAt, p.canvas.background, p.master, p.groups.find((x) => x.id === s.clip.group)];
 
 /** Lonjong yang dihapus; tepinya dilebihkan sedikit karena orang jarang menandai sampai ke bayangannya. */
 function holeMask(erase: readonly ThumbHole[], w: number, h: number): Uint8Array {

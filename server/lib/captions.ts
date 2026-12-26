@@ -139,7 +139,7 @@ export function parseSrt(srt: string): { start: number; end: number; text: strin
     while (i + 1 < lines.length && lines[i + 1]!.trim() && !arrow.test(lines[i + 1]!)) text.push(lines[++i]!);
     // Tanpa baris kosong di antaranya, nomor urut berikutnya ikut terbaca; buang.
     if (i + 1 < lines.length && arrow.test(lines[i + 1]!) && /^\s*\d+\s*$/.test(text.at(-1) ?? '')) text.pop();
-    const clean = text.join(' ').replace(/<[^>]*>|\{\\[^}]*\}/g, '').replace(/&(amp|lt|gt|nbsp);/g, (_, k: 'amp' | 'lt' | 'gt' | 'nbsp') => ({ amp: '&', lt: '<', gt: '>', nbsp: ' ' })[k]).replace(/\s+/g, ' ').trim().slice(0, 500), start = sec(m, 1), end = sec(m, 5);
+    const clean = text.join(' ').slice(0, 5000).replace(/<[^>]*>|\{\\[^}]*\}/g, '').replace(/&(amp|lt|gt|nbsp);/g, (_, k: 'amp' | 'lt' | 'gt' | 'nbsp') => ({ amp: '&', lt: '<', gt: '>', nbsp: ' ' })[k]).replace(/\s+/g, ' ').trim().slice(0, 500), start = sec(m, 1), end = sec(m, 5);
     if (clean && end - start >= 0.05) out.push({ start, end, text: clean });
   }
   if (!out.length) throw new UserError('Tidak ada teks yang bisa dibaca. Pastikan isinya file .srt atau .vtt, dengan baris waktu seperti 00:00:01,000 --> 00:00:03,500.');

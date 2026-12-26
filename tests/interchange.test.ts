@@ -1,6 +1,8 @@
 /** Timeline untuk aplikasi lain: yang ditulis harus terbaca kembali sebagai potongan yang sama. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readTrail } from '../shared/gpx.ts';
+import { parseSrt } from '../server/lib/captions.ts';
 import { fileUrl, foreignOps, fromEdl, fromFcpxml, parseXml, toEdl, toFcpxml, urlPath } from '../shared/interchange.ts';
 import { applyOps, createProject } from '../shared/ops.ts';
 import { AudioItem, Clip, Marker, Overlay, type Media, type Project } from '../shared/project.ts';
@@ -58,4 +60,17 @@ test('timeline aplikasi lain: ruang kosong dirapatkan, rekaman yang tidak ada di
   assert.equal(q.markers[0]!.t, 3);
   assert.throws(() => fromEdl('halo', 30), /tidak ada potongan/);
   assert.throws(() => fromFcpxml('<fcpxml></fcpxml>'), /tidak ada timeline/);
+});
+test('file dari luar yang rusak atau terpotong dibaca cepat, tidak membuat aplikasi berhenti', () => {
+  const many = (s: string) => s.repeat(Math.ceil(300_000 / s.length)), began = performance.now(), tries: (() => unknown)[] = [
+    ...['<!--', '<?', '<![CDATA[', '<!DOCTYPE', '<!DOCTYPE a>', '<a b="', '<a ', '<a>'].map((x) => () => fromFcpxml(`<fcpxml>${many(x)}`)),
+    ...['<trkpt lat="1" lon="2">', '<trkpt a="', '<trkpt ', '<trk>', '<wpt lat="1" lon="2"><name>'].map((x) => () => readTrail(`<gpx>${many(x)}`)),
+    ...['<', '<![CDATA['].map((x) => () => readTrail(`<gpx><trk><name>${many(x)}</name></trk></gpx>`)),
+    ...['<Placemark>', '<name', '<name>'].map((x) => () => readTrail(`<kml>${many(x)}`)),
+    () => parseSrt(`00:00:01,000 --> 00:00:03,500\n${many('<')}`), () => fromEdl(`TITLE:${many(' ')}\n001  AX V C ${many(' ')}`, 30),
+  ];
+  for (const f of tries) try { f(); } catch (e) { assert.ok(!(e instanceof RangeError || e instanceof TypeError), String(e)); }
+  assert.ok(performance.now() - began < 5000, `${Math.round(performance.now() - began)} ms`);
+  const doc = parseXml('<?xml version="1.0"?><!DOCTYPE fcpxml [ <!ENTITY a "b>"> ]><!-- <x> --><r a="1>2"><![CDATA[<b> & c]]> &amp; d<k/></r>');
+  assert.deepEqual([doc.kids[0]!.tag, doc.kids[0]!.attr.a, doc.kids[0]!.text, doc.kids[0]!.kids.length], ['r', '1>2', '<b> & c & d', 1]);
 });

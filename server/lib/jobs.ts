@@ -5,7 +5,7 @@
 import { publish } from './events.ts';
 import { newId } from '../../shared/ops.ts';
 import type { Job } from '../../shared/project.ts';
-import { UserError } from './errors.ts';
+import { plainError, UserError } from './errors.ts';
 
 export interface JobContext { signal: AbortSignal; progress(p: number, message?: string): void }
 type Work = (ctx: JobContext) => Promise<Partial<Job> | void>;
@@ -121,7 +121,7 @@ async function pump(lane: Lane): Promise<void> {
       } else if (signal.aborted) Object.assign(job, { status: 'cancelled', message: 'Dibatalkan' });
       else {
         console.error(`[job ${job.id}]`, e);
-        Object.assign(job, { status: 'error', message: 'Gagal', error: (e as Error).message });
+        Object.assign(job, { status: 'error', message: 'Gagal', error: plainError(e) });
       }
     }
     held.delete(job.id);

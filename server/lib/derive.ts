@@ -49,12 +49,12 @@ export function deriveMedia(m: Media, o: DeriveRequest): Job {
   return enqueue('convert', `${label}: ${m.name}`, { mediaId: m.id }, async (ctx) => {
     const known = knownDerived(m, o);
     if (known) return { result: { mediaId: known.id } };
-    const work = join(DIR.render, `turunan-${Date.now()}`);
+    const work = join(DIR.render, `turunan-${Date.now()}`), out = join(DIR.uploads, `${slug(m.name)}_${o.kind === 'reverse' ? 'mundur' : `halus-x${factor}`}_${derived.start.toFixed(2).replace('.', '-')}_${Date.now().toString(36)}.mp4`);
     mkdirSync(work, { recursive: true });
     try {
       const encode = await master(width, height, fps * factor), files = o.kind === 'reverse' ? await backwards(m, first, count, width, height, encode, work, ctx) : await between(m, first, count, factor, encode, work, o.ai, ctx);
       ctx.progress(0.93, 'Menyambung potongan');
-      const list = join(work, 'daftar.txt'), out = join(DIR.uploads, `${slug(m.name)}_${o.kind === 'reverse' ? 'mundur' : `halus-x${factor}`}_${derived.start.toFixed(2).replace('.', '-')}_${Date.now().toString(36)}.mp4`);
+      const list = join(work, 'daftar.txt');
       writeFileSync(list, files.map((f) => `file '${f.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`).join('\n'));
       const sound = o.sound && m.hasAudio || o.kind === 'smooth' && m.hasAudio;
       // Semua jalur suara ikut, supaya pilihan jalur di klipnya (mis. mikrofon dan suara game) tetap berlaku.
@@ -66,7 +66,7 @@ export function deriveMedia(m: Media, o: DeriveRequest): Job {
       ctx.progress(0.95, 'Menyiapkan preview');
       const made = await importFile(out, { name: `${m.name.replace(/\.[^.]+$/, '')} (${o.kind === 'reverse' ? 'mundur' : 'gerak lambat halus'})`, is360: m.is360, derived, wait: true });
       return { result: { mediaId: made.id } };
-    } finally { rmSync(work, { recursive: true, force: true }); }
+    } finally { rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); rmSync(`${out}.part.mp4`, { force: true }); }
   });
 }
 
@@ -105,12 +105,12 @@ export function readFrames(m: Media, from: number, n: number): { input: string[]
 }
 
 /** Nomor frame (dari `first`) tempat adegan baru mulai. Gambar antara dua adegan tidak boleh dileburkan. */
-export async function cutsIn(m: Media, first: number, count: number): Promise<number[]> {
+export async function cutsIn(m: Media, first: number, count: number, signal?: AbortSignal): Promise<number[]> {
   const fps = exactFps(m.fps), w = 96, h = 54, bytes = w * h, cuts: number[] = [];
   let prev: Buffer | null = null, i = 0;
   const change: number[] = [];
   // Tanpa 'passthrough', awal yang setengah frame lebih cepat membuat frame pertama digandakan dan semua nomor potongan meleset satu.
-  await ffmpegFrames({ args: [...(first ? ['-ss', ((first - 0.5) / fps).toFixed(6)] : []), '-i', mediaFile(m.id, 'proxy.mp4'), '-an', '-frames:v', String(count), '-vf', `scale=${w}:${h}:flags=area,format=gray`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], frameBytes: bytes, onFrame: (b) => {
+  await ffmpegFrames({ signal, args: [...(first ? ['-ss', ((first - 0.5) / fps).toFixed(6)] : []), '-i', mediaFile(m.id, 'proxy.mp4'), '-an', '-frames:v', String(count), '-vf', `scale=${w}:${h}:flags=area,format=gray`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], frameBytes: bytes, onFrame: (b) => {
     if (prev) { let d = 0; for (let k = 0; k < bytes; k++) d += Math.abs(b[k]! - prev[k]!); change[i] = d / bytes; }
     prev = Buffer.from(b); i++;
   } });
@@ -123,21 +123,25 @@ export async function cutsIn(m: Media, first: number, count: number): Promise<nu
 
 /** Tiap gambar asli diikuti `factor - 1` gambar antara. */
 async function between(m: Media, first: number, count: number, factor: number, encode: string[], work: string, ai: boolean, ctx: JobContext): Promise<string[]> {
-  const fps = exactFps(m.fps), [rn, rd] = rational(fps), rate = `${rn * factor}/${rd}`, cuts = await cutsIn(m, first, count), useAi = ai && rifeReady();
+  const fps = exactFps(m.fps), [rn, rd] = rational(fps), rate = `${rn * factor}/${rd}`, cuts = await cutsIn(m, first, count, ctx.signal), useAi = ai && rifeReady();
   // Satu potongan tidak pernah melewati pergantian adegan; potongan lain meminjam satu frame berikutnya supaya sambungannya tetap mulus.
   const long = useAi ? Math.max(12, Math.min(60, Math.floor(1.2e8 / (m.width * m.height)))) : 24, parts: { from: number; n: number; next: boolean }[] = [];
   for (const [i, a] of [0, ...cuts].entries()) { const end = cuts[i] ?? count; for (let f = a; f < end; f += long) { const n = Math.min(long, end - f); parts.push({ from: f, n, next: f + n < end }); } }
   const files = parts.map((_, i) => join(work, `${String(i).padStart(5, '0')}.mp4`)), done = parts.map(() => 0);
   const say = (i: number, f: number) => { done[i] = f; ctx.progress((0.92 * done.reduce((a, b) => a + b, 0)) / count, 'Membuat gambar antara'); };
+  // Satu potongan gagal: yang lain ikut dihentikan, dan semuanya ditunggu berhenti sebelum folder kerjanya dibuang.
+  const halt = new AbortController(), signal = AbortSignal.any([ctx.signal, halt.signal]);
+  let broken: unknown;
   const one = async (i: number) => {
     const p = parts[i]!, { input, filter } = readFrames(m, first + p.from, p.n + (p.next ? 1 : 0));
-    if (useAi) await rifeRun({ input, filter, frames: p.n, next: p.next, factor, rate, encode, file: files[i]!, work: join(work, `ai${i}`), signal: ctx.signal, onProgress: (f) => say(i, f * p.n) });
+    if (useAi) await rifeRun({ input, filter, frames: p.n, next: p.next, factor, rate, encode, file: files[i]!, work: join(work, `ai${i}`), signal, onProgress: (f) => say(i, f * p.n) });
     // Penghitung geraknya tidak mengeluarkan dua gambar terakhir, jadi ujungnya diberi salinan yang kemudian dibuang.
-    else await ffmpeg({ signal: ctx.signal, args: [...input, '-filter_threads', '1', '-vf', `${filter},tpad=stop=3:stop_mode=clone,minterpolate=fps=${rate}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=none,trim=end_frame=${p.n * factor}`, '-r', rate, ...encode, files[i]!], onProgress: (sec) => say(i, (sec * fps)) });
+    else await ffmpeg({ signal, args: [...input, '-filter_threads', '1', '-vf', `${filter},tpad=stop=3:stop_mode=clone,minterpolate=fps=${rate}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=none,trim=end_frame=${p.n * factor}`, '-r', rate, ...encode, files[i]!], onProgress: (sec) => say(i, (sec * fps)) });
     say(i, p.n);
   };
   let next = 0;
   // Penghitung gerak FFmpeg hanya memakai satu inti; model AI sudah memenuhi GPU sendirian.
-  await Promise.all(Array.from({ length: useAi ? 1 : Math.max(1, Math.min(6, availableParallelism() - 4, Math.floor(1.6e7 / (m.width * m.height)) || 1)) }, async () => { while (next < parts.length) await one(next++); }));
+  await Promise.all(Array.from({ length: useAi ? 1 : Math.max(1, Math.min(6, availableParallelism() - 4, Math.floor(1.6e7 / (m.width * m.height)) || 1)) }, async () => { try { while (next < parts.length && !signal.aborted) await one(next++); } catch (e) { broken ??= e; halt.abort(); } }));
+  if (broken || signal.aborted) throw broken ?? new Error('Dibatalkan');
   return files;
 }

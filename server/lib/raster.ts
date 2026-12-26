@@ -1,6 +1,6 @@
 /** Gambar pembantu (teks, gradasi, topeng sudut membulat) yang dibuat dengan Skia. */
 import { createHash } from 'node:crypto';
-import { existsSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas, loadImage, type Image, type SKRSContext2D } from '@napi-rs/canvas';
 import { animCell, animFrame, type Anim } from '../../shared/anim.ts';
@@ -17,10 +17,18 @@ import { DIR, RENDER_VERSION } from './paths.ts';
 
 const dir = () => join(DIR.render, 'img');
 
-async function cached(key: unknown, make: () => Promise<Buffer> | Buffer): Promise<string> {
+const making = new Map<string, Promise<string>>();
+/** Gambar yang diminta beberapa render sekaligus dibuat satu kali: di Windows, file yang sudah dibuka FFmpeg tidak bisa ditimpa lagi. */
+export function makeOnce(file: string, make: () => Promise<void>): Promise<string> {
+  const busy = making.get(file);
+  if (busy || existsSync(file)) return busy ?? Promise.resolve(file);
+  const run = make().then(() => file).finally(() => making.delete(file));
+  making.set(file, run);
+  return run;
+}
+function cached(key: unknown, make: () => Promise<Buffer> | Buffer): Promise<string> {
   const file = join(dir(), `${createHash('sha1').update(JSON.stringify([RENDER_VERSION, key])).digest('hex').slice(0, 20)}.png`);
-  if (!existsSync(file)) { writeFileSync(`${file}.tmp`, await make()); renameSync(`${file}.tmp`, file); }
-  return file;
+  return makeOnce(file, async () => { writeFileSync(`${file}.tmp`, await make()); renameSync(`${file}.tmp`, file); });
 }
 /** Gambar yang dikirim ke GPU sebagai nv12 harus berukuran genap. */
 const even = (v: number) => Math.max(2, Math.ceil(v / 2) * 2);
@@ -126,7 +134,7 @@ function place(ctx: SKRSContext2D, o: ImageOverlay, width: number, height: numbe
 export async function imageSprite(o: ImageOverlay, path: string, w: number, h: number): Promise<Sprite> {
   const img = await loadImage(path);
   const width = even(o.width * w), height = even((o.width * w * img.height) / img.width);
-  const file = await cached(['gambar', path, width, height, o.radius, o.mask, o.flipX, o.flipY], () => {
+  const file = await cached(['gambar', path, statSync(path).mtimeMs, width, height, o.radius, o.mask, o.flipX, o.flipY], () => {
     const c = createCanvas(width, height), ctx = c.getContext('2d');
     place(ctx, o, width, height);
     ctx.drawImage(img, 0, 0, width, height);
@@ -189,7 +197,7 @@ export const gradientImage = (from: string, to: string, angle: number, w: number
   ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
   return c.toBuffer('image/png');
 });
-export const coverImage = (path: string, w: number, h: number) => cached(['latar', path, w, h], async () => {
+export const coverImage = (path: string, w: number, h: number) => cached(['latar', path, statSync(path).mtimeMs, w, h], async () => {
   const img = await loadImage(path), c = createCanvas(w, h), s = Math.max(w / img.width, h / img.height);
   c.getContext('2d').drawImage(img, (w - img.width * s) / 2, (h - img.height * s) / 2, img.width * s, img.height * s);
   return c.toBuffer('image/png');

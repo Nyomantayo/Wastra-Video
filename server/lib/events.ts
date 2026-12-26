@@ -7,8 +7,10 @@ export function subscribe(res: ServerResponse): void {
   clients.add(res);
   res.on('close', () => clients.delete(res));
 }
+/** Tab yang dibekukan browser tidak membaca kiriman, dan semuanya menumpuk di memori sini. Diputus saja: begitu bangun, halamannya menyambung dan membaca ulang semuanya sendiri. */
+const STUCK = 32e6;
+const send = (msg: string) => { for (const c of clients) if (c.writableLength > STUCK) { clients.delete(c); c.destroy(); } else c.write(msg); };
 export function publish(event: string, data: unknown): void {
-  const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const c of clients) c.write(msg);
+  send(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
-setInterval(() => { for (const c of clients) c.write(': ping\n\n'); }, 20000).unref();
+setInterval(() => send(': ping\n\n'), 20000).unref();

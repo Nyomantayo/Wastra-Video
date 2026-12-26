@@ -1,7 +1,7 @@
 /** Server lokal Wastra Video: REST + SSE + MCP + file statis UI. Hanya menerima koneksi dari komputer ini. */
 import './lib/errorwatch.ts';
 import { spawn } from 'node:child_process';
-import { createWriteStream, existsSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { createWriteStream, existsSync, readdirSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { basename, extname, join, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -13,13 +13,13 @@ import { library, importFile, refreshMotion, refreshTech, resumeImports, SUPPORT
 import { convertMedia, FORMATS, freezeFrame, mediaFrame, projectFrame, savePhoto, type Format, type FrameView } from './render.ts';
 import { body, jpeg, json, num, on, oneOf, routes, sendFile, type Handler } from './http.ts';
 import { animSheet } from './lib/anim.ts';
-import { UserError } from './lib/errors.ts';
+import { plainError, UserError } from './lib/errors.ts';
 import { publish, subscribe } from './lib/events.ts';
 import { checkFfmpeg } from './lib/ffmpeg-check.ts';
 import { gpu } from './lib/gpu.ts';
 import { cancelJob, listJobs, working } from './lib/jobs.ts';
 import { mediaFile } from './lib/mediadata.ts';
-import { DIR, DISK_RESERVE, freeBytes, RENDER_LEFTOVER, ROOT, VERSION, WORKSPACE, workspaceReady } from './lib/paths.ts';
+import { DIR, DISK_RESERVE, freeBytes, RENDER_HELPER, RENDER_LEFTOVER, ROOT, VERSION, WORKSPACE, workspaceReady } from './lib/paths.ts';
 import { countWrites, guardStorage } from './lib/storage.ts';
 import * as store from './lib/store.ts';
 
@@ -28,19 +28,24 @@ const PORT = Number(process.env.PORT || 3600), HOST = '127.0.0.1', BASE = `http:
 const PORT_TAKEN = 98;
 const evenNum = (v: number) => Math.round(v / 2) * 2;
 
+/** Nama yang sedang diisi unggahan lain. Filenya baru ada sesudah selesai, jadi dua unggahan bernama sama bisa memilih nama yang sama. */
+const receiving = new Set<string>();
 async function saveUpload(req: IncomingMessage, name: string): Promise<string> {
   const clean = basename(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(-120), ext = extname(clean).toLowerCase();
   if (!SUPPORTED.includes(ext)) throw new UserError(`Format ${ext || '(tanpa ekstensi)'} belum didukung. Yang bisa: ${SUPPORTED.join(' ')}`);
   const len = Number(req.headers['content-length'] ?? 0);
   if (freeBytes() - len < DISK_RESERVE) throw new UserError('Ruang disk tidak cukup untuk mengunggah file ini. Untuk file di komputer ini, buka lewat “Tambah media” agar tidak disalin, atau pindahkan tempat penyimpanan ke drive lain.', 507);
   let file = join(DIR.uploads, clean);
-  for (let i = 2; existsSync(file); i++) file = join(DIR.uploads, `${clean.slice(0, -ext.length)} (${i})${ext}`);
+  for (let i = 2; existsSync(file) || receiving.has(file); i++) file = join(DIR.uploads, `${clean.slice(0, -ext.length)} (${i})${ext}`);
   const part = `${file}.part`;
-  try { await pipeline(req, createWriteStream(part)); } catch (e) {
+  receiving.add(file);
+  try {
+    await pipeline(req, createWriteStream(part));
+    renameSync(part, file);
+  } catch (e) {
     if (existsSync(part)) unlinkSync(part); // unggahan batal: sisa potongan buatan kita sendiri
     throw e;
-  }
-  renameSync(part, file);
+  } finally { receiving.delete(file); }
   return file;
 }
 
@@ -49,14 +54,16 @@ async function saveUpload(req: IncomingMessage, name: string): Promise<string> {
 on('GET', '/api/hello', () => ({ app: 'wastra-video', version: VERSION, pid: process.pid }));
 on('GET', '/api/health', async () => ({
   ok: true, version: VERSION, gpu: await gpu(), ffmpeg: (await checkFfmpeg()).state, disk: { freeBytes: workspaceReady() ? freeBytes() : 0 },
-  cacheBytes: !workspaceReady() ? 0 : readdirSync(DIR.render).reduce((s, f) => s + (statSync(join(DIR.render, f), { throwIfNoEntry: false })?.size ?? 0), 0), mcpUrl: `${BASE}/mcp`,
+  cacheBytes: !workspaceReady() ? 0 : [DIR.render, join(DIR.render, 'img')].filter((d) => existsSync(d)).flatMap((d) => readdirSync(d).map((f) => statSync(join(d, f), { throwIfNoEntry: false })?.size ?? 0)).reduce((s, n) => s + n, 0), mcpUrl: `${BASE}/mcp`,
 }));
 on('GET', '/api/events', ({ res }) => subscribe(res));
 /** Hanya menghapus potongan render sementara buatan aplikasi, dan hanya bila pengguna menekan tombolnya. */
 on('POST', '/api/cache/clear', () => {
   if (working()) throw new UserError('Masih ada pekerjaan di antrean. Tunggu selesai, atau batalkan dulu.', 409);
   let freed = 0;
-  for (const f of readdirSync(DIR.render)) if (RENDER_LEFTOVER.test(f)) { const x = join(DIR.render, f); freed += statSync(x).size; unlinkSync(x); }
+  const sizeOf = (x: string): number => { const s = statSync(x); return s.isDirectory() ? readdirSync(x).reduce((n, f) => n + sizeOf(join(x, f)), 0) : s.size; };
+  // Satu file yang masih dibaca (mis. contoh perkiraan yang belum selesai) tidak boleh menggagalkan sisanya.
+  for (const [d, name] of [[DIR.render, RENDER_LEFTOVER], [join(DIR.render, 'img'), RENDER_HELPER]] as const) for (const f of existsSync(d) ? readdirSync(d) : []) if (name.test(f)) try { const x = join(d, f), size = sizeOf(x); rmSync(x, { recursive: true }); freed += size; } catch (e) { console.warn(`${f} belum bisa dihapus:`, (e as Error).message); }
   return { freed };
 });
 
@@ -192,9 +199,10 @@ const server = createServer(async (req, res) => {
     if (extname(path)) throw new UserError('File tidak ditemukan', 404);
     sendFile(req, res, join(DIR.web, 'index.html'));
   } catch (e) {
+    if (e instanceof URIError) e = new UserError('Alamatnya tidak bisa dibaca');
     const known = e instanceof UserError || (e as { status?: number }).status;
     if (!known) console.error(req.method, req.url, e);
-    if (!res.headersSent) json(res, { error: (e as Error).message, ...(e instanceof UserError && e.extra ? { extra: e.extra } : {}) }, (e as { status?: number }).status ?? 500);
+    if (!res.headersSent) json(res, { error: plainError(e), ...(e instanceof UserError && e.extra ? { extra: e.extra } : {}) }, (e as { status?: number }).status ?? 500);
     else res.destroy();
   }
 });

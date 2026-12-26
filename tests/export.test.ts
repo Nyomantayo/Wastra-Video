@@ -1,18 +1,18 @@
 /** Jenis hasil ekspor, batas ukuran file, ekspor per bagian, pemeriksaan hasil, dan antreannya. Memakai folder sementara sendiri. */
 import assert from 'node:assert/strict';
-import { mkdtempSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { before, test } from 'node:test';
 import type { Job, Project } from '../shared/project.ts';
 
 process.env.EDITOR_WORKSPACE = mkdtempSync(join(tmpdir(), 'wastra-ekspor-'));
-const { makeFolders } = await import('../server/lib/paths.ts');
+const { DIR, makeFolders } = await import('../server/lib/paths.ts');
 makeFolders();
 const { budget, ExportOptions, partsOf, sized } = await import('../shared/deliver.ts'), { createProject, newId } = await import('../shared/ops.ts'), { Clip, Marker } = await import('../shared/project.ts');
 const { exportProject, preview, inspectResult } = await import('../server/export.ts'), { cancelJob, enqueue, getJob, orderQueue, pauseQueue, queueState } = await import('../server/lib/jobs.ts');
 const { ffmpeg, probe } = await import('../server/lib/ffmpeg.ts'), { gpu } = await import('../server/lib/gpu.ts'), { codecs } = await import('../server/lib/codecs.ts');
-const { importFile } = await import('../server/media.ts'), store = await import('../server/lib/store.ts');
+const { convertMedia, freezeFrame, savePhoto } = await import('../server/render.ts'), { importFile } = await import('../server/media.ts'), store = await import('../server/lib/store.ts');
 const { opencl } = await gpu(), skip = !opencl && 'GPU dengan OpenCL tidak ada', has = await codecs();
 
 const settle = async (j: Job): Promise<Job> => { while (['queued', 'running'].includes(getJob(j.id).status)) await new Promise((r) => setTimeout(r, 25)); return getJob(j.id); };
@@ -104,4 +104,38 @@ test('hasil yang hitam atau tanpa suara diberi tahu', { skip }, async () => {
   const j = await run(id, {}), project = store.getProject(id).project;
   const short = await inspectResult(j.output!.path, { frames: 200, fps: 30, project, lufs: -14 });
   assert.match(short.find((c) => !c.ok)!.text, /Panjang hasilnya 5,5 detik, padahal/);
+});
+/** Isi folder hasil, tanpa yang sudah ada sebelumnya. */
+const fresh = () => { const old = new Set(readdirSync(DIR.exports)); return () => readdirSync(DIR.exports).filter((f) => !old.has(f)); };
+const until = async (ok: () => boolean) => { for (let i = 0; i < 4000 && !ok(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(ok()); };
+test('ekspor yang dibatalkan tidak meninggalkan file setengah jadi', { skip }, async () => {
+  const made = fresh(), j = await exportProject(id, ExportOptions.parse({ targetBytes: 900_000 }));
+  await until(() => made().some((f) => f.includes('.part.')));
+  cancelJob(j.id);
+  assert.equal((await settle(j)).status, 'cancelled');
+  assert.deepEqual(made(), []);
+  const c = convertMedia(store.getProject(id).project.clips[0]!.mediaId, 'mp4-flat-1080', 'off');
+  await until(() => made().some((f) => f.includes('.part.')));
+  cancelJob(c.id);
+  assert.equal((await settle(c)).status, 'cancelled');
+  assert.deepEqual(made(), []);
+});
+test('antrean yang dijeda di tengah ekspor per klip tidak menggandakan bagian yang sudah jadi', { skip }, async () => {
+  const made = fresh(), j = await exportProject(id, ExportOptions.parse({ split: 'clips', targetBytes: undefined, size: 240 }));
+  await until(() => made().some((f) => !f.includes('.part.')));
+  pauseQueue(true);
+  await until(() => getJob(j.id).status !== 'running');
+  await new Promise((r) => setTimeout(r, 1100)); // nama file memuat detiknya
+  pauseQueue(false);
+  const done = await settle(j);
+  assert.equal(done.status, 'done', done.error);
+  assert.deepEqual(made().sort(), done.outputs!.map((o) => o.file).sort());
+});
+test('foto dan konversi yang selesai pada detik yang sama tidak saling menimpa', { skip }, async () => {
+  const m = store.getProject(id).project.clips[0]!.mediaId, view = (t: number) => ({ t, yaw: 0, pitch: 0, roll: 0, fov: 90, lens: 0, stab: 'off' as const, w: 640, h: 360, equirect: false });
+  const photos = await Promise.all([0.5, 1.5, 2.5].map((t) => savePhoto(m, view(t)))), frozen = await Promise.all([1, 1].map((t) => freezeFrame(m, t, 'off')));
+  assert.equal(new Set(photos.map((p) => p.file)).size, 3);
+  assert.equal(new Set(frozen).size, 2);
+  const two = await Promise.all([convertMedia(m, 'mp4-flat-1080', 'off'), convertMedia(m, 'mp4-flat-1080', 'off')].map(settle));
+  assert.equal(new Set(two.map((j) => j.output!.file)).size, 2);
 });

@@ -217,6 +217,8 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
   };
   const members = (group: string) => { const list = groupOf(p.overlays, group); if (!list.length) throw new OpError(`Grup "${group}" tidak ditemukan`); return list; };
   const mapGroup = (group: string, fn: (o: Overlay) => Overlay) => { members(group); p.overlays = p.overlays.map((o) => (o.group === group ? checkOverlay(Overlay.parse(fn(o))) : o)); };
+  /** Id dari pemanggil harus baru: dua isi ber-id sama tidak bisa lagi diubah atau dihapus satu per satu. */
+  const taken = (list: readonly { id: string }[], id: string | undefined) => { if (id && list.some((x) => x.id === id)) throw new OpError(`Id "${id}" sudah dipakai di proyek ini. Kosongkan id-nya supaya dibuatkan yang baru.`); return id; };
   const byTime = <T extends { start: number }>(list: T[]) => list.sort((a, b) => a.start - b.start);
   const open = (track: TrackId | null) => { if (track && p.tracks[track]?.locked) throw new OpError(`Trek ${TRACK_LABEL[track]} terkunci. Buka gemboknya di kepala trek itu dulu, lalu ulangi.`); };
   /** Proyek awal sebagai acuan geseran. Klip yang rekamannya diganti dianggap sudah memakai rekaman baru sejak awal, karena waktu sumbernya tidak lagi sepadan. */
@@ -244,7 +246,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         }
         break;
       case 'group.add': {
-        const g = { ...o.group, id: o.group.id ?? newId('grp') } as ClipGroup;
+        const g = { ...o.group, id: taken(p.groups, o.group.id) ?? newId('grp') } as ClipGroup;
         if (p.groups.length >= 20) throw new OpError('Paling banyak 20 grup warna. Hapus dulu yang tidak dipakai.');
         p.groups.push(g);
         for (const id of o.clipIds ?? []) find(p.clips, id, 'Klip').group = g.id;
@@ -262,7 +264,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         break;
       case 'route.add':
         if (p.routes.length >= 10) throw new OpError('Paling banyak 10 rute. Hapus dulu yang tidak dipakai.');
-        p.routes = [...p.routes, { ...o.route, id: o.route.id ?? newId('rute') } as Route];
+        p.routes = [...p.routes, { ...o.route, id: taken(p.routes, o.route.id) ?? newId('rute') } as Route];
         break;
       case 'route.update': {
         const old = find(p.routes, o.id, 'Rute'), next = Route.parse({ ...old, ...o.patch });
@@ -275,7 +277,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         p.overlays = p.overlays.filter((x) => !((x.type === 'text' || x.type === 'shape') && x.route?.id === o.id));
         break;
       case 'clip.add': {
-        const c = { ...o.clip, id: o.clip.id ?? newId('clip') } as Clip;
+        const c = { ...o.clip, id: taken(p.clips, o.clip.id) ?? newId('clip') } as Clip;
         checkClip(c);
         p.clips.splice(o.index ?? p.clips.length, 0, c);
         break;
@@ -312,7 +314,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         if (!placed) throw new OpError(`Klip dengan id "${o.id}" tidak ditemukan`);
         const src = toSourceTime(placed, o.at), c = placed.clip;
         if (src - c.in < 0.05 || c.out - src < 0.05) throw new OpError(`Titik potong ${o.at} harus di dalam klip (${placed.start.toFixed(2)}-${placed.end.toFixed(2)} dtk timeline)`);
-        const right: Clip = { ...structuredClone(c), id: o.newId ?? newId('clip'), in: src, transition: { type: 'none', duration: 0.6 }, audioCut: 0 };
+        const right: Clip = { ...structuredClone(c), id: taken(p.clips, o.newId) ?? newId('clip'), in: src, transition: { type: 'none', duration: 0.6 }, audioCut: 0 };
         for (const a of p.audio.filter((x) => x.clipId === c.id && x.mediaId === c.mediaId)) {
           // Sisa yang terlalu pendek untuk jadi suara sendiri tidak dibelah. Diukur di timeline: rekaman yang dipercepat jauh lebih pendek di sana.
           const len = clipDuration({ in: a.in, out: src, speed: a.speed, speedCurve: a.speedCurve });
@@ -338,7 +340,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
       }
       case 'clip.duplicate': {
         const c = find(p.clips, o.id, 'Klip');
-        const id = o.newId ?? newId('clip'), was = layoutClips(p.clips).find((x) => x.clip === c)!, heard = p.audio.filter((a) => a.clipId === c.id);
+        const id = taken(p.clips, o.newId) ?? newId('clip'), was = layoutClips(p.clips).find((x) => x.clip === c)!, heard = p.audio.filter((a) => a.clipId === c.id);
         p.clips.splice(p.clips.indexOf(c) + 1, 0, { ...structuredClone(c), id });
         const now = layoutClips(p.clips).find((x) => x.clip.id === id)!;
         for (const a of heard) p.audio.push({ ...structuredClone(a), id: newId('aud'), clipId: id, start: Math.max(0, a.start + now.start - was.start) });
@@ -356,7 +358,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         if (end - start < 0.05) throw new OpError('Suara klip ini terlalu pendek untuk dipisahkan');
         for (const k of [i, i + 1]) { const j = joints[k], x = layout[k]; if (j && x && x.clip.audioCut) x.clip.audioCut = Math.min(Math.max(x.clip.audioCut, j.min - x.start), j.max - x.start); }
         p.audio.push(AudioItem.parse({
-          id: o.newId ?? newId('aud'), kind: 'clip', mediaId: c.mediaId, clipId: c.id, start, in: Math.max(0, toSourceTime(at, start)), duration: end - start,
+          id: taken(p.audio, o.newId) ?? newId('aud'), kind: 'clip', mediaId: c.mediaId, clipId: c.id, start, in: Math.max(0, toSourceTime(at, start)), duration: end - start,
           speed: c.speed, speedCurve: c.speedCurve, volume: c.volume, volumeKeys: c.volumeKeys, enhance: c.audioEnhance, audioFx: c.audioFx, audioMix: c.audioMix,
           fadeIn: at.transition, fadeOut: layout[i + 1]?.transition ?? 0,
         }));
@@ -431,7 +433,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         break;
       }
       case 'overlay.add':
-        p.overlays.push(checkOverlay({ ...o.overlay, id: o.overlay.id ?? newId('ovl') } as Overlay));
+        p.overlays.push(checkOverlay({ ...o.overlay, id: taken(p.overlays, o.overlay.id) ?? newId('ovl') } as Overlay));
         break;
       case 'overlay.update': {
         const i = p.overlays.indexOf(find(p.overlays, o.id, 'Overlay')), cur = p.overlays[i]!;
@@ -489,7 +491,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
       case 'audio.add': {
         const m = media(o.item.mediaId);
         if (!m) throw new OpError(`Media "${o.item.mediaId}" tidak ada`);
-        p.audio.push({ ...o.item, volumeKeys: cleanVolume(o.item.volumeKeys), id: o.item.id ?? newId('aud') } as AudioItem);
+        p.audio.push({ ...o.item, volumeKeys: cleanVolume(o.item.volumeKeys), id: taken(p.audio, o.item.id) ?? newId('aud') } as AudioItem);
         break;
       }
       case 'audio.update': {
@@ -509,7 +511,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         p.captions.items = byTime(o.items.map((c) => caption({ ...c, id: c.id ?? newId('cap') })));
         break;
       case 'caption.add':
-        byTime((p.captions.items.push(caption({ ...o.item, id: o.item.id ?? newId('cap') })), p.captions.items));
+        byTime((p.captions.items.push(caption({ ...o.item, id: taken(p.captions.items, o.item.id) ?? newId('cap') })), p.captions.items));
         break;
       case 'caption.update': {
         const c = find(p.captions.items, o.id, 'Teks');
@@ -525,7 +527,7 @@ export function applyOps(project: Project, input: readonly OpInput[], media: Med
         p.captions.items = p.captions.items.filter((x) => x.id !== o.id);
         break;
       case 'marker.add':
-        p.markers = [...p.markers, { ...o.marker, id: o.marker.id ?? newId('mrk') }].sort((a, b) => a.t - b.t);
+        p.markers = [...p.markers, { ...o.marker, id: taken(p.markers, o.marker.id) ?? newId('mrk') }].sort((a, b) => a.t - b.t);
         break;
       case 'marker.update': {
         const m = find(p.markers, o.id, 'Penanda');

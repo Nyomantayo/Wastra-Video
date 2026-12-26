@@ -1,6 +1,6 @@
 /** Riwayat proyek: kapan disimpan, bagaimana menjarang, dan mengembalikannya. Memakai folder sementara sendiri. */
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -58,4 +58,16 @@ test('versi bernama dikembalikan sebagai salinan, atau menggantikan isi sekarang
   v.dropVersion(id, `../${other}/${kept.id}`);
   assert.equal(v.readVersion(other, kept.id).clips.length, 1, 'nama yang tidak ada di daftar tidak menghapus file lain');
   assert.deepEqual(v.listVersions('../media'), [], 'id yang bukan proyek tidak membaca folder lain');
+});
+test('daftar versi yang rusak dibangun lagi dari filenya, bukan dianggap kosong', () => {
+  const id = store.addProject('Rusak').project.id;
+  store.editProject(id, [{ op: 'overlay.add', overlay: { id: 't', type: 'text', text: 'halo', start: 0, duration: 2 } }]);
+  const named = v.saveVersion(store.getProject(id).project, 'named', 'Sebelum dikirim'), list = join(DIR.versions, id, 'daftar.json');
+  // Listrik padam saat menulis: isinya tinggal nol.
+  writeFileSync(list, Buffer.alloc(200));
+  v.saveVersion(store.getProject(id).project, 'auto');
+  const back = v.listVersions(id).map((x) => x.id);
+  assert.ok(back.includes(named.id), 'versi bernama hilang dari daftar');
+  assert.deepEqual([back.length, new Set(back).size], [2, 2], 'tiap versi tercatat sekali');
+  assert.equal(v.readVersion(id, named.id).overlays.length, 1);
 });

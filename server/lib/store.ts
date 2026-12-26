@@ -11,10 +11,13 @@ import { UserError } from './errors.ts';
 import { publish } from './events.ts';
 import { DIR, WORKSPACE, workspaceReady } from './paths.ts';
 
-/** Tulis lewat file sementara lalu rename, supaya listrik mati di tengah jalan tidak merusak proyek. */
+/** Tulis lewat file sementara lalu rename, supaya listrik mati di tengah jalan tidak merusak proyek. Tanpa `flush`, nama barunya bisa tercatat di disk lebih dulu daripada isinya, dan yang tersisa hanya deretan nol. */
 export function writeJson(file: string, data: unknown): void {
-  writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 1));
-  renameSync(`${file}.tmp`, file);
+  writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 1), { flush: true });
+  // Antivirus, pencadangan, dan pengindeks Windows membuka file sebentar setelah berubah; selama itu file tidak bisa diganti.
+  for (const until = Date.now() + 1500; ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30)) {
+    try { return renameSync(`${file}.tmp`, file); } catch (e) { if (Date.now() > until || !['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e; }
+  }
 }
 
 // ---------- media ----------
@@ -77,9 +80,24 @@ export function readProject(raw: unknown): { project: Project; lost: string[] } 
     for (const [list, gone] of drop) for (const i of [...gone].sort((a, b) => b - a)) list.splice(i, 1);
   }
 }
+/** Daftar rekaman. Setiap kali terbaca utuh dibuat cadangannya, karena tanpa daftar ini aplikasi tidak bisa dibuka walaupun semua proyeknya baik-baik saja. */
+function readMediaList(): Media[] {
+  const file = join(WORKSPACE, 'media.json'), spare = `${file}.cadangan`;
+  if (!existsSync(file)) return [];
+  const parse = (text: string): Media[] | null => { try { const list = JSON.parse(text) as Media[]; return Array.isArray(list) ? list : null; } catch { return null; } };
+  const list = parse(readFileSync(file, 'utf8')), saved = list ? null : existsSync(spare) ? parse(readFileSync(spare, 'utf8')) : null;
+  if (!list && !saved) throw new UserError(`Daftar rekaman ${file} rusak dan belum ada cadangannya. Proyek dan rekamanmu tidak diubah. Kembalikan file itu dari cadangan komputermu, lalu buka lagi aplikasinya.`, 500);
+  if (list) try { copyFileSync(file, spare); } catch (e) { console.error('Cadangan daftar rekaman tidak bisa dibuat:', (e as Error).message); }
+  else {
+    copyFileSync(file, `${file}.rusak`);
+    copyFileSync(spare, file);
+    console.error(`Daftar rekaman rusak, jadi dipakai cadangannya dari saat aplikasi terakhir dibuka. Yang rusak disimpan di ${file}.rusak`);
+  }
+  return (list ?? saved)!;
+}
 /** Baca semua data dari tempat penyimpanan yang sedang dipakai. */
 export function loadStore(): void {
-  const file = join(WORKSPACE, 'media.json'), list = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Media[]) : [];
+  const list = readMediaList();
   media.clear();
   projects.clear();
   for (const { missing: _gone, ...m } of list) media.set(m.id, { ...m, path: resolve(WORKSPACE, m.path) });
@@ -114,10 +132,12 @@ export const findProject = (id: string) => projects.get(id)?.project;
 
 /** Dipanggil setiap proyek berubah, mis. untuk menyiapkan data yang dibutuhkan pengaturan barunya. `before` = isinya tepat sebelum perubahan ini. */
 export const onProjectChange: ((p: Project, before: Project) => void)[] = [];
-function commit(e: Entry, next: Project, origin?: string): ProjectView {
-  const before = e.project;
-  e.project = { ...next, rev: before.rev + 1, updatedAt: new Date().toISOString() };
-  writeJson(join(DIR.projects, `${e.project.id}.json`), e.project);
+function commit(e: Entry, next: Project, origin?: string, history: Omit<Entry, 'project'> = e): ProjectView {
+  const before = e.project, project: Project = { ...next, rev: before.rev + 1, updatedAt: new Date().toISOString() };
+  // Ditulis dulu: bila gagal (disk penuh, file terkunci), isi di memori dan riwayat undo tetap sama dengan yang tersimpan.
+  writeJson(join(DIR.projects, `${project.id}.json`), project);
+  Object.assign(e, { project, undo: history.undo, redo: history.redo });
+  projects.set(project.id, e);
   const v = view(e);
   publish('project', { ...v, origin: origin ?? null });
   publish('projects', projectSummaries());
@@ -128,25 +148,21 @@ export function addProject(name: string, preset?: string): ProjectView {
   if (preset && !(preset in CANVAS_PRESETS)) throw new UserError(`preset tidak dikenal. Pilihan: ${Object.keys(CANVAS_PRESETS).join(', ')}`);
   const size = CANVAS_PRESETS[(preset ?? 'landscape-1080') as CanvasPreset];
   const e: Entry = { project: createProject(name, { width: size.width, height: size.height }), undo: [], redo: [] };
-  projects.set(e.project.id, e);
   return commit(e, e.project);
 }
 /** Tambahkan isi proyek yang sudah jadi sebagai proyek baru dengan id sendiri. */
 export function insertProject(src: Project, name: string): ProjectView {
   const e: Entry = { project: { ...structuredClone(src), id: newId('prj'), name: name.slice(0, 200), rev: 0, createdAt: new Date().toISOString() }, undo: [], redo: [] };
-  projects.set(e.project.id, e);
   return commit(e, e.project);
 }
 export const duplicateProject = (id: string): ProjectView => { const src = entry(id).project; return insertProject(src, `${src.name} (salinan)`); };
 /** Memasukkan proyek utuh dari luar daftar (mis. contoh buatan pemakai) sebagai proyek baru. */
 export const adoptProject = (p: Project): ProjectView => insertProject(p, p.name);
+const stepped = (e: Entry): Omit<Entry, 'project'> => ({ undo: [...e.undo, e.project].slice(-UNDO_LIMIT), redo: [] });
 /** Ganti seluruh isi proyek dengan isi lain, sebagai satu langkah yang bisa diurungkan. */
 export function replaceProject(id: string, content: Project, origin?: string): ProjectView {
   const e = entry(id), { name, createdAt } = e.project;
-  e.undo.push(e.project);
-  if (e.undo.length > UNDO_LIMIT) e.undo.shift();
-  e.redo = [];
-  return commit(e, { ...structuredClone(content), id, name, createdAt }, origin);
+  return commit(e, { ...structuredClone(content), id, name, createdAt }, origin, stepped(e));
 }
 export function editProject(id: string, ops: OpInput[], origin?: string): ProjectView {
   const e = entry(id);
@@ -162,17 +178,12 @@ export function editProject(id: string, ops: OpInput[], origin?: string): Projec
   // Yang tersimpan harus selalu bisa dibuka lagi.
   const sound = Project.safeParse(next);
   if (!sound.success) throw new UserError(`Perubahan ini dibatalkan karena hasilnya tidak bisa disimpan (${sound.error.issues[0]!.path.join('.')}: ${sound.error.issues[0]!.message}).`);
-  e.undo.push(e.project);
-  if (e.undo.length > UNDO_LIMIT) e.undo.shift();
-  e.redo = [];
-  return commit(e, next, origin);
+  return commit(e, next, origin, stepped(e));
 }
 export function stepHistory(id: string, dir: 'undo' | 'redo', origin?: string): ProjectView {
-  const e = entry(id), from = e[dir], to = e[dir === 'undo' ? 'redo' : 'undo'];
-  const target = from.pop();
-  if (!target) throw new UserError(dir === 'undo' ? 'Tidak ada yang bisa di-undo' : 'Tidak ada yang bisa di-redo', 409);
-  to.push(e.project);
-  return commit(e, target, origin);
+  const e = entry(id), back = dir === 'undo', target = e[dir].at(-1);
+  if (!target) throw new UserError(back ? 'Tidak ada yang bisa di-undo' : 'Tidak ada yang bisa di-redo', 409);
+  return commit(e, target, origin, back ? { undo: e.undo.slice(0, -1), redo: [...e.redo, e.project] } : { undo: [...e.undo, e.project], redo: e.redo.slice(0, -1) });
 }
 export function trashProject(id: string): void {
   entry(id);

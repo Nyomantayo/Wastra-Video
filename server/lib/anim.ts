@@ -9,6 +9,7 @@ import { UserError } from './errors.ts';
 import { ffmpeg, probeFrames } from './ffmpeg.ts';
 import { mediaFile } from './mediadata.ts';
 import { DIR } from './paths.ts';
+import { makeOnce } from './raster.ts';
 
 export type AnimKind = 'gif' | 'apng' | 'webp';
 /** Lebih dari ini hampir pasti potongan video: gambarnya dijarangkan, lamanya tetap. */
@@ -115,10 +116,9 @@ async function poster(id: string, a: Anim): Promise<Buffer> {
 }
 
 /** Lembar yang warnanya sudah diubah, dengan filter yang sama seperti gambar tempelan diam. */
-export async function tintedSheet(file: string, table: string): Promise<string> {
+export function tintedSheet(file: string, table: string): Promise<string> {
   const to = join(DIR.render, 'img', `${createHash('sha1').update(`${file} ${statSync(file).mtimeMs} ${table}`).digest('hex').slice(0, 20)}.png`), part = to.replace('.png', '.part.png');
-  if (!existsSync(to)) { await ffmpeg({ args: ['-i', file, '-frames:v', '1', '-vf', `format=gbrapf32le,lut3d=file=${table}:interp=trilinear,format=rgba`, '-update', '1', part] }); renameSync(part, to); }
-  return to;
+  return makeOnce(to, async () => { await ffmpeg({ args: ['-i', file, '-frames:v', '1', '-vf', `format=gbrapf32le,lut3d=file=${table}:interp=trilinear,format=rgba`, '-update', '1', part] }); renameSync(part, to); });
 }
 /** Lembar yang sedang dipakai ditahan sebentar: satu lembar besar perlu puluhan milidetik untuk dibuka. */
 const open = new Map<string, Promise<Image>>();

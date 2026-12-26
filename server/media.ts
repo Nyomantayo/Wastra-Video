@@ -6,7 +6,7 @@ import { Worker } from 'node:worker_threads';
 import { MOTION_FILE, MOTION_STRIDE } from '../shared/camera.ts';
 import { Clip, type Derived, type Media, type MediaKind } from '../shared/project.ts';
 import type { SeamTrack } from './lib/calibrate.ts';
-import { UserError } from './lib/errors.ts';
+import { plainError, UserError } from './lib/errors.ts';
 import { ffmpeg, packetTimes, probe } from './lib/ffmpeg.ts';
 import { gpu, proxyArgs } from './lib/gpu.ts';
 import { exactFps, Graph } from './lib/graph.ts';
@@ -67,11 +67,12 @@ export async function identify(path: string, name: string, extra: Partial<Media>
   const old = findMedia(id);
   if (old && old.status !== 'error' && !force) return { media: old, prepare: async () => {} };
 
+  // Jenisnya dari nama file, bukan dari nama medianya: pemakai boleh mengganti nama itu menjadi apa saja.
   // GIF, APNG, dan WebP bergerak dikenali dari isinya. FFmpeg 8 tidak bisa membuka WebP bergerak, jadi ukurannya dibaca sendiri.
-  const moves = IMAGE.includes(extname(name).toLowerCase()) ? animKind(path) : null, size = moves && (await animInfo(path, moves));
+  const ext = extname(path).toLowerCase(), moves = IMAGE.includes(ext) ? animKind(path) : null, size = moves && (await animInfo(path, moves));
   const info = size ? { format: {}, streams: [{ codec_type: 'video', codec_name: moves, width: size.width, height: size.height, pix_fmt: 'rgba' }] } : await probe(path), all = info.streams as any[];
   const videos = all.filter((s) => s.codec_type === 'video' && !s.disposition?.attached_pic), audio = all.find((s) => s.codec_type === 'audio');
-  const v = videos[0], ext = extname(name).toLowerCase();
+  const v = videos[0];
   const still = v && (IMAGE.includes(ext) || (['mjpeg', 'png', 'webp', 'bmp'].includes(v.codec_name) && !(Number(info.format.duration) > 0.1)));
   if (!v && !audio) throw new UserError('File ini tidak berisi video, gambar, atau suara yang dikenali.');
 
@@ -105,6 +106,8 @@ export async function identify(path: string, name: string, extra: Partial<Media>
     id, name, kind, is360: kind === 'insv' || kind === 'equirect' || (kind === 'image' && width >= 3000 && width === height * 2), path, size: st.size,
     duration: fps ? frames / fps : kind === 'image' ? 0 : seconds, width, height, fps, frames,
     hasAudio: !!audio && kind !== 'image', hasMotion: false, camera: '', createdAt: new Date().toISOString(), status: 'processing', progress: 0, ...(old?.derived && { derived: old.derived, is360: old.is360 }),
+    // Frame 360 yang dibekukan bisa lebih kecil daripada yang dikenali sendiri sebagai panorama.
+    ...(old?.is360 && kind === 'image' && { is360: true }),
     ...(old?.folder && { folder: old.folder }), ...(old?.favorite && { favorite: true }), ...(old?.mark && { mark: old.mark }), ...extra,
   };
   const at = media.derived ? undefined : recordedAt(info);
@@ -146,7 +149,10 @@ async function prepare(m: Media, v: any, info: any, moves: AnimKind | null = nul
   mkdirSync(mediaDir(m.id), { recursive: true });
   if (freeBytes() < DISK_RESERVE) throw new UserError('Sisa disk kurang dari 5 GB. Kosongkan ruang dulu sebelum menambah media.', 507);
   let last = 0;
+  const gone = new AbortController(), { signal } = gone;
   const report = (p: number, force = false) => {
+    // Medianya dihapus selagi disiapkan: berhenti, supaya tidak muncul lagi dan yang antre di belakangnya tidak menunggu.
+    if (findMedia(m.id) !== m) return gone.abort();
     m.progress = Math.max(m.progress, Math.min(0.99, p));
     if (force || Date.now() - last > 250) { last = Date.now(); saveMedia(m, false); }
   };
@@ -206,11 +212,11 @@ async function prepare(m: Media, v: any, info: any, moves: AnimKind | null = nul
       const out = await g.clip({ canvas: { width: 2880, height: 1440, fps: 30, background: { type: 'color', color: '#000000' } } }, clip, { ...m, log: undefined }, 0, { mode: '360' }); // log diubah saat ditampilkan, jadi pilihannya bisa diganti tanpa membuat ulang proxy
       const a = m.hasAudio ? g.input('-i', file('audio.m4a')) : -1;
       const { args, input } = g.build(out, [...h264, ...(a >= 0 ? ['-map', `${a}:a`] : []), ...tail]);
-      await ffmpeg({ args, input, cwd: ROOT, onProgress });
+      await ffmpeg({ args, input, signal, cwd: ROOT, onProgress });
     } else {
       const step = (f?: string) => (f ? `${f},` : '');
       await ffmpeg({
-        args: [...hw, '-i', m.path, ...(m.hasAudio ? ['-i', file('audio.m4a')] : []), '-map', '0:v:0', ...(m.hasAudio ? ['-map', '1:a'] : []),
+        signal, args: [...hw, '-i', m.path, ...(m.hasAudio ? ['-i', file('audio.m4a')] : []), '-map', '0:v:0', ...(m.hasAudio ? ['-map', '1:a'] : []),
           '-vf', `${step(tech.deinterlace)}fps=${exactFps(m.fps)}:start_time=0,${step(tech.shape)}${step(tech.colorFix)}scale='if(gte(iw,ih),min(1280,iw),-2)':'if(gte(iw,ih),-2,min(1280,ih))':out_range=tv,format=yuv420p`, ...h264, ...tail],
         onProgress,
       });
@@ -253,11 +259,12 @@ export async function importFile(path: string, o: { name?: string; folder?: stri
   saveMedia(media);
   const task = async () => {
     try { await run(); Object.assign(media, { status: 'ready', progress: 1 }); } catch (e) {
+      if (findMedia(media.id) !== media) return;
       console.error(`Impor ${name} gagal:`, e);
       // Penyiapan ulang yang gagal tidak boleh merusak media yang tadinya sehat: data lamanya masih lengkap.
-      Object.assign(media, before?.status === 'ready' ? { ...before, createdAt: media.createdAt } : { status: 'error', error: (e as Error).message });
+      Object.assign(media, before?.status === 'ready' ? { ...before, createdAt: media.createdAt } : { status: 'error', error: plainError(e) });
     }
-    saveMedia(media);
+    if (findMedia(media.id) === media) saveMedia(media);
   };
   // Audio ringan, jadi tidak perlu antre di belakang video besar.
   const done = media.kind === 'audio' ? task() : (chain = chain.then(task));

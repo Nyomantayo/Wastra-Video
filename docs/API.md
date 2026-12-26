@@ -36,7 +36,7 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | `GET /api/matte` | `{ ready, gpu, hint }`: apakah penghapus latar (fitur pilihan `matte`) dan pemercepat GPU-nya sudah dipasang. |
 | `GET /api/slowmo` | `{ ai }`: apakah RIFE sudah dipasang (fitur pilihan `slowmo`). |
 | `POST /api/media/:id/rebuild` | Siapkan ulang proxy & kalibrasi. |
-| `POST /api/cache/clear` | Hapus potongan render sementara buatan aplikasi (hanya atas permintaan pengguna). Balas `{freed}`. |
+| `POST /api/cache/clear` | Hapus potongan render sementara buatan aplikasi, termasuk gambar pembantu, bahan sampul, dan foto tur di `render-cache/img` (hanya atas permintaan pengguna; semuanya dibuat ulang saat dibutuhkan). Balas `{freed}`. |
 | `PUT /api/media/upload?name=liburan.insv` body = byte mentah | Simpan ke folder `uploads`, lalu impor. Query opsional `transcript`. Balas `Media`. |
 | `PATCH /api/media/:id` `{name?, log?}` | `log` = jenis rekaman log (`slog3`, `clog3`, `vlog`, `applelog`, `dlog`) atau `null` untuk video biasa. Berlaku untuk semua klip dari media itu, juga versi mundur dan gerak lambat halusnya. Biasanya sudah ditebak dari catatan kamera saat impor. |
 | `DELETE /api/media/:id` | Hanya melepas dari daftar. File tidak pernah dihapus. 409 bila masih dipakai proyek. |

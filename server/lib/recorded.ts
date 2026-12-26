@@ -21,7 +21,7 @@ export async function fillTimes(p: Project): Promise<void> {
     // Versi mundur dan gerak lambat tidak lagi berjalan searah dengan jam aslinya.
     if (m.derived || !existsSync(m.path)) continue;
     const at = await probe(m.path).then(recordedAt, () => undefined);
-    if (at !== undefined) saveMedia({ ...m, recordedAt: at });
+    if (at !== undefined) saveMedia(Object.assign(m, { recordedAt: at }));
   }
 }
 export async function gpsOf(m: Media): Promise<Fix[]> { return m.kind === 'insv' && existsSync(m.path) ? insvGps(m.path) : []; }

@@ -1,6 +1,6 @@
 /** Street View: letak dan arah dari jejak, koordinat yang ditempel, tanda di JPEG, dan file hasil untuk diunggah. */
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -12,7 +12,7 @@ import { bearing, checkTrack, compass, courseAt, framesFor, photoChecks, placeAt
 const dir = mkdtempSync(join(tmpdir(), 'wastra-sv-'));
 process.env.EDITOR_WORKSPACE = dir;
 const { gpu } = await import('../server/lib/gpu.ts'), { ffmpeg, probe } = await import('../server/lib/ffmpeg.ts'), store = await import('../server/lib/store.ts'), { importFile } = await import('../server/media.ts');
-const { tagPano } = await import('../server/lib/pano-photo.ts'), { streetPhoto, streetVideo } = await import('../server/features/streetview.ts'), { listJobs } = await import('../server/lib/jobs.ts');
+const { tagPano } = await import('../server/lib/pano-photo.ts'), { streetPhoto, streetVideo } = await import('../server/features/streetview.ts'), { cancelJob, listJobs } = await import('../server/lib/jobs.ts'), { DIR } = await import('../server/lib/paths.ts');
 const { opencl } = await gpu(), START = Date.UTC(2026, 7, 14, 5, 42, 0) / 1000;
 /** Berjalan ke timur di Bali, 1,4 m/detik; `lost` = detik tanpa sinyal. */
 const walk = (seconds: number, lost: [number, number] = [0, 0], from = START): Fix[] => Array.from({ length: seconds + 1 }, (_, i) => ({ t: from + i, lat: -8.45, lon: 115.35 + (i * 1.4) / 110_110, ele: 500 + i * 0.05 })).filter((_, i) => i <= lost[0] || i >= lost[1]);
@@ -92,4 +92,11 @@ test('foto dan video yang dibuat memakai letak, jam, dan tengah yang benar', { s
   assert.equal(now.status, 'done', now.error); const out = now.output!, info = await probe(out.path), v = info.streams.find((s: any) => s.codec_type === 'video'), track = readTrail(readFileSync(out.path.replace(/\.mp4$/, '.gpx'), 'utf8'));
   assert.deepEqual([v.width, v.height, v.r_frame_rate, info.streams.length], [1920, 960, '5/1', 1]); assert.ok(readFileSync(out.path).includes('GSpherical:Spherical'));
   assert.equal(Date.parse(info.format.tags.creation_time) / 1000, START + 11, 'mulai di detik bulat berikutnya'); assert.ok(track.points[0]!.t! <= START + 11 && track.points.at(-1)!.t! >= START + 16);
+  // Dua foto pada detik yang sama tidak saling menimpa.
+  const two = await Promise.all([0, 90].map((yaw) => streetPhoto(id, { mediaId: m.id, t: 1, yaw }))); assert.notEqual(two[0]!.file, two[1]!.file);
+  // Dibatalkan di tengah jalan: tidak ada video setengah jadi di folder hasil.
+  const half = () => readdirSync(DIR.exports).filter((f) => f.includes('.part.')), stop = await streetVideo(id, { mediaId: m.id, from: 0.4, width: 1920, fps: 'own' });
+  for (let i = 0; i < 2000 && !half().length && stop.status !== 'done'; i++) await new Promise((r) => setTimeout(r, 5));
+  cancelJob(stop.id); for (let i = 0; i < 100 && half().length; i++) await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(half(), []);
 });

@@ -16,8 +16,27 @@ export function meters(a: { lat: number; lon: number }, b: { lat: number; lon: n
   const s = Math.sin(((b.lat - a.lat) * RAD) / 2) ** 2 + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.sin(((b.lon - a.lon) * RAD) / 2) ** 2;
   return 12742000 * Math.asin(Math.min(1, Math.sqrt(s)));
 }
-const plain = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, ' ').replace(/&#(x?)([0-9a-f]+);/gi, (_, x: string, n: string) => { const c = parseInt(n, x ? 16 : 10); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : ''; }).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
-const inside = (xml: string, tag: string) => new RegExp(`<(?:[\\w.-]+:)?${tag}\\b[^>]*>([\\s\\S]*?)</(?:[\\w.-]+:)?${tag}\\s*>`).exec(xml)?.[1];
+/** Dipakai untuk nama, jadi yang kepanjangan tidak perlu diolah. */
+const plain = (s: string) => s.slice(0, 2000).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, ' ').replace(/&#(x?)([0-9a-f]+);/gi, (_, x: string, n: string) => { const c = parseInt(n, x ? 16 : 10); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : ''; }).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+/**
+ * Isi setiap elemen `tag` (boleh beberapa nama, dipisah |). Penutupnya dicari sekali per elemen dan hanya maju: file yang terpotong
+ * atau rusak tidak membuat pencariannya mengulang sampai akhir file untuk setiap titik.
+ */
+function* each(xml: string, tag: string): Generator<{ tag: string; head: string; body: string }> {
+  const open = new RegExp(`<(?:[\\w.-]+:)?(${tag})\\b((?:[^<>"']|"[^"]*"|'[^']*')*)>`, 'g'), lost = new Set<string>();
+  for (let m = open.exec(xml); m; m = open.exec(xml)) {
+    const [, name, head] = m as unknown as [string, string, string];
+    if (head.endsWith('/')) { yield { tag: name, head, body: '' }; continue; }
+    if (lost.has(name)) continue;
+    const close = new RegExp(`</(?:[\\w.-]+:)?${name}\\s*>`, 'g');
+    close.lastIndex = open.lastIndex;
+    const end = close.exec(xml);
+    if (!end) { lost.add(name); continue; }
+    yield { tag: name, head, body: xml.slice(open.lastIndex, end.index) };
+    open.lastIndex = close.lastIndex;
+  }
+}
+const inside = (xml: string, tag: string) => { for (const x of each(xml, tag)) if (!x.head.endsWith('/')) return x.body; return undefined; };
 const number = (s: string | undefined) => { const v = s === undefined ? NaN : parseFloat(s); return Number.isFinite(v) ? v : null; };
 const moment = (s: string | undefined) => { const v = s ? Date.parse(s.trim()) : NaN; return Number.isFinite(v) ? v / 1000 : null; };
 const onEarth = (lat: number | null, lon: number | null): lat is number => lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
@@ -25,20 +44,20 @@ const onEarth = (lat: number | null, lon: number | null): lat is number => lat !
 export function readTrail(xml: string): Trail {
   const points: Fix[] = [], places: Trail['places'] = [];
   if (/<(?:[\w.-]+:)?kml\b/i.test(xml)) {
-    for (const [, mark] of xml.matchAll(/<Placemark\b[^>]*>([\s\S]*?)<\/Placemark\s*>/g)) {
-      const name = plain(inside(mark!, 'name') ?? ''), line = inside(mark!, 'LineString'), dot = inside(mark!, 'Point');
+    for (const { body: mark } of each(xml, 'Placemark')) {
+      const name = plain(inside(mark, 'name') ?? ''), line = inside(mark, 'LineString'), dot = inside(mark, 'Point');
       for (const c of (line ? inside(line, 'coordinates') ?? '' : '').trim().split(/\s+/)) { const [lon, lat, ele] = c.split(',').map((v) => number(v)); if (onEarth(lat ?? null, lon ?? null)) points.push({ lat: lat!, lon: lon!, ele: ele || null, t: null }); }
-      const when = [...mark!.matchAll(/<when>([^<]*)<\/when>/g)], at = [...mark!.matchAll(/<gx:coord>([^<]*)<\/gx:coord>/g)];
+      const when = [...mark.matchAll(/<when>([^<]*)<\/when>/g)], at = [...mark.matchAll(/<gx:coord>([^<]*)<\/gx:coord>/g)];
       at.forEach((c, i) => { const [lon, lat, ele] = c[1]!.trim().split(/\s+/).map((v) => number(v)); if (onEarth(lat ?? null, lon ?? null)) points.push({ lat: lat!, lon: lon!, ele: ele ?? null, t: moment(when[i]?.[1]) }); });
       if (dot && name) { const [lon, lat] = (inside(dot, 'coordinates') ?? '').trim().split(',').map((v) => number(v)); if (onEarth(lat ?? null, lon ?? null)) places.push({ name, lat: lat!, lon: lon! }); }
     }
     return { name: plain(inside(xml.replace(/<(?:Placemark|Folder)\b[\s\S]*$/, ''), 'name') ?? ''), points, places };
   }
   const found: Record<'trkpt' | 'rtept', Fix[]> = { trkpt: [], rtept: [] };
-  for (const [, tag, head, , body] of xml.matchAll(/<(?:[\w.-]+:)?(trkpt|rtept|wpt)\b((?:[^>"']|"[^"]*"|'[^']*')*?)(\/>|>([\s\S]*?)<\/(?:[\w.-]+:)?\1\s*>)/g)) {
-    const of = (k: string) => number(new RegExp(`\\b${k}\\s*=\\s*["']([^"']*)`).exec(head!)?.[1]), lat = of('lat'), lon = of('lon'), name = tag === 'trkpt' ? '' : plain(inside(body ?? '', 'name') ?? '');
+  for (const { tag, head, body } of each(xml, 'trkpt|rtept|wpt')) {
+    const of = (k: string) => number(new RegExp(`\\b${k}\\s*=\\s*["']([^"']*)`).exec(head)?.[1]), lat = of('lat'), lon = of('lon'), name = tag === 'trkpt' ? '' : plain(inside(body, 'name') ?? '');
     if (!onEarth(lat, lon)) continue;
-    if (tag !== 'wpt') found[tag as 'trkpt'].push({ lat, lon: lon!, ele: number(inside(body ?? '', 'ele')), t: moment(inside(body ?? '', 'time')) });
+    if (tag !== 'wpt') found[tag as 'trkpt'].push({ lat, lon: lon!, ele: number(inside(body, 'ele')), t: moment(inside(body, 'time')) });
     if (name) places.push({ name, lat, lon: lon! });
   }
   const line = found.trkpt.length > 1 ? found.trkpt : found.rtept;

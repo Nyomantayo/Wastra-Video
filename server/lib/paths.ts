@@ -89,8 +89,10 @@ export function makeFolders(): void {
   for (const name of Object.values(INSIDE)) mkdirSync(join(WORKSPACE, name), { recursive: true });
   mkdirSync(join(DIR.render, 'img'), { recursive: true });
 }
-/** File sementara buatan ekspor di folder render: potongan video, campuran suara, daftar sambungan, catatan dua lintasan, palet GIF, dan contoh perkiraan. */
-export const RENDER_LEFTOVER = /^([0-9a-f]{24}\.(mp4|mov)(\.part\.(mp4|mov))?|prj_[a-z0-9]+\.[\w.-]+|[0-9a-f]{40}\.contoh[\w.-]*)$/;
+/** Buatan ekspor di folder render: potongan video, campuran suara, daftar sambungan, catatan dua lintasan, palet GIF, contoh perkiraan, dan folder kerja paket atau media turunan. */
+export const RENDER_LEFTOVER = /^([0-9a-f]{24}\.(mp4|mov)(\.part\.(mp4|mov))?|prj_[a-z0-9]+\.[\w.-]+|[0-9a-f]{40}\.contoh[\w.-]*|turunan-\d+)$/;
+/** Isi render-cache/img: gambar pembantu, bahan sampul, dan foto tur. Dibuat ulang saat dibutuhkan. */
+export const RENDER_HELPER = /^(?:sampul-(?:kecil-)?|tur-)?[0-9a-f]{20}(?:-\d+)?(?:\.part)?\.(png|txt|cube|lut|jpg|json|webp)(\.tmp)?$/;
 /** false = drive-nya sedang tidak tersambung, atau foldernya dipindah/dihapus. */
 export const workspaceReady = () => existsSync(WORKSPACE);
 
@@ -104,5 +106,5 @@ export const DISK_RESERVE = 5e9;
 
 /** Sidik jari kode yang menentukan tampilan hasil render; bila berubah, cache lama otomatis tidak dipakai. */
 export const RENDER_VERSION = createHash('sha1').update(
-  ['server/kernel/reframe.cl', 'server/kernel/compose.cl', 'server/kernel/effects.cl', 'server/lib/luts.ts', 'server/lib/grading.ts', 'shared/color.ts', 'shared/log.ts', 'shared/mask.ts', 'server/lib/graph.ts', 'server/lib/params.ts', 'server/lib/raster.ts', 'shared/text.ts', 'shared/letters.ts', 'shared/pen.ts', 'shared/shapes.ts', 'shared/icons.ts', 'shared/qr.ts', 'shared/motif.ts', 'shared/sheet.ts', 'shared/camera.ts', 'shared/timeline.ts', 'shared/layers.ts', 'shared/matte.ts', 'shared/steady.ts', 'shared/warp.ts', 'shared/tracks.ts', 'shared/shadow.ts', 'shared/anim.ts', 'shared/route.ts', 'shared/route-map.ts'].map((f) => readFileSync(join(ROOT, f), 'utf8')).join('\0'),
+  ['server/kernel/reframe.cl', 'server/kernel/compose.cl', 'server/kernel/effects.cl', 'server/lib/luts.ts', 'server/lib/grading.ts', 'shared/color.ts', 'shared/log.ts', 'shared/mask.ts', 'server/lib/graph.ts', 'server/lib/params.ts', 'server/lib/raster.ts', 'server/lib/anim.ts', 'server/lib/calibrate.ts', 'shared/math.ts', 'shared/text.ts', 'shared/letters.ts', 'shared/pen.ts', 'shared/shapes.ts', 'shared/icons.ts', 'shared/qr.ts', 'shared/motif.ts', 'shared/sheet.ts', 'shared/camera.ts', 'shared/timeline.ts', 'shared/layers.ts', 'shared/matte.ts', 'shared/steady.ts', 'shared/warp.ts', 'shared/tracks.ts', 'shared/shadow.ts', 'shared/anim.ts', 'shared/route.ts', 'shared/route-map.ts'].map((f) => readFileSync(join(ROOT, f), 'utf8')).join('\0'),
 ).digest('hex').slice(0, 10);

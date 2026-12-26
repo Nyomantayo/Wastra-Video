@@ -80,3 +80,13 @@ test('sampul dari server: ukuran, tulisan, tanda, dan benda yang dihapus', { ski
   const base = await thumbBase(p, { t: 0, view: null, erase: [], model: null }); assert.match(base.frame, /^sampul-[0-9a-f]{20}\.jpg$/); assert.equal(base.subject, null);
   const picks = await thumbPicks(p); assert.ok(picks.length >= 1 && picks.every((k) => k.t >= 0 && k.t < 4));
 });
+
+test('sampul memakai warna yang sama dengan videonya, juga dari grup warna dan warna seluruh video', { skip: !opencl && 'butuh OpenCL' }, async () => {
+  const c = createCanvas(320, 180), x = c.getContext('2d'); x.fillStyle = '#d02020'; x.fillRect(0, 0, 320, 180);
+  writeFileSync(join(dir, 'merah.png'), c.toBuffer('image/png'));
+  const m = await importFile(join(dir, 'merah.png'), { wait: true }), gray = { grade: { saturation: 0 } }, clip = { op: 'clip.add' as const, clip: { id: 'k', mediaId: m.id, in: 0, out: 3 } };
+  const red = async (ops: object[]) => { const p = applyOps(createProject('w'), [clip, ...ops] as never, findMedia), b = await thumbBase(p, { t: 1, view: null, erase: [], model: null }), y = createCanvas(8, 8).getContext('2d'); y.drawImage(await loadImage(join(dir, 'render-cache', 'img', b.frame)), 0, 0, 8, 8); const d = y.getImageData(4, 4, 1, 1).data; return d[0]! - d[1]!; };
+  assert.ok(await red([]) > 120);
+  assert.ok(Math.abs(await red([{ op: 'project.update', master: gray }])) < 12, 'warna seluruh video');
+  assert.ok(Math.abs(await red([{ op: 'group.add', group: { id: 'g', name: 'g', ...gray }, clipIds: ['k'] }])) < 12, 'grup warna');
+});

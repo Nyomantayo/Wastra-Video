@@ -1,6 +1,6 @@
 /** Putar mundur dan gerak lambat halus: pemetaan waktu klip, dan isi media turunannya. */
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -12,7 +12,7 @@ import type { Derived, Media } from '../shared/project.ts';
 import { layoutClips, sourceAt, speedAt } from '../shared/timeline.ts';
 
 const DIR = (process.env.EDITOR_WORKSPACE = mkdtempSync(join(tmpdir(), 'wastra-derive-')));
-const { deriveMedia } = await import('../server/lib/derive.ts'), { ffmpeg } = await import('../server/lib/ffmpeg.ts'), { gpu } = await import('../server/lib/gpu.ts'), { getJob } = await import('../server/lib/jobs.ts');
+const { deriveMedia } = await import('../server/lib/derive.ts'), { ffmpeg } = await import('../server/lib/ffmpeg.ts'), { gpu } = await import('../server/lib/gpu.ts'), { cancelJob, getJob } = await import('../server/lib/jobs.ts'), { DIR: FOLDERS } = await import('../server/lib/paths.ts');
 const { importFile } = await import('../server/media.ts'), { getMedia } = await import('../server/lib/store.ts'), { mediaFile } = await import('../server/lib/mediadata.ts'), { opencl } = await gpu();
 
 const media = (list: Record<string, Partial<Media>>) => (id: string) => (list[id] ? { kind: 'video' as const, duration: 60, is360: false, status: 'ready' as const, ...list[id] } : undefined);
@@ -102,4 +102,15 @@ test('media turunan berisi frame yang tepat, juga di pergantian adegan', { skip:
   assert.equal(slow.frames, Math.round((slow.derived!.end - slow.derived!.start) * 30) * 3);
   b.forEach((x, i) => { const f = first + i / 3; if (f >= 45) assert.ok(Number.isNaN(x), `frame ${f} adegan kedua`); else assert.ok(Math.abs(x - (real[0]! + Math.min(44, f) * 4)) < 2.5, `frame ${f}: ${x}`); });
   assert.equal(getMedia((getJob(deriveMedia(m, { kind: 'reverse', start: 0.5, end: 1.5, factor: 1, sound: true, ai: false }).id).result as { mediaId: string } | undefined)?.mediaId ?? back.id).id, back.id);
+});
+test('membatalkan tidak meninggalkan folder kerja maupun video setengah jadi', { skip: !opencl && 'GPU dengan OpenCL tidak ada' }, async () => {
+  const file = join(DIR, 'batal.mp4');
+  await ffmpeg({ args: ['-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30:d=8', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', file] });
+  const m = await importFile(file, { wait: true }), work = () => readdirSync(FOLDERS.render).filter((f) => f.startsWith('turunan-')), uploads = readdirSync(FOLDERS.uploads).length;
+  const j = deriveMedia(m, { kind: 'smooth', start: 0, end: 8, factor: 2, sound: false, ai: false });
+  while (!work().some((d) => readdirSync(join(FOLDERS.render, d)).length >= 2)) { assert.notEqual(getJob(j.id).status, 'done'); await new Promise((r) => setTimeout(r, 10)); }
+  cancelJob(j.id);
+  while (getJob(j.id).status === 'running') await new Promise((r) => setTimeout(r, 10));
+  assert.equal(getJob(j.id).status, 'cancelled');
+  assert.deepEqual([work(), readdirSync(FOLDERS.uploads).length], [[], uploads]);
 });

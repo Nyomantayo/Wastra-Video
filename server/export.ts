@@ -149,17 +149,18 @@ export async function exportProject(id: string, o: ExportOptions, queued?: { id:
   if (p.bytes) requireDisk((p.budget ? (p.t.width * p.t.height * BPP.high * total) / 8 : p.bytes) + p.bytes);
   const label = OUTPUTS[o.format].label, key = keyOf(id, o);
   return enqueue('export', project.name, { projectId: id, format: o.format, request: o, ...queued }, async (ctx) => {
-    const begun = performance.now(), { signal, progress } = ctx, outputs: NonNullable<Job['output']>[] = [], checks: Check[] = [], base = `${slug(project.name)}_${p.t.mode === '360' ? '360_' : ''}${p.whole || o.split ? '' : 'bagian_'}`, when = stamp();
+    const begun = performance.now(), { signal, progress } = ctx, outputs: NonNullable<Job['output']>[] = [], checks: Check[] = [], made: string[] = [], base = `${slug(project.name)}_${p.t.mode === '360' ? '360_' : ''}${p.whole || o.split ? '' : 'bagian_'}`, when = stamp();
     // Penghalus yang dinyalakan lewat API bisa jadi belum punya data; tanpa ini hasilnya diam-diam tetap bergoyang.
     if (kind !== 'audio') for (const m of unreadShake(project)) await analyzeShake(m, (v) => progress(0, `Membaca goyangan ${m.name} (${Math.round(v * 100)}%)`), signal);
     if (kind !== 'loop') for (const x of [...project.clips, ...project.audio, ...project.overlays.filter((v) => v.type === 'video')]) if (x.audioMix.length > 1) await audioTracksOf(getMedia(x.mediaId));
     let done = 0, lufs = -70, peak = -70;
-    for (const [i, s] of p.slices.entries()) {
+    try { for (const [i, s] of p.slices.entries()) {
       const frames = s.last - s.first, share = frames / total, start = done / total, note = p.slices.length > 1 ? ` (file ${i + 1} dari ${p.slices.length})` : '', key = `${project.id}.${o.format}`;
       // Render gambar memakan hampir seluruh waktunya, kecuali untuk suara saja dan yang harus diolah dua kali.
       const heavy = kind === 'audio' ? 0 : p.budget ? 0.6 : kind === 'loop' ? 0.7 : 0.94, at = (v: number, text: string) => progress(start + share * v, text + note);
       const files = kind === 'audio' ? [] : await renderPieces(project, listOf(p, s), p.t, p.encode, { ext: p.ext, signal, onProgress: (f, text) => at(heavy * Math.min(1, f / frames), text ?? 'Merender gambar') });
       const name = freeName(DIR.exports, `${base}${s.name === null ? '' : `${String(i + 1).padStart(2, '0')}-${slug(s.name)}_`}${when}`, OUTPUTS[o.format].ext), target = join(DIR.exports, name);
+      made.push(target);
       let sound: Awaited<ReturnType<typeof renderAudio>> | null = null;
       if (kind !== 'loop') {
         at(heavy, 'Menyiapkan suara');
@@ -179,6 +180,10 @@ export async function exportProject(id: string, o: ExportOptions, queued?: { id:
       const { createdAt: _c, ...output } = exportInfo(name);
       outputs.push(output);
       done += frames;
+    } } catch (e) {
+      // Dibatalkan, dijeda, atau gagal: yang setengah jadi dan bagian yang sudah jadi dibuang, karena saat diulang semuanya dibuat lagi dengan nama baru.
+      drop(...made.flatMap((f) => [f, `${f}.part.${OUTPUTS[o.format].ext}`]));
+      throw e;
     }
     learn(key, (performance.now() - begun) / 1000);
     const bad = checks.filter((c) => !c.ok);

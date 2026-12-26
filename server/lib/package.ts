@@ -165,10 +165,12 @@ async function openBox(path: string): Promise<Box> {
 }
 /** Isi paket datang dari luar, jadi hanya alamat yang memang dibuat pengemas ini yang diterima. */
 const LISTED = /^(media|font|lut|matte)\/[^/\\:*?"<>|]{1,140}$/;
-async function readManifest(box: Box): Promise<Manifest> {
+const BROKEN = 'Isi paket ini rusak. Salin ulang filenya, lalu coba lagi.';
+/** Isi yang bentuknya tidak dikenal (daftar kosong, proyek hilang) menggagalkan pembacaan di mana saja; pemakai cukup tahu paketnya rusak. */
+const readManifest = (box: Box) => checkManifest(box).catch((e) => { throw e instanceof UserError ? e : new UserError(BROKEN); });
+async function checkManifest(box: Box): Promise<Manifest> {
   if (!box.names.includes(MANIFEST)) throw new UserError('File ini bukan paket Wastra Video. Pilih file berakhiran _paket_….zip yang dibuat dari menu Kemas proyek.');
-  let raw: Manifest;
-  try { raw = JSON.parse((await box.text(MANIFEST)).toString('utf8')) as Manifest; } catch (e) { throw e instanceof UserError ? e : new UserError('Isi paket ini rusak. Salin ulang filenya, lalu coba lagi.'); }
+  const raw = JSON.parse((await box.text(MANIFEST)).toString('utf8')) as Manifest;
   if (raw.format !== 'wastra-paket' || !Array.isArray(raw.media)) throw new UserError('File ini bukan paket Wastra Video.');
   if (raw.version !== 1) throw new UserError('Paket ini dibuat oleh Wastra Video yang lebih baru. Perbarui dulu aplikasinya.');
   const files = [...raw.media, ...(raw.fonts ?? []), ...(raw.luts ?? []), ...(raw.mattes ?? []), ...(raw.mattes ?? []).map((x) => ({ file: x.look }))].map((x) => x.file);

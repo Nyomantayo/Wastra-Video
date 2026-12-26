@@ -3,7 +3,6 @@
  * jadi yang sudah terekam aman walau tab ditutup atau komputer mati. Setelah selesai, potongan itu dibungkus ulang menjadi
  * MP4 biasa tanpa mengolah ulang gambarnya, lalu masuk ke media.
  */
-import type { ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { open, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -43,7 +42,7 @@ function parse<T extends z.ZodType>(schema: T, value: unknown): z.infer<T> {
 }
 
 /** Yang hanya ada selama rekaman berjalan. */
-interface Live { files: Map<RecTrack, { handle: FileHandle; size: number; synced: number }>; busy: Promise<unknown>; seen: number; cursor: ChildProcess | null; release: () => void }
+interface Live { files: Map<RecTrack, { handle: FileHandle; size: number; synced: number }>; busy: Promise<unknown>; seen: number; cursor: (() => Promise<void>) | null; release: () => void }
 const live = new Map<string, Live>(), all = new Map<string, Recording>();
 let from = '';
 const folder = () => join(WORKSPACE, 'recordings'), dir = (id: string) => join(folder(), id), raw = (id: string, t: RecTrack) => join(dir(id), `${t}.mkv`), cursorFile = (id: string) => join(dir(id), 'kursor.txt');
@@ -99,8 +98,7 @@ async function rest(id: string): Promise<void> {
   const l = live.get(id);
   if (!l) return;
   live.delete(id);
-  l.cursor?.kill();
-  await l.busy;
+  await Promise.all([l.cursor?.(), l.busy]);
   for (const f of l.files.values()) { await f.handle.sync().catch(() => {}); await f.handle.close(); }
   l.release();
 }
@@ -180,9 +178,9 @@ on('POST', '/api/rekam/:id/pasang', async ({ req, p }) => place(p[0]!, (await bo
 on('DELETE', '/api/rekam/:id', async ({ p }) => {
   const r = getRecording(p[0]!);
   if (r.status === 'menyiapkan') throw new UserError('Rekaman ini masih disiapkan. Tunggu sampai selesai.', 409);
-  load().delete(r.id);
   await rest(r.id);
   renameSync(dir(r.id), join(DIR.trash, `rekaman-${r.id}-${Date.now()}`));
+  load().delete(r.id);
   publish('rekaman-removed', { id: r.id });
   return { ok: true };
 });

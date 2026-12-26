@@ -72,6 +72,8 @@ test('gagal di tengah: data lama tetap dipakai dan alasannya disampaikan', async
 test('pindah: data terbaca dari tempat baru, salinan lama masih utuh', async () => {
   const to = join(base, 'Wastra Video');
   writeFileSync(join(A, 'render-cache', `${'a'.repeat(24)}.mp4`), 'potongan');
+  mkdirSync(join(A, 'render-cache', 'img'), { recursive: true });
+  for (const f of [`${'b'.repeat(20)}.lut`, `${'c'.repeat(20)}.png`, `tur-${'d'.repeat(20)}-4096.webp`]) writeFileSync(join(A, 'render-cache', 'img', f), 'pembantu');
   await s.startMove(to);
   const now = await wait();
   assert.equal(now.error, null);

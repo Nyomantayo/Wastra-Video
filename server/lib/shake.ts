@@ -12,6 +12,7 @@ import { STEADY_FILE, STEADY_HEAD, STEADY_STRIDE, STEADY_VERSION } from '../../s
 import { UserError } from './errors.ts';
 import { exactFps } from './graph.ts';
 import { mediaFile, shakeStamp } from './mediadata.ts';
+import { sharing } from './share.ts';
 import { findMedia, saveMedia } from './store.ts';
 import { moved, type Fit, type Points, type Turn } from './turn.ts';
 
@@ -149,12 +150,10 @@ export function mend(fits: readonly (Fit | null)[], cut: Uint8Array): Turn[] {
   });
 }
 
-const reading = new Map<string, Promise<void>>();
+const reading = sharing<void>();
 /** Baca goyangan satu rekaman dan simpan di foldernya; permintaan bersamaan untuk rekaman yang sama menunggu pembacaan yang sedang berjalan. */
 export function analyzeShake(m: Media, onProgress?: (p: number) => void, signal?: AbortSignal): Promise<void> {
-  const busy = reading.get(m.id);
-  if (busy) return busy;
-  const run = (async () => {
+  return reading(m.id, async (signal, onProgress) => {
     const file = mediaFile(m.id, 'proxy.mp4');
     if (m.is360 || m.kind !== 'video') throw new UserError('Penghalus goyangan ini untuk video biasa. Rekaman 360 sudah distabilkan dari sensor kameranya.');
     if (m.status !== 'ready' || !existsSync(file)) throw new UserError(`Media "${m.name}" belum siap. Tunggu sampai selesai disiapkan.`, 409);
@@ -164,9 +163,7 @@ export function analyzeShake(m: Media, onProgress?: (p: number) => void, signal?
     renameSync(`${out}.part`, out);
     m.hasShake = true;
     saveMedia(m);
-  })().finally(() => reading.delete(m.id));
-  reading.set(m.id, run);
-  return run;
+  }, { signal, onProgress });
 }
 /** Rekaman biasa di proyek yang penghalusnya menyala tetapi goyangannya belum pernah dibaca. */
 export function unreadShake(p: Pick<Project, 'clips' | 'overlays'>): Media[] {

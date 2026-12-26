@@ -262,3 +262,10 @@ test('bayangan: gelap di dekat bingkai, hilang di kejauhan', () => {
   assert.equal(shadowAt(500, 300, box, 1000, 600, 0), 0);
   assert.equal(Clip.parse({ id: 'c', mediaId: 'm', in: 0, out: 1 }).shadow, 0, 'proyek lama tidak berubah');
 });
+test('rekaman yang dibuang selagi klik dicatat langsung masuk trash', { skip: process.platform !== 'win32' && 'pencatat klik hanya ada di Windows' }, async () => {
+  const { id } = await call('POST', '/api/rekam', { parts: [{ track: 'layar', fps: 30 }], cursor: { label: 'screen:0:0', width: 1920, height: 1080 } });
+  await new Promise((r) => setTimeout(r, 400));
+  await call('DELETE', `/api/rekam/${id}`);
+  assert.ok(!(await call('GET', '/api/rekam')).recordings.some((r: Recording) => r.id === id));
+  assert.ok(readdirSync(join(DIR, 'trash')).some((f) => f.startsWith(`rekaman-${id}-`)));
+});

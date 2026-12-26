@@ -47,7 +47,7 @@ export class FfmpegError extends Error {}
 export const filterPath = (file: string) => file.replaceAll('\\', '/').replace(/[':]/g, '\\$&').replace(/[\\'[\],;]/g, '\\$&');
 
 /** Tulis bertahap: potongan berikutnya baru dibuat setelah yang sebelumnya diambil FFmpeg, jadi memori tetap kecil. */
-function feed(to: Writable, from: NonNullable<RunOptions['input']>): void {
+function feed(to: Writable, from: NonNullable<RunOptions['input']>, failed: (e: Error) => void): void {
   let closed = false, wake = () => {};
   // FFmpeg boleh menutup masukannya lebih awal (jumlah frame sudah cukup); itu bukan galat.
   const stop = () => { closed = true; wake(); };
@@ -60,7 +60,7 @@ function feed(to: Writable, from: NonNullable<RunOptions['input']>): void {
       if (!to.write(chunk)) await new Promise<void>((r) => { wake = r; if (closed) r(); });
     }
     to.end();
-  })().catch((e: Error) => { console.error('Gambar untuk FFmpeg gagal dibuat:', e.message); to.destroy(); });
+  })().catch((e: Error) => { console.error('Gambar untuk FFmpeg gagal dibuat:', e.message); failed(e); to.destroy(); });
 }
 function track(p: ChildProcess) {
   children.add(p);
@@ -75,6 +75,8 @@ export function startFfmpeg(args: string[], stdout: 'pipe' | 'ignore', o: { stdi
 }
 
 export async function ffmpeg(o: RunOptions): Promise<void> {
+  // Sinyal yang sudah lewat tidak memanggil pendengarnya lagi: tanpa ini FFmpeg berjalan sampai selesai setelah dibatalkan.
+  if (o.signal?.aborted) throw new FfmpegError('Dibatalkan');
   const args = ['-hide_banner', '-nostdin', '-v', 'error', ...(o.onProgress ? ['-progress', 'pipe:2', '-nostats'] : []), '-y', ...o.args];
   const p = spawn(FFMPEG, args, { stdio: [o.input ? 'pipe' : 'ignore', o.onStdout ? 'pipe' : 'ignore', 'pipe', ...(o.pipes ?? []).map(() => 'pipe' as const)], cwd: o.cwd ?? ROOT, windowsHide: true });
   track(p);
@@ -93,11 +95,15 @@ export async function ffmpeg(o: RunOptions): Promise<void> {
     }
   });
   if (o.onStdout) p.stdout!.on('data', o.onStdout);
-  if (o.input) feed(p.stdin!, o.input);
-  o.pipes?.forEach((x, i) => feed(p.stdio[i + 3] as Writable, x));
+  // FFmpeg menganggap masukan yang putus sebagai akhir video dan keluar dengan kode 0, jadi galatnya dicatat di sini.
+  let broken: Error | undefined;
+  const failed = (e: Error) => { broken ??= e; p.kill(); };
+  if (o.input) feed(p.stdin!, o.input, failed);
+  o.pipes?.forEach((x, i) => feed(p.stdio[i + 3] as Writable, x, failed));
   const code = await new Promise<number | null>((res, rej) => { p.on('error', (e) => rej(missing(e))); p.on('close', res); });
   o.signal?.removeEventListener('abort', kill);
   if (o.signal?.aborted) throw new FfmpegError('Dibatalkan');
+  if (broken) throw broken;
   if (code !== 0) throw new FfmpegError(`FFmpeg gagal (kode ${code}): ${(err + pending).trim().slice(-1500)}`);
 }
 

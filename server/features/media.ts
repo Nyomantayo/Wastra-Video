@@ -6,7 +6,7 @@ import type { Media } from '../../shared/project.ts';
 import { usesOf } from '../../shared/replace.ts';
 import { body, on } from '../http.ts';
 import { windowsDialog } from '../lib/dialog.ts';
-import { UserError } from '../lib/errors.ts';
+import { plainError, UserError } from '../lib/errors.ts';
 import { probe } from '../lib/ffmpeg.ts';
 import { checkFiles, locate, relink, scan } from '../lib/relink.ts';
 import { getMedia, getProject, listMedia, projectSummaries, saveMedia } from '../lib/store.ts';
@@ -33,7 +33,7 @@ on('POST', '/api/media/locate', async ({ req }) => {
 on('POST', '/api/media/relink', async ({ req }) => {
   const { items } = valid(z.object({ items: z.array(z.object({ id: z.string(), path: z.string().min(1) })).min(1).max(2000) }), await body(req));
   const media: Media[] = [], failed: { id: string; error: string }[] = [];
-  for (const x of items) try { media.push(await relink(x.id, x.path)); } catch (e) { failed.push({ id: x.id, error: (e as Error).message }); }
+  for (const x of items) try { media.push(await relink(x.id, x.path)); } catch (e) { failed.push({ id: x.id, error: plainError(e) }); }
   if (!media.length) throw new UserError(failed[0]!.error, 409);
   return { media, failed };
 });
@@ -79,7 +79,7 @@ on('POST', '/api/media/folder', async ({ req }) => {
 on('POST', '/api/media/import-many', async ({ req }) => {
   const { paths, folder } = valid(z.object({ paths: z.array(z.string().min(1)).min(1).max(5000), folder: z.string().trim().max(60).optional() }), await body(req));
   const media: Media[] = [], failed: { path: string; error: string }[] = [];
-  for (const path of paths) try { const m = await importFile(resolve(path), { folder: folder || undefined }); if (folder && !m.folder) saveMedia(Object.assign(m, { folder })); media.push(m); } catch (e) { failed.push({ path, error: (e as Error).message }); }
+  for (const path of paths) try { const m = await importFile(resolve(path), { folder: folder || undefined }); if (folder && !m.folder) saveMedia(Object.assign(m, { folder })); media.push(m); } catch (e) { failed.push({ path, error: plainError(e) }); }
   return { media, failed };
 });
 on('POST', '/api/media/timelapse', async ({ req }) => {

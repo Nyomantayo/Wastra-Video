@@ -77,7 +77,7 @@ type Reply = { ok: boolean; error?: string; duration: number; segments: { start:
 let proc: Proc | null = null;
 let idle: NodeJS.Timeout | undefined;
 let nextId = 1;
-let waiting: { id: number; resolve: (r: Reply) => void; reject: (e: Error) => void } | null = null;
+let waiting: { id: number; from: Proc; resolve: (r: Reply) => void; reject: (e: Error) => void } | null = null;
 
 /** Saat menganggur, pekerja tidak boleh menahan proses Node agar tetap hidup. */
 function hold(p: Proc, busy: boolean) {
@@ -99,7 +99,8 @@ function startWorker(): Proc {
   p.stdin.on('error', () => {});
   const gone = (why: string) => {
     if (proc === p) proc = null;
-    waiting?.reject(new Error(`Mesin suara berhenti: ${why}. Bila berulang, pasang ulang Suara AI di “Komputer & fitur”`));
+    // Pekerja lama yang ditutup karena menganggur bisa baru selesai saat pekerja baru sudah mengerjakan permintaan berikutnya.
+    if (waiting?.from === p) waiting.reject(new Error(`Mesin suara berhenti: ${why}. Bila berulang, pasang ulang Suara AI di “Komputer & fitur”`));
   };
   p.on('error', (e) => gone(e.message));
   p.on('close', (code) => gone(err.trim().split('\n').at(-1) || `kode ${code}`));
@@ -120,7 +121,7 @@ async function ask(req: object, timeout: number): Promise<Reply> {
   let timer: NodeJS.Timeout | undefined;
   try {
     const r = await new Promise<Reply>((resolve, reject) => {
-      waiting = { id, resolve, reject };
+      waiting = { id, from: p, resolve, reject };
       timer = setTimeout(() => { p.kill(); reject(new Error('Mesin suara terlalu lama menjawab; coba teks yang lebih pendek.')); }, timeout);
       p.stdin.write(`${JSON.stringify({ id, ...req })}\n`);
     });

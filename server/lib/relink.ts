@@ -25,7 +25,7 @@ const seconds = (v: number) => `${v.toFixed(1).replace('.', ',')} detik`;
 export async function judge(m: Media, path: string): Promise<Match> {
   const base = { id: m.id, name: m.name, path }, { media: x } = await identify(path, basename(path), {}, true, `cek_${m.id}`), reasons: string[] = [];
   const flat = (k: Media['kind']) => (k === 'image' || k === 'audio' ? k : 'video');
-  if (flat(x.kind) !== flat(m.kind) || x.is360 !== m.is360) reasons.push(`jenisnya ${x.is360 ? 'rekaman 360' : x.kind === 'image' ? 'foto' : x.kind === 'audio' ? 'suara' : 'video biasa'}`);
+  if (flat(x.kind) !== flat(m.kind) || (x.is360 !== m.is360 && (x.size !== m.size || m.kind !== 'image'))) reasons.push(`jenisnya ${x.is360 ? 'rekaman 360' : x.kind === 'image' ? 'foto' : x.kind === 'audio' ? 'suara' : 'video biasa'}`);
   if (m.kind !== 'audio' && (x.width !== m.width || x.height !== m.height)) reasons.push(`ukuran gambarnya ${x.width}×${x.height}, yang lama ${m.width}×${m.height}`);
   if (Math.abs(x.duration - m.duration) > Math.max(0.06, 1.5 / (m.fps || 30))) reasons.push(`panjangnya ${seconds(x.duration)}, yang lama ${seconds(m.duration)}`);
   if (m.hasAudio && !x.hasAudio) reasons.push('tidak ada suaranya');

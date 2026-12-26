@@ -90,12 +90,26 @@ interface Node { tag: string; attr: Record<string, string>; kids: Node[]; text: 
 const plain = (s: string) => s.replace(/&(?:#x([\da-f]+)|#(\d+)|(\w+));/gi, (m, h, d, n) => (h ? String.fromCodePoint(parseInt(h, 16)) : d ? String.fromCodePoint(Number(d)) : ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as Record<string, string>)[n] ?? m));
 /** Pembaca XML secukupnya: elemen, atribut, dan teks. Entitas buatan sendiri sengaja tidak dikenal. */
 export function parseXml(xml: string): Node {
-  const root: Node = { tag: '', attr: {}, kids: [], text: '' }, stack = [root], re = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<!DOCTYPE[^>[]*(?:\[[\s\S]*?\])?[^>]*>|<\/([\w:.-]+)\s*>|<([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
-  for (const m of xml.matchAll(re)) {
+  const root: Node = { tag: '', attr: {}, kids: [], text: '' }, stack = [root], tag = /<\/([\w:.-]+)\s*>|<([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/y;
+  // Maju terus dari depan ke belakang. Satu regex untuk semuanya mencari ulang sampai akhir file pada setiap tanda yang tidak ditutup, dan file 200 KB saja bisa menghentikan aplikasi.
+  let at = 0;
+  const past = (end: string, from: number) => { const i = xml.indexOf(end, from); if (i < 0) throw new Error('isinya terpotong di tengah'); return i; };
+  while (at < xml.length) {
     const top = stack.at(-1)!;
-    if (m[2]) { if (stack.length < 2 || top.tag !== m[2]) throw new Error(`penutup </${m[2]}> tidak cocok`); stack.pop(); }
-    else if (m[3]) { const node: Node = { tag: m[3], attr: Object.fromEntries([...m[4]!.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map((a) => [a[1]!, plain(a[2] ?? a[3] ?? '')])), kids: [], text: '' }; top.kids.push(node); if (!m[5]) stack.push(node); }
-    else top.text += m[1] ?? plain(m[6] ?? '');
+    if (xml[at] !== '<') { const next = xml.indexOf('<', at), to = next < 0 ? xml.length : next; top.text += plain(xml.slice(at, to)); at = to; continue; }
+    if (xml.startsWith('<!--', at)) { at = past('-->', at + 4) + 3; continue; }
+    if (xml.startsWith('<?', at)) { at = past('?>', at + 2) + 2; continue; }
+    if (xml.startsWith('<![CDATA[', at)) { const to = past(']]>', at + 9); top.text += xml.slice(at + 9, to); at = to + 3; continue; }
+    if (xml.startsWith('<!DOCTYPE', at)) { const end = past('>', at), own = xml.slice(at, end).indexOf('['); at = (own > 0 ? past('>', past(']', at + own)) : end) + 1; continue; }
+    tag.lastIndex = at;
+    const m = tag.exec(xml);
+    if (!m) { top.text += '<'; at++; continue; }
+    at = tag.lastIndex;
+    if (m[1]) { if (stack.length < 2 || top.tag !== m[1]) throw new Error(`penutup </${m[1]}> tidak cocok`); stack.pop(); continue; }
+    if (stack.length > 200) throw new Error('susunannya terlalu dalam');
+    const node: Node = { tag: m[2]!, attr: Object.fromEntries([...m[3]!.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map((a) => [a[1]!, plain(a[2] ?? a[3] ?? '')])), kids: [], text: '' };
+    top.kids.push(node);
+    if (!m[4]) stack.push(node);
   }
   if (stack.length > 1) throw new Error(`<${stack.at(-1)!.tag}> tidak ditutup`);
   return root;

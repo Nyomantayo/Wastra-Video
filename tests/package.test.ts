@@ -12,7 +12,7 @@ process.env.EDITOR_WORKSPACE = join(TMP, 'ws');
 const { makeFolders } = await import('../server/lib/paths.ts');
 makeFolders();
 const { ZipReader, ZipWriter } = await import('../server/lib/zip.ts'), { ffmpeg, probe } = await import('../server/lib/ffmpeg.ts'), { getJob } = await import('../server/lib/jobs.ts');
-const { importFile } = await import('../server/media.ts'), store = await import('../server/lib/store.ts'), pack = await import('../server/lib/package.ts');
+const { importFile } = await import('../server/media.ts'), { plainError } = await import('../server/lib/errors.ts'), store = await import('../server/lib/store.ts'), pack = await import('../server/lib/package.ts');
 const { ensureSlotMedia } = await import('../server/lib/contoh.ts'), { SLOT_MEDIA } = await import('../shared/slot.ts'), { matteFile } = await import('../server/lib/mediadata.ts'), { swapClip } = await import('../shared/replace.ts');
 const { shiftSource, usedRange } = await import('../shared/pack.ts'), { createProject } = await import('../shared/ops.ts'), { AudioItem, Clip, Overlay } = await import('../shared/project.ts'), { layoutClips, toSourceTime } = await import('../shared/timeline.ts'), { cameraAt } = await import('../shared/camera.ts');
 const settle = async (j: Job): Promise<Job> => { while (['queued', 'running'].includes(getJob(j.id).status)) await new Promise((r) => setTimeout(r, 25)); const d = getJob(j.id); assert.equal(d.status, 'done', d.error); return d; };
@@ -102,6 +102,15 @@ test('di komputer yang sama rekaman yang masih ada tidak digandakan; paket yang 
   await v.add('foto.txt', Buffer.from('x')); await v.close();
   await assert.rejects(pack.unpackProject(other), /bukan paket Wastra Video/);
   assert.ok(statSync(zipWhole).size > 0);
+});
+test('paket yang isinya rusak: pesannya memberi tahu apa yang harus dilakukan, bukan catatan program', async () => {
+  const base = { format: 'wastra-paket', version: 1, project: store.getProject(id).project, media: [], fonts: [], luts: [] }, count = store.projectSummaries().length;
+  for (const [i, bad] of [null, { ...base, media: [null] }, { ...base, fonts: 5 }, { ...base, project: undefined }].entries()) {
+    const file = join(TMP, `rusak-${i}.zip`), w = await ZipWriter.create(file);
+    await w.add('proyek.json', Buffer.from(JSON.stringify(bad))); await w.close();
+    await assert.rejects(pack.unpackProject(file), (e: Error) => { assert.match(plainError(e), /^Isi paket ini rusak\. Salin ulang/, `isi ke-${i}`); return true; });
+  }
+  assert.equal(store.projectSummaries().length, count);
 });
 test('penghapus latar: topeng dan gambar latarnya ikut dikemas, rekamannya tetap utuh', async () => {
   const picture = join(TMP, 'asal', 'latar.png'), name = 'orang1x590x130', files = [false, true].map((v) => matteFile(long.id, name, v));
