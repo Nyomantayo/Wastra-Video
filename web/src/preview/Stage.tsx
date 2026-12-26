@@ -17,6 +17,7 @@ import { SlotStage } from '../features/contoh/Slots.tsx';
 import { SafeArea } from '../features/titles/SafeArea.tsx';
 import { commitDraft, select, selectMany, setDraft, useEditor } from '../state/editor.ts';
 import { setUi, toast, useUi } from '../state/ui.ts';
+import { tellSound } from '../state/uploads.ts';
 import { AddMedia } from '../ui/AddMedia.tsx';
 import { track } from '../ui/drag.ts';
 import { Button, Spinner } from '../ui/kit.tsx';
@@ -233,7 +234,7 @@ function EmptyStage() {
       <p className="muted">{first ? 'Tekan + pada rekaman di panel Media, atau tarik ke timeline.' : 'Masukkan file .insv dari kamera 360, video, atau foto.'}</p>
       {first
         ? <Button tone="primary" icon={Plus} onClick={() => addClip(first)}>Pakai {first.name.length > 26 ? `${first.name.slice(0, 24)}…` : first.name}</Button>
-        : <AddMedia tone="primary" onAdded={() => toast('File masuk. Setelah siap, tekan + untuk menaruhnya di timeline.')} />}
+        : <AddMedia tone="primary" onAdded={(l) => { tellSound(l); if (l.some((m) => m.kind !== 'audio')) toast('File masuk. Setelah siap, tekan + untuk menaruhnya di timeline.'); }} />}
     </div>
   );
 }

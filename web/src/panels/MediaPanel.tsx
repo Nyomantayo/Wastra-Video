@@ -9,7 +9,7 @@ import { bytes } from '../lib/format.ts';
 import { refreshLibrary, useApp } from '../state/app.ts';
 import { useEditor } from '../state/editor.ts';
 import { toastError } from '../state/ui.ts';
-import { importPath, useUploads } from '../state/uploads.ts';
+import { importPath, tellSound, useUploads } from '../state/uploads.ts';
 import { RecordButton } from '../features/rekam/Entry.tsx';
 import { SlotList } from '../features/contoh/Slots.tsx';
 import { offerFill } from '../features/contoh/slots.ts';
@@ -27,7 +27,7 @@ export function MediaPanel() {
       <div className="panel-head"><h2>Media</h2><IconButton icon={FolderPlus} tip="Masukkan satu folder sekaligus, atau jadikan foto-fotonya timelapse" onClick={() => openMediaDialog({ kind: 'folder' })} /><IconButton icon={FolderOpen} tip="Buka folder inbox. File yang disalin ke sana muncul di sini tanpa diunggah." onClick={() => void api.openFolder('inbox').then(() => setTimeout(refreshLibrary, 3000)).catch(toastError)} /><IconButton icon={RefreshCw} tip="Cek ulang folder" onClick={() => void refreshLibrary()} /></div>
       <div className="panel-body">
         <SlotList />
-        <AddMedia block onAdded={offerFill} />
+        <AddMedia block onAdded={(l) => { offerFill(l); tellSound(l); }} />
         <RecordButton />
         <MissingNote media={media} />
         <MediaTools media={media} />

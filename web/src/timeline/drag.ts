@@ -2,6 +2,7 @@
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { Project, TrackId } from '../../../shared/project.ts';
 import { select, selectMany, setDraft, togglePick, useEditor, type Picked } from '../state/editor.ts';
+import { toast } from '../state/ui.ts';
 import { clearHints, HEAD } from './layout.ts';
 
 /** dx dan dy sudah termasuk guliran timeline selama menggeser. Dibatalkan dengan Esc: draft dibuang dan end(false). */
@@ -45,6 +46,16 @@ export function dragTimeline(e: ReactPointerEvent, move: (dx: number, dy: number
   window.addEventListener('pointerup', onEnd, true);
   window.addEventListener('pointercancel', onAbort, true);
   window.addEventListener('keydown', onKey, true);
+}
+
+/** Item di trek yang terkunci tetap bisa dipilih. Kalau dicoba digeser, sebabnya disebutkan. */
+export function refuseDrag(e: ReactPointerEvent) {
+  const x = e.clientX, y = e.clientY;
+  const move = (m: PointerEvent) => { if (Math.hypot(m.clientX - x, m.clientY - y) < 6) return; stop(); toast('Trek ini terkunci, jadi isinya tidak bisa digeser. Buka kuncinya lewat gambar gembok di kiri timeline.', { key: 'terkunci' }); };
+  const stop = () => { window.removeEventListener('pointermove', move, true); window.removeEventListener('pointerup', stop, true); window.removeEventListener('pointercancel', stop, true); };
+  window.addEventListener('pointermove', move, true);
+  window.addEventListener('pointerup', stop, true);
+  window.addEventListener('pointercancel', stop, true);
 }
 
 /** Semua item sejenis di antara item utama dan yang diklik, seperti Shift+klik di daftar file. */

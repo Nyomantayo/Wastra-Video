@@ -7,7 +7,7 @@ import { MIN_CAPTION } from '../features/captions/edit.ts';
 import { commit, commitDraft, setDraft, useEditor } from '../state/editor.ts';
 import { setUi } from '../state/ui.ts';
 import { cx } from '../ui/kit.tsx';
-import { companions, dragTimeline, groupEdges, press, settlePress } from './drag.ts';
+import { companions, dragTimeline, groupEdges, press, refuseDrag, settlePress } from './drag.ts';
 import { InlineText } from './InlineText.tsx';
 import { clearHints, PAD, snapDelta, snapPoints } from './layout.ts';
 import { blockMenu } from './menus.tsx';
@@ -21,7 +21,8 @@ export const CaptionBlock = memo(function CaptionBlock({ c, zoom, min, max, lane
   const act = (what: 'move' | 'left' | 'right') => (e: PointerEvent<HTMLElement>) => {
     if (e.button !== 0 || player.keepAlive) return;
     e.stopPropagation();
-    if (!press(e, { kind: 'caption', id: c.id }) || locked) return;
+    if (!press(e, { kind: 'caption', id: c.id })) return;
+    if (locked) return refuseDrag(e);
     const project = useEditor.getState().project!, group = what === 'move' ? companions(c.id) : null;
     if (group) {
       const near = snapPoints(project, group), { edges: all, first } = groupEdges(project, group);

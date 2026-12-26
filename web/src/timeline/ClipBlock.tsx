@@ -18,7 +18,7 @@ import { track } from '../ui/drag.ts';
 import { cx } from '../ui/kit.tsx';
 import { openMenu } from '../ui/Menu.tsx';
 import { thumbStyle, usePeaks, useThumbs } from '../ui/Thumb.tsx';
-import { dragTimeline, press, settlePress } from './drag.ts';
+import { dragTimeline, press, refuseDrag, settlePress } from './drag.ts';
 import { clearHints, PAD, snapDelta, snapPoints, useDragHints, type View } from './layout.ts';
 import { blockMenu } from './menus.tsx';
 import { Wave } from './Wave.tsx';
@@ -42,7 +42,7 @@ export const ClipBlock = memo(function ClipBlock({ p, zoom, view, height, locked
     e.stopPropagation();
     const el = e.currentTarget, x0 = e.clientX - el.getBoundingClientRect().left;
     if (!press(e, { kind: 'clip', id: clip.id })) return;
-    if (locked) return;
+    if (locked) return refuseDrag(e);
     if (e.altKey) { slip(e); return; }
     // Rombongan klip yang dipilih pindah bersama, urutannya tetap.
     const { picked, project } = useEditor.getState(), group = new Set(picked.filter((x) => x.kind === 'clip').map((x) => x.id)), all = layoutClips(project!.clips);

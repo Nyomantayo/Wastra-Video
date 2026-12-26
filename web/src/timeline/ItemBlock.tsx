@@ -16,7 +16,7 @@ import { getMedia, useMedia } from '../state/app.ts';
 import { commitDraft, setDraft, useEditor } from '../state/editor.ts';
 import { cx } from '../ui/kit.tsx';
 import { thumbStyle, usePeaks, useThumbs } from '../ui/Thumb.tsx';
-import { companions, dragTimeline, groupEdges, press, settlePress } from './drag.ts';
+import { companions, dragTimeline, groupEdges, press, refuseDrag, settlePress } from './drag.ts';
 import { clearHints, PAD, snapDelta, snapPoints, useDragHints, type View } from './layout.ts';
 import { blockMenu } from './menus.tsx';
 import { Wave } from './Wave.tsx';
@@ -35,7 +35,8 @@ export const ItemBlock = memo(function ItemBlock(props: Props) {
   const act = (what: 'move' | 'left' | 'right') => (e: PointerEvent<HTMLElement>) => {
     if (e.button !== 0) return;
     e.stopPropagation();
-    if (!press(e, { kind, id: item.id }) || locked) return;
+    if (!press(e, { kind, id: item.id })) return;
+    if (locked) return refuseDrag(e);
     const project = useEditor.getState().project!, group = what === 'move' ? companions(item.id) : null, points = snapPoints(project, group ?? item.id), end = item.start + item.duration;
     // Audio dan video kecil tidak bisa lebih panjang dari rekamannya, dan memotong awalnya ikut memajukan isinya.
     const from = clipLike?.in ?? 0, length = clipLike ? getMedia(clipLike.mediaId)?.duration || Infinity : Infinity;

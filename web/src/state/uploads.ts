@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import type { Media } from '../../../shared/project.ts';
 import { api, upload } from '../lib/api.ts';
 import { putMedia, refreshLibrary } from './app.ts';
-import { toast, toastError } from './ui.ts';
+import { setUi, toast, toastError } from './ui.ts';
 
 export interface Upload { id: number; name: string; size: number; progress: number }
 /** picking: jendela pilih file Windows sedang terbuka */
@@ -31,6 +31,11 @@ export async function uploadAll(files: Iterable<File>): Promise<Media[]> {
     try { done.push(await uploadFile(f, f.name)); } catch (e) { toastError(e); }
   }
   return done;
+}
+/** File suara tidak tampil di daftar rekaman, jadi letaknya disebutkan. */
+export function tellSound(list: readonly Media[]): void {
+  const l = list.filter((m) => m.kind === 'audio');
+  if (l.length) toast(l.length === 1 ? `“${l[0]!.name}” ada di panel Musik` : `${l.length} file suara ada di panel Musik`, { ms: 9000, action: { label: 'Buka Musik', run: () => setUi({ tab: 'music' }) } });
 }
 /** Pilih file lewat jendela Windows. File besar dipakai dari tempatnya, tidak disalin. */
 export async function pickMedia(): Promise<Media[]> {

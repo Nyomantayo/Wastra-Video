@@ -97,6 +97,7 @@ export function toast(text: string, o: Partial<Omit<Toast, 'id' | 'text'>> & { m
   setTimeout(() => closeToast(id), ms ?? (t.tone === 'error' ? 8000 : 4500));
 }
 export const closeToast = (id: number) => setUi((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+/** Galat yang sama tidak ditumpuk: yang baru menggantikan yang lama. */
 export const toastError = (e: unknown) => toast(e instanceof Error ? e.message : String(e), {
-  tone: 'error', ...((e as { extra?: string } | null)?.extra ? { action: { label: 'Pasang', run: () => setUi({ dialog: 'setup' }) }, ms: 15_000 } : {}),
+  tone: 'error', key: `galat ${e instanceof Error ? e.message : String(e)}`, ...((e as { extra?: string } | null)?.extra ? { action: { label: 'Pasang', run: () => setUi({ dialog: 'setup' }) }, ms: 15_000 } : {}),
 });

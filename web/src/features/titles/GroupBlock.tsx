@@ -6,7 +6,7 @@ import type { Overlay } from '../../../../shared/project.ts';
 import type { Layer } from '../../../../shared/tracks.ts';
 import { player } from '../../engine/player.ts';
 import { commitDraft, selectMany, setDraft, togglePick, useEditor } from '../../state/editor.ts';
-import { companions, dragTimeline, groupEdges } from '../../timeline/drag.ts';
+import { companions, dragTimeline, groupEdges, refuseDrag } from '../../timeline/drag.ts';
 import { clearHints, PAD, snapDelta, snapPoints } from '../../timeline/layout.ts';
 import { groupMenu } from '../../timeline/menus.tsx';
 import { cx } from '../../ui/kit.tsx';
@@ -27,7 +27,7 @@ export const GroupBlock = memo(function GroupBlock({ layer, zoom, top, lane, ind
     if (e.ctrlKey || e.metaKey) { if (selected) for (const o of items) togglePick({ kind: 'overlay', id: o.id }); else selectMany([...picked, ...withGroup(items[0]!)]); return; }
     if (e.shiftKey && picked.length) { selectMany([...picked, ...withGroup(items[0]!)]); return; }
     if (!items.every((o) => chosen.has(o.id))) all();
-    if (locked) return;
+    if (locked) return refuseDrag(e);
     const others = what === 'move' ? companions(items[0]!.id) : null, points = snapPoints(project!, others ?? new Set(items.map((o) => o.id))), { edges, first } = others ? groupEdges(project!, others) : { edges: [start, end], first: start };
     dragTimeline(e, (dx, dy) => {
       const dt = dx / zoom, ops: OpInput[] = [];

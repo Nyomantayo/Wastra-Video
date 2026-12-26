@@ -19,7 +19,7 @@ import { Transport } from '../preview/Transport.tsx';
 import { useApp } from '../state/app.ts';
 import { closeProject, openProject, select, useEditor } from '../state/editor.ts';
 import { setUi, useUi, type LeftTab } from '../state/ui.ts';
-import { uploadAll } from '../state/uploads.ts';
+import { tellSound, uploadAll } from '../state/uploads.ts';
 import { Timeline } from '../timeline/Timeline.tsx';
 import { Button, Empty, Spinner } from '../ui/kit.tsx';
 import { EditorBar } from './EditorBar.tsx';
@@ -86,7 +86,7 @@ function Workspace() {
       onPointerDownCapture={keepTyped}
       onDragOver={(e) => { if (files(e)) { e.preventDefault(); setDropping(true); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false); }}
-      onDrop={(e) => { if (files(e)) { e.preventDefault(); setDropping(false); setUi({ tab: 'media' }); void uploadAll(e.dataTransfer.files).then(offerFill); } }}
+      onDrop={(e) => { if (files(e)) { e.preventDefault(); setDropping(false); setUi({ tab: 'media' }); void uploadAll(e.dataTransfer.files).then((l) => { offerFill(l); tellSound(l); }); } }}
     >
       <EditorBar />
       <Offline />
