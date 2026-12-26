@@ -1,19 +1,50 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, statfsSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+export const VERSION = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string }).version;
+
+// ---------- paket siap pakai ----------
+/**
+ * Paket siap pakai (scripts/make-package.ts) berisi kode di <folder>/app/<versi>/, ditandai paket.json. Folder kode diganti utuh
+ * saat memperbarui versi, jadi tidak ada data yang boleh disimpan di dalamnya: proyek di folder Video milik pemakai, pilihan aplikasi
+ * di AppData, alat unduhan di <folder>/tools.
+ */
+export const PACKAGED = existsSync(join(ROOT, 'paket.json'));
+/** Folder yang terlihat oleh pemakai sebagai aplikasinya. */
+export const APP_DIR = PACKAGED ? resolve(ROOT, '../..') : ROOT;
+/** Tes dan server tambahan (EDITOR_WORKSPACE) tidak menyentuh pilihan yang asli. */
+export const STATE_DIR = process.env.WASTRA_STATE ? resolve(process.env.WASTRA_STATE) : process.env.EDITOR_WORKSPACE ? resolve(process.env.EDITOR_WORKSPACE)
+  : PACKAGED ? join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'Wastra Video') : join(ROOT, '.cache');
+export interface Prefs { /** cari versi baru di GitHub, paling banyak sekali sehari */ updates?: boolean; checkedAt?: number; latest?: { version: string; url: string } | null; /** folder alat yang terakhir dipakai */ tools?: string }
+const PREFS = join(STATE_DIR, 'pilihan.json');
+export function readPrefs(): Prefs { try { return JSON.parse(readFileSync(PREFS, 'utf8')) as Prefs; } catch { return {}; } }
+export function writePrefs(patch: Prefs): void {
+  mkdirSync(STATE_DIR, { recursive: true });
+  writeFileSync(`${PREFS}.tmp`, JSON.stringify({ ...readPrefs(), ...patch }));
+  renameSync(`${PREFS}.tmp`, PREFS);
+}
+
+/** Versi baru yang diekstrak ke folder lain memakai alat dari folder lama, supaya unduhan besar tidak diulang. */
+function packagedTools(): string {
+  const own = join(APP_DIR, 'tools'), before = readPrefs().tools;
+  return !existsSync(join(own, 'ffmpeg')) && before && existsSync(join(before, 'ffmpeg')) ? before : own;
+}
 /** Tempat model, suara AI, dan Python yang diunduh. Bisa dipakai bersama oleh beberapa salinan kode lewat WASTRA_TOOLS. */
-export const TOOLS = process.env.WASTRA_TOOLS ? resolve(process.env.WASTRA_TOOLS) : ROOT;
+export const TOOLS = process.env.WASTRA_TOOLS ? resolve(process.env.WASTRA_TOOLS) : PACKAGED ? packagedTools() : ROOT;
+/** Program yang dipasang dari dalam aplikasi: FFmpeg, Python, dan pengolah gambar untuk komputer tanpa kartu grafis. */
+export const PROGRAMS = PACKAGED ? TOOLS : join(TOOLS, 'tools');
 
 // ---------- tempat penyimpanan ----------
 /** Huruf drive dibuat besar hanya di sini, untuk ditampilkan. ROOT dibiarkan apa adanya: Node menganggap c:/ dan C:/ dua modul berbeda. */
-export const DEFAULT_WORKSPACE = join(ROOT, 'workspace').replace(/^[a-z]:/, (d) => d.toUpperCase());
+export const DEFAULT_WORKSPACE = (PACKAGED ? join(homedir(), 'Videos', 'Wastra Video') : join(ROOT, 'workspace')).replace(/^[a-z]:/, (d) => d.toUpperCase());
 /** Lokasi dari variabel lingkungan (tes, server tambahan) tidak bisa diganti lewat aplikasi. */
 export const LOCKED = !!process.env.EDITOR_WORKSPACE;
 /** WASTRA_SETTINGS hanya dipakai tes, supaya tidak menyentuh pengaturan yang asli. */
-const SETTINGS = process.env.WASTRA_SETTINGS ? resolve(process.env.WASTRA_SETTINGS) : join(ROOT, 'storage.json');
+const SETTINGS = process.env.WASTRA_SETTINGS ? resolve(process.env.WASTRA_SETTINGS) : join(PACKAGED ? STATE_DIR : ROOT, 'storage.json');
 /** Salinan yang ditinggalkan setelah pindah. files = [alamat relatif, ukuran, waktu ubah] saat isinya dicocokkan. */
 export interface OldCopy { path: string; to: string; bytes: number; files: [string, number, number][] }
 export interface Settings { path?: string; old?: OldCopy[] }
@@ -25,6 +56,7 @@ export function readSettings(): Settings {
   }
 }
 export function writeSettings(s: Settings): void {
+  mkdirSync(dirname(SETTINGS), { recursive: true });
   writeFileSync(`${SETTINGS}.tmp`, JSON.stringify(s));
   renameSync(`${SETTINGS}.tmp`, SETTINGS);
 }

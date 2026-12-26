@@ -7,6 +7,7 @@ import { useEditor } from '../../state/editor.ts';
 import { Button, cx, Segmented, Slider, Switch } from '../../ui/kit.tsx';
 import { More, Tool } from '../common/bits.tsx';
 import { Problem, TaskStatus, useTask } from '../common/tasks.tsx';
+import { NeedsExtra } from '../setup/ExtraCard.tsx';
 import { applyPlan, audible, listenNow, planFor, seconds, setLanguage, setSpeech, useScenes, useSpeech, type Language } from './speech.ts';
 
 const LANGUAGES: { value: Language; label: string }[] = [{ value: 'id', label: 'Indonesia' }, { value: 'en', label: 'Inggris' }, { value: 'auto', label: 'Otomatis' }];
@@ -29,7 +30,7 @@ export function SpeechTool() {
           </div>
           {mode === 'pauses' && <Pauses scenes={scenes} />}
           {mode === 'fillers' && <Fillers scenes={scenes} words={words} />}
-          {!data!.exact && <p className="hint warn">Waktu tiap kata hanya perkiraan, jadi potongannya bisa mengenai kata. Tutup aplikasi, jalankan "npm run setup-whisper", lalu buka lagi.</p>}
+          {!data!.exact && <><p className="hint warn">Waktu tiap kata hanya perkiraan, jadi potongannya bisa mengenai kata.</p><NeedsExtra id="whisper" /></>}
         </>
       )}
       {task ? <TaskStatus of="speech" onRetry={() => void listenNow()} /> : (!data || missing > 0 || !heard) && (

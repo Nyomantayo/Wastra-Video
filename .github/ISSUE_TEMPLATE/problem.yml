@@ -1,0 +1,28 @@
+name: Report a problem (English)
+description: Something is broken, fails, or looks wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting. Anyone can read this, so leave out personal data and videos that others should not see.
+  - type: textarea
+    id: story
+    attributes:
+      label: What happened?
+      description: Include the error message, if any, and what you expected instead. Screenshots help a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat it
+      placeholder: |
+        1. Open a project
+        2. Click ...
+        3. See ...
+  - type: textarea
+    id: technical
+    attributes:
+      label: Technical details
+      description: In Wastra Video, click "Komputer & fitur", then "Laporkan masalah", then "Salin teks", and paste it here. Project names, file names, and folder paths are already removed.
+      render: text

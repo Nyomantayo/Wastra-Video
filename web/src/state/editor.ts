@@ -11,7 +11,7 @@ import type { Project } from '../../../shared/project.ts';
 import { applyOps, type OpInput } from '../../../shared/ops.ts';
 import { api, ApiError, CLIENT_ID, type ProjectState } from '../lib/api.ts';
 import { describeChange } from '../lib/describe.ts';
-import { getMedia, listenProject } from './app.ts';
+import { getMedia, listenProject, useApp } from './app.ts';
 import { share } from './share.ts';
 import { toast, toastError, useUi } from './ui.ts';
 
@@ -89,10 +89,39 @@ function accept(state: ProjectState) {
   set({ canUndo: state.canUndo, canRedo: state.canRedo });
 }
 
+/** Server tidak menjawab: antrean ditahan di halaman ini sampai tersambung lagi. */
+let held = false;
+/** revisi proyek saat tugas terakhir dikirim, ditambah perubahan orang lain sesudahnya */
+let sentRev = 0;
+const countUnsaved = () => useApp.setState({ unsaved: held ? queue.length : 0 });
+/** Tersambung lagi. Tugas yang sedang dikirim saat putus mungkin sudah sempat tersimpan: nomor revisi yang naik menandakan itu. */
+async function resume() {
+  if (!server) return;
+  const id = server.id, cut = held;
+  let state: ProjectState;
+  try { state = await api.project(id); } catch (e) {
+    // Belum benar-benar siap (misalnya server baru menyala); dicoba lagi sebentar lagi.
+    if (cut && (e as ApiError).status === 0) setTimeout(() => void resume(), 2000);
+    return;
+  }
+  if (server?.id !== id) return;
+  if (cut && !sending) {
+    const count = queue.length;
+    if (state.project.rev > sentRev) queue.shift();
+    held = false;
+    countUnsaved();
+    if (count) toast('Tersambung lagi. Perubahan yang tertunda sudah dikirim.', { tone: 'success', key: 'sambung' });
+  }
+  accept(state);
+  rebase();
+  void pump();
+}
+
 async function pump() {
-  if (sending || !queue.length || !server) return;
+  if (sending || held || !queue.length || !server) return;
   const task = queue[0]!, id = server.id;
   sending = task;
+  sentRev = server.rev;
   const finish = () => { if (queue[0] === task) queue.shift(); };
   try {
     const state = task.type === 'ops' ? await api.ops(id, task.ops) : task.type === 'undo' ? await api.undo(id) : await api.redo(id);
@@ -101,12 +130,18 @@ async function pump() {
     accept(state);
   } catch (e) {
     if (server?.id !== id) return;
-    finish();
-    toastError(e);
-    if (e instanceof ApiError && e.status === 0) queue = [];
-    else await api.project(id).then(accept).catch(() => {});
+    if (e instanceof ApiError && e.status === 0) {
+      held = true;
+      // Kalau hanya permintaan ini yang gagal, jalur siaran tidak pernah putus dan tidak ada yang memanggil resume().
+      setTimeout(() => { if (held && useApp.getState().online) void resume(); }, 1500);
+    } else {
+      finish();
+      toastError(e);
+      await api.project(id).then(accept).catch(() => {});
+    }
   } finally {
     sending = null;
+    countUnsaved();
     rebase();
     void pump();
   }
@@ -126,6 +161,7 @@ export function commit(input: OpInput[]): boolean {
   const ops = settle(input);
   try { applyOps(base, ops, lookup); } catch (e) { show(); toastError(e); return false; }
   queue.push({ type: 'ops', ops });
+  countUnsaved();
   rebase();
   void pump();
   return true;
@@ -189,6 +225,8 @@ export async function openProject(id: string) {
 export function closeProject() {
   server = base = null;
   queue = [];
+  held = false;
+  countUnsaved();
   draft = null;
   set({ project: null, selection: null, ...NONE, canUndo: false, canRedo: false, loadError: null });
 }
@@ -198,7 +236,7 @@ listenProject(
     if (!server || e.project.id !== server.id || e.project.rev <= server.rev) return;
     const before = server;
     // Siaran perubahan sendiri bisa tiba sebelum balasan POST: anggap tugas itu sudah selesai.
-    if (e.origin === CLIENT_ID) { if (sending && queue[0] === sending) queue.shift(); }
+    if (e.origin === CLIENT_ID) { if (sending && queue[0] === sending) queue.shift(); } else sentRev++;
     accept(e);
     rebase();
     if (e.origin === CLIENT_ID) return;
@@ -206,7 +244,6 @@ listenProject(
     const what = describeChange(before, e.project);
     toast(`${who} mengubah proyek${what ? `: ${what}` : ''}`, { key: 'external', ms: 9000, action: { label: 'Urungkan', run: undo } });
   },
-  () => {
-    if (server) void api.project(server.id).then((s) => { accept(s); rebase(); }).catch(() => {});
-  },
+  () => void resume(),
 );
+addEventListener('beforeunload', (e) => { if (held && queue.length) e.preventDefault(); });

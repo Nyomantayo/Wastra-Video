@@ -8,10 +8,11 @@ import { putJob, useApp } from '../../state/app.ts';
 import { useEditor } from '../../state/editor.ts';
 import { toast, toastError } from '../../state/ui.ts';
 import { Button, Progress } from '../../ui/kit.tsx';
+import { NeedsExtra } from '../setup/ExtraCard.tsx';
 import { v2 } from './api.ts';
 
 export type TaskKey = 'captions' | 'track' | 'censor' | 'grade' | 'autoedit' | 'beats' | 'thumbnail' | 'youtube' | 'photo' | 'freeze' | 'shorts' | 'speech' | 'mask' | 'match' | 'loudness' | 'sync' | 'motion';
-interface Task { projectId: string; jobId: string | null; message: string; progress: number | null; error: string | null }
+interface Task { projectId: string; jobId: string | null; message: string; progress: number | null; error: string | null; /** fitur pilihan yang harus dipasang dulu */ extra?: string }
 type Tasks = Partial<Record<TaskKey, Task | null>>;
 const useTasks = create<Tasks>(() => ({}));
 const put = (key: TaskKey, patch: Partial<Task> | null) => useTasks.setState((s) => ({ [key]: patch && { ...s[key], ...patch } }) as Tasks);
@@ -73,7 +74,7 @@ export async function runTask<T>(key: TaskKey, message: string, work: (c: TaskCo
   if (!projectId) return null;
   if (current && !current.error) { toast('Yang tadi masih berjalan. Tunggu sebentar.'); return null; }
   cancelled.delete(key);
-  put(key, { projectId, jobId: null, message, progress: null, error: null });
+  put(key, { projectId, jobId: null, message, progress: null, error: null, extra: undefined });
   const gone = () => useEditor.getState().project?.id !== projectId;
   const guard = () => { if (cancelled.has(key) || gone()) throw new Cancelled(); };
   try {
@@ -93,7 +94,7 @@ export async function runTask<T>(key: TaskKey, message: string, work: (c: TaskCo
     put(key, null);
     return out;
   } catch (e) {
-    put(key, e instanceof Cancelled || gone() ? null : { error: e instanceof Error ? e.message : String(e) });
+    put(key, e instanceof Cancelled || gone() ? null : { error: e instanceof Error ? e.message : String(e), extra: (e as { extra?: string }).extra });
     return null;
   }
 }
@@ -102,6 +103,7 @@ export async function runTask<T>(key: TaskKey, message: string, work: (c: TaskCo
 export function TaskStatus({ of, onRetry, note }: { of: TaskKey; onRetry?: () => void; note?: ReactNode }) {
   const { task } = useTask(of);
   if (!task) return null;
+  if (task.error && task.extra) return <NeedsExtra id={task.extra} onReady={() => { clearTask(of); onRetry?.(); }} />;
   if (task.error) return <Problem text={task.error} onRetry={onRetry} onClose={() => clearTask(of)} />;
   return (
     <div className="task" role="status">

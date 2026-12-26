@@ -11,7 +11,7 @@ import type { Media } from '../../../shared/project.ts';
 import { UserError } from '../errors.ts';
 import type { JobContext } from '../jobs.ts';
 import { mediaFile } from '../mediadata.ts';
-import { ROOT } from '../paths.ts';
+import { ROOT, TOOLS } from '../paths.ts';
 import { PYTHON, requireVision } from './models.ts';
 
 type Proc = ChildProcessByStdio<Writable, Readable, Readable>;
@@ -23,7 +23,7 @@ const alive = new Set<Proc>();
 process.on('exit', () => { for (const p of alive) p.kill(); });
 
 function start(): Worker {
-  const proc = spawn(PYTHON, ['-X', 'utf8', join(ROOT, 'scripts', 'vision_worker.py')], { cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+  const proc = spawn(PYTHON, ['-X', 'utf8', join(ROOT, 'scripts', 'vision_worker.py')], { cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', WASTRA_TOOLS: TOOLS } });
   const w: Worker = { proc, onReply: () => {}, onGone: () => {} };
   alive.add(proc);
   let buf = '', err = '';
@@ -55,7 +55,7 @@ export async function askVision<T>(req: { do: string } & Record<string, unknown>
   ctx?.signal.addEventListener('abort', stop, { once: true });
   try {
     const r = await new Promise<Reply>((resolve, reject) => {
-      w.onGone = (why) => reject(new Error(ctx?.signal.aborted ? 'Dibatalkan' : `Mesin penglihatan berhenti: ${why}. Bila berulang, jalankan lagi: npm run setup-vision`));
+      w.onGone = (why) => reject(new Error(ctx?.signal.aborted ? 'Dibatalkan' : `Mesin penglihatan berhenti: ${why}. Bila berulang, pasang ulang fitur penglihatan di “Komputer & fitur”`));
       w.onReply = (m) => {
         if (m.id !== id) return;
         if (m.ok === undefined) ctx?.progress(m.progress ?? 0, m.message);

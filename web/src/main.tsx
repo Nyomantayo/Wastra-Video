@@ -11,6 +11,7 @@ import './styles/timeline.css';
 import './styles/color.css';
 import './styles/titles.css';
 import './features/features.css';
+import './features/setup/setup.css';
 import './features/audio/audio.css';
 
 loadUiFont();

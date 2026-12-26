@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 export type LeftTab = 'media' | 'text' | 'music' | 'voice' | 'background' | 'captions' | 'smart' | 'sound';
 export type VoiceMode = 'record' | 'type' | 'file';
-export type Dialog = 'export' | 'shortcuts' | 'agent' | 'storage' | 'youtube' | 'shorts' | 'autoedit' | 'photo' | 'viewer' | 'board' | 'pastelook' | null;
+export type Dialog = 'export' | 'shortcuts' | 'agent' | 'storage' | 'youtube' | 'shorts' | 'autoedit' | 'photo' | 'viewer' | 'setup' | 'report' | 'board' | 'pastelook' | null;
 /** tinggi trek timeline */
 export type RowSize = 's' | 'm' | 'l';
 export type KeyStyle = 'wastra' | 'premiere';
@@ -97,4 +97,6 @@ export function toast(text: string, o: Partial<Omit<Toast, 'id' | 'text'>> & { m
   setTimeout(() => closeToast(id), ms ?? (t.tone === 'error' ? 8000 : 4500));
 }
 export const closeToast = (id: number) => setUi((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
-export const toastError = (e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: 'error' });
+export const toastError = (e: unknown) => toast(e instanceof Error ? e.message : String(e), {
+  tone: 'error', ...((e as { extra?: string } | null)?.extra ? { action: { label: 'Pasang', run: () => setUi({ dialog: 'setup' }) }, ms: 15_000 } : {}),
+});

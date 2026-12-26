@@ -977,7 +977,7 @@ export function createMcpServer(baseUrl: string): McpServer {
     }
     const all = wordsOnTimeline(p, (id) => s.media[id]), words = all.flatMap((x) => x.words), number = new Map(words.map((w, i) => [w.id, i + 1])), only = a.scene_id ? findScene(p, a.scene_id).clip.id : null, scenes = only ? all.filter((x) => x.clip.id === only) : all;
     if (!scenes.some((x) => x.words.length)) return say(`Nobody speaks in ${only ? 'this scene' : 'the scenes of this project'}, as far as the recogniser can tell (language "${a.language}").`, { words: 0 });
-    const rough = s.exact ? '' : ' Word times are only estimates because the alignment model is missing (npm run setup-whisper), so check the cuts.';
+    const rough = s.exact ? '' : ' Word times are only estimates because the alignment model is missing (the user can install "Pengenal ucapan" under "Komputer & fitur" on the home page), so check the cuts.';
     if (a.action === 'read') {
       const line = (x: Scene) => {
         const gap = (from: number, to: number) => (to - from >= PAUSE.min ? ` (pause ${r2(to - from)} s)` : ''), last = x.words.at(-1);

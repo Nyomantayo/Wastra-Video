@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Media } from '../../../shared/project.ts';
 import { player } from '../engine/player.ts';
 import { extensionOf, micError, Recorder } from '../engine/recorder.ts';
+import { NeedsExtra } from '../features/setup/ExtraCard.tsx';
 import { addAudio } from '../lib/actions.ts';
 import { api, type Voices } from '../lib/api.ts';
 import { clock } from '../lib/format.ts';
@@ -189,7 +190,7 @@ function TypeVoice() {
       }
     } catch (e) { toastError(e); } finally { setBusy(false); }
   };
-  if (voices && !voices.ready) return <div className="stack"><p className="problem">{voices.hint || 'Suara otomatis belum terpasang di komputer ini.'}</p><Button block onClick={load}>Cek lagi</Button></div>;
+  if (voices && !voices.ready) return <NeedsExtra id="tts" onReady={load} />;
   return (
     <div className="stack">
       <textarea className="field" rows={6} aria-label="Naskah" placeholder="Tulis kalimat yang mau dibacakan, misalnya: Pagi ini kita jalan-jalan ke kampung." value={script} onChange={(e) => setUi({ script: e.target.value })} />

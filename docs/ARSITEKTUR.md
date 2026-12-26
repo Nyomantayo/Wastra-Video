@@ -34,6 +34,25 @@ Timeline dipotong menjadi badan klip dan transisi. Klip panjang dibagi lagi per 
 
 Terukur dengan tab uji serta kamera dan mikrofon palsu Chrome: selisih layar dan kamera -6 sampai 4 ms (median), layar dan mikrofon sekitar -11 ms, tanpa frame hilang pada 1440p60 dan 4K60 (RTX 5060 Ti).
 
+## Komputer tanpa NVIDIA
+- **Encoder**: `server/lib/gpu.ts` mencoba NVENC, AMF, lalu QSV dengan ukuran dan pilihan yang persis akan dipakai. Yang gagal dilewati, dan x264/x265 di prosesor selalu menjadi cadangan terakhir.
+- **Kartu ganda**: perangkat OpenCL disebut nomornya, karena FFmpeg menolak komputer yang punya lebih dari satu. Kartu grafis terpisah didahulukan.
+- **Tanpa OpenCL**: kernel yang sama dijalankan prosesor lewat Intel CPU Runtime (fitur pilihan `opencl-cpu`, juga jalan di prosesor AMD). Di Ryzen 5 7500F, 10 detik Full HD butuh 56 detik; RTX 5060 Ti butuh 4 detik. Pengolahan berkelompok (vectorizer) runtime itu dimatikan karena versi 2026.3 salah menghitung area warna.
+
+## Paket siap pakai
+`npm run build` lalu `npm run package` membuat `dist/Wastra-Video-<versi>-windows-x64.zip`; `scripts/installer/wastra-video.iss` membungkus isi yang sama menjadi pemasang.
+
+```
+Wastra Video/
+  Wastra Video.bat      membuka aplikasi
+  app/<versi>/          kode, tampilan, paket npm, dan Node.js; diganti utuh saat memperbarui
+  tools/                FFmpeg, Python, dan model yang diunduh dari dalam aplikasi; tidak ikut diganti
+```
+
+Proyek ada di `Videos/Wastra Video` dan pengaturan di `%LOCALAPPDATA%\Wastra Video`, jadi menghapus atau mengganti folder aplikasi tidak menyentuh keduanya. FFmpeg tidak ikut di paket karena lisensinya GPL; versinya dikunci di `server/lib/ffmpeg-check.ts` beserta sidik jarinya. FFmpeg 8 dan 9 yang sudah ada di komputer tetap bisa dipakai.
+
+`scripts/check-package.ts` mencoba paket itu dari folder kosong tanpa Node.js dan FFmpeg di PATH. Saat pemilik repo mengirim tag `v*`, `.github/workflows/release.yml` menjalankan semua tes, membuat paket dan pemasang, mencobanya, lalu menyiapkan rilis **draf**.
+
 ## Fakta terukur (Insta360 X5, mode 8K30)
 - Sumbu y gambar kalibrasi terbalik terhadap gambar tersimpan; roll dihitung dari 90 derajat; panjang fokus dikali (5376/5312)^2.
 - Sumbu IMU ke badan kamera: x = imuZ, y = imuX, z = imuY. Diuji terhadap 48 kemungkinan pada dua klip.

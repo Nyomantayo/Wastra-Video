@@ -7,21 +7,24 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import { installHint } from './errors.ts';
 import { ffmpeg } from './ffmpeg.ts';
-import { ROOT, TOOLS } from './paths.ts';
+import { PACKAGED, ROOT, TOOLS } from './paths.ts';
 import { normalizeEnglish, normalizeIndonesian, splitSegments } from './tts-text.ts';
 
 export const VENV_PYTHON = path.join(TOOLS, '.venv', ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
 export const VOICES_DIR = path.join(TOOLS, 'assets', 'voices');
 const WORKER = path.join(ROOT, 'scripts', 'tts_worker.py');
-const TMP = path.join(ROOT, '.cache', 'tts');
+/** Folder kode paket siap pakai diganti utuh saat memperbarui versi, jadi tidak ditulisi. */
+const TMP = path.join(PACKAGED ? TOOLS : ROOT, '.cache', 'tts');
 const IDLE_MS = 5 * 60_000;
 const REQUEST_TIMEOUT_MS = 180_000;
 const MAX_CHARS = 10_000;
 const TARGET_LUFS = -16;
-const HINT = 'Voice over offline belum dipasang. Buka terminal di folder project lalu jalankan: node scripts/setup-tts.ts (sekali saja, unduhan sekitar 200 MB).';
+const HINT = installHint('Suara AI');
 
 const HF = 'https://huggingface.co/rhasspy/piper-voices/resolve/6f75de497640247e030d7607ac2a5fe335b6f8e9';
+export const PACKAGES = ['piper-tts==1.9.2', 'onnxruntime==1.32.0'];
 /** Suara yang dipasang oleh scripts/setup-tts.ts. Suara Piper lain juga dikenali bila ditaruh di assets/voices/<id>/<id>.onnx(+.json). */
 export const VOICES = [
   {
@@ -84,7 +87,7 @@ function startWorker(): Proc {
   p.stdin.on('error', () => {});
   const gone = (why: string) => {
     if (proc === p) proc = null;
-    waiting?.reject(new Error(`Mesin suara berhenti: ${why}. Bila berulang, jalankan lagi: node scripts/setup-tts.ts`));
+    waiting?.reject(new Error(`Mesin suara berhenti: ${why}. Bila berulang, pasang ulang Suara AI di “Komputer & fitur”`));
   };
   p.on('error', (e) => gone(e.message));
   p.on('close', (code) => gone(err.trim().split('\n').at(-1) || `kode ${code}`));

@@ -1,6 +1,6 @@
 /** Edit lewat teks: kata yang diucapkan di klip-klip timeline. Potongannya sendiri dihitung shared/speech.ts. */
 import { body, on, oneOf } from '../http.ts';
-import { UserError } from '../lib/errors.ts';
+import { installHint, UserError } from '../lib/errors.ts';
 import { enqueue } from '../lib/jobs.ts';
 import { findMedia, getProject } from '../lib/store.ts';
 import { whisperReady, type Language } from '../lib/whisper.ts';
@@ -28,7 +28,7 @@ on('GET', '/api/projects/:id/speech', ({ p, q }) => speechOf(getProject(p[0]!).p
 on('POST', '/api/projects/:id/speech', async ({ req, p }) => {
   const b = await body(req), id = p[0]!, { project } = getProject(id), language = oneOf(b.language, LANGUAGES, 'language', 'id');
   if (!heard(project).length) throw new UserError('Belum ada klip yang bersuara di timeline. Tambahkan klip dulu, atau naikkan volume suara aslinya.');
-  if (!whisperReady()) throw new UserError('Pengenal ucapan belum terpasang. Jalankan sekali: npm run setup-whisper (mengunduh sekitar 635 MB).', 503);
+  if (!whisperReady()) throw new UserError(installHint('Pengenal ucapan'), 503, 'whisper');
   return enqueue('analyze', `Mendengarkan ucapan: ${project.name}`, { projectId: id }, async ({ signal, progress }) => {
     // Dibaca lagi saat giliran tiba, karena proyek bisa berubah selama mengantre.
     const now = getProject(id).project;

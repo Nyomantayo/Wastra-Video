@@ -624,7 +624,7 @@ export interface Media {
 
 export interface Job {
   id: string;
-  type: 'import' | 'export' | 'convert' | 'analyze';
+  type: 'import' | 'export' | 'convert' | 'analyze' | 'install';
   title: string;
   status: 'queued' | 'running' | 'done' | 'error' | 'cancelled';
   /** 0..1 */

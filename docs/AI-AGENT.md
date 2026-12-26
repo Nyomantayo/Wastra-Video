@@ -12,14 +12,12 @@ Klik dua kali **`start.bat`** di folder project ini. Kalau lebih suka lewat term
 
 Biarkan jendela hitamnya terbuka selama agent bekerja. Editor ada di http://127.0.0.1:3600 dan alamat MCP-nya http://127.0.0.1:3600/mcp. Keduanya hanya bisa diakses dari komputer ini.
 
-Dua fitur butuh pemasangan sekali saja. Semuanya disimpan di dalam folder project:
+Dua fitur butuh pemasangan sekali saja. Buka **Komputer & fitur** di halaman depan, lalu klik **Pasang**. Semuanya disimpan di dalam folder aplikasi:
 
-| Fitur | Perintah | Ukuran |
+| Fitur | Nama di aplikasi | Ukuran |
 |---|---|---|
-| Voice over | `node scripts/setup-tts.ts` | sekitar 200 MB |
-| Teks otomatis dari suara, edit lewat teks | `npm run setup-whisper` | sekitar 635 MB |
-
-Kalau sudah pernah terpasang, perintahnya tidak mengunduh ulang.
+| Voice over | Suara AI | sekitar 200 MB |
+| Teks otomatis dari suara, edit lewat teks | Pengenal ucapan | sekitar 635 MB |
 
 ## 2. Sambungkan agent-nya
 
@@ -155,7 +153,7 @@ Mesin suaranya adalah [Piper](https://github.com/OHF-Voice/piper1-gpl) (GPL-3.0)
 |---|---|
 | Agent berkata editor tidak berjalan | Klik dua kali `start.bat`, lalu ulangi permintaannya |
 | `wastra-video` gagal tersambung di Claude Code | Nyalakan editor, ketik `/mcp`, lalu pilih sambungkan ulang |
-| "Voice over offline belum dipasang" | Jalankan `node scripts/setup-tts.ts` |
-| Teks otomatis meminta pemasangan | Jalankan `npm run setup-whisper` |
+| "Voice over offline belum dipasang" | Pasang **Suara AI** di **Komputer & fitur** (halaman depan) |
+| Teks otomatis meminta pemasangan | Pasang **Pengenal ucapan** di **Komputer & fitur** (halaman depan) |
 | Kamera melenceng di tengah scene | Rekaman sambil berjalan membuat arah objek bergeser. Minta: *"ikuti objeknya dengan follow_object"* |
 | Kata asing salah dibaca | Tulis sesuai bunyinya di naskah, misalnya "wiken" untuk "weekend", lalu dengarkan lagi |

@@ -17,8 +17,8 @@ import { mediaFile, motionOf, techOf } from './mediadata.ts';
 import { NEUTRAL_SEAM, PARAM_FRAME_FLOATS, PARAM_W, writeParams, writeRow, type FrameParams, type StaticParams } from './params.ts';
 import { captionStrip, coverImage, gradientImage, imageSprite, maskImage, maskSprite, scriptFile, shadowImage, shapeSprite, textSprite, type Sprite, type Stream } from './raster.ts';
 import { UserError } from './errors.ts';
+import { gpu, openclArgs } from './gpu.ts';
 import { PREMULTIPLY, rawPictures } from './ffmpeg.ts';
-import { gpu } from './gpu.ts';
 
 /** 29.97 -> 30000/1001, dst. */
 export function rational(fps: number): [number, number] {
@@ -112,7 +112,7 @@ export class Graph {
   }
   static async create(width: number, height: number, fps: number, count: number, deep = false): Promise<Graph> {
     const g = await gpu();
-    if (!g.opencl) throw new UserError('GPU dengan OpenCL tidak terdeteksi, padahal dibutuhkan untuk render 360. Perbarui driver kartu grafis lalu nyalakan ulang aplikasi.', 503);
+    if (!g.opencl) throw new UserError('Kartu grafis di komputer ini belum bisa dipakai untuk mengolah gambar (OpenCL tidak ditemukan). Buka halaman depan lalu klik “Komputer & fitur” untuk melihat cara mengatasinya.', 503);
     return new Graph(width, height, fps, count, g.cuda, deep);
   }
   label(p = 'v') { return `${p}${this.labels++}`; }
@@ -542,7 +542,7 @@ export class Graph {
     // Windows membatasi panjang perintah (32 ribu huruf), jadi susunan filter yang panjang dibaca FFmpeg dari file.
     const script = filters.join(';'), long = script.length > 6000;
     return {
-      args: ['-init_hw_device', 'opencl=ocl', '-filter_hw_device', 'ocl', '-filter_complex_threads', '4', ...inputs.flat(), ...(long ? ['-/filter_complex', scriptFile(script)] : ['-filter_complex', script]), '-map', `[${out}]`, '-frames:v', String(this.count), ...encode],
+      args: [...openclArgs(), '-filter_complex_threads', '4', ...inputs.flat(), ...(long ? ['-/filter_complex', scriptFile(script)] : ['-filter_complex', script]), '-map', `[${out}]`, '-frames:v', String(this.count), ...encode],
       input: n ? this.params() : undefined, pipes: this.pipes,
     };
   }

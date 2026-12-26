@@ -1,13 +1,14 @@
 # Kontrak API (server <-> UI <-> MCP)
 
-Server: `http://127.0.0.1:3600` (env `PORT`), hanya bisa diakses dari komputer ini. Semua JSON. Galat: status 4xx/5xx dengan `{ "error": "pesan yang bisa ditindaklanjuti, bahasa Indonesia" }`.
+Server: `http://127.0.0.1:3600` (env `PORT`), hanya bisa diakses dari komputer ini. Semua JSON. Galat: status 4xx/5xx dengan `{ "error": "pesan yang bisa ditindaklanjuti, bahasa Indonesia" }`. Bila penyebabnya fitur pilihan yang belum dipasang, ada juga `extra` = id fiturnya (lihat [Komputer dan fitur pilihan](#komputer-dan-fitur-pilihan)).
 Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `shared/ops.ts`.
 
 ## Umum
 | Metode & path | Isi |
 |---|---|
-| `GET /api/health` | `{ ok, version, gpu: { opencl, nvenc, name }, disk: { freeBytes }, cacheBytes, mcpUrl }` |
-| `GET /api/events` | SSE. Event: `media` (Media), `media-removed` ({id}), `job` (Job), `project` ({project, origin, canUndo, canRedo}), `projects` (ringkasan[]), `storage` ({path, missing, moving, error}) |
+| `GET /api/health` | `{ ok, version, ffmpeg, gpu: { opencl, onCpu, deviceName, encoder, name, ... }, disk: { freeBytes }, cacheBytes, mcpUrl }`. `encoder`: `nvenc`, `amf`, `qsv`, atau `cpu`. |
+| `GET /api/hello` | `{ app: "wastra-video", version, pid }`. Dijawab seketika; dipakai peluncur untuk mengenali aplikasi yang sudah berjalan. |
+| `GET /api/events` | SSE. Event: `media` (Media), `media-removed` ({id}), `job` (Job), `project` ({project, origin, canUndo, canRedo}), `projects` (ringkasan[]), `storage` ({path, missing, moving, error}), `health` (kemampuan komputer dibaca ulang), `update` (ada versi baru) |
 
 ## Media
 | | |
@@ -21,7 +22,7 @@ Tipe: `shared/project.ts` (Project, Clip, Media, Job, ...). Operasi edit: `share
 | `POST /api/media/:id/steady` | Baca goyangan video biasa (job `analyze`, sekali per rekaman; 10 menit Full HD kira-kira setengah menit). Berjalan sendiri begitu `steady` sebuah klip dinyalakan. |
 | `GET /api/media/:id/steady` | Data goyangannya: Float32 LE, dipakai preview. 404 bila `hasShake` false. |
 | `POST /api/media/:id/derive` `{kind: 'reverse' \| 'smooth', start, end, factor?, sound?, method?: 'auto' \| 'basic'}` | Buat media turunan dari sebagian rekaman (job `convert`, `result: {mediaId}`): diputar mundur, atau `factor` (2..8) gambar untuk tiap gambar asli. `sound` = suara ikut dibalik. `basic` = tanpa model RIFE. Permintaan yang sudah tercakup turunan lama dijawab dengan yang lama. Pindahkan klipnya dengan operasi `clip.source`. |
-| `GET /api/slowmo` | `{ ai }`: apakah RIFE sudah dipasang (`npm run setup-slowmo`). |
+| `GET /api/slowmo` | `{ ai }`: apakah RIFE sudah dipasang (fitur pilihan `slowmo`). |
 | `POST /api/media/:id/rebuild` | Siapkan ulang proxy & kalibrasi. |
 | `POST /api/cache/clear` | Hapus potongan render sementara buatan aplikasi (hanya atas permintaan pengguna). Balas `{freed}`. |
 | `PUT /api/media/upload?name=liburan.insv` body = byte mentah | Simpan ke folder `uploads`, lalu impor. Query opsional `transcript`. Balas `Media`. |
@@ -162,6 +163,20 @@ Rekaman hanya bisa dimulai dari browser (izin layar, kamera, dan mikrofon dimint
 | `GET/POST /api/naskah`, `PUT/DELETE /api/naskah/:id` `{name?, text?}` | Naskah teleprompter. Yang dihapus dipindah ke `trash`. |
 
 `sync` pada video kecil dan suara berisi id media klip utama yang direkam bersamaan. Selama terisi, keduanya ikut terpotong dan bergeser bersama klip itu. `shadow` (0..1) pada klip = bayangan di belakang bingkai yang diperkecil.
+
+## Komputer dan fitur pilihan
+| | |
+|---|---|
+| `GET /api/pc` | `PcInfo` (`shared/pc.ts`): FFmpeg, kartu grafis, prosesor, memori, disk. `checkPc()` di file yang sama mengubahnya menjadi kalimat untuk pemakai. |
+| `POST /api/pc/check` | Memeriksa ulang, misalnya setelah memasang FFmpeg atau driver. |
+| `GET /api/extras` | Fitur yang bisa dipasang dari dalam aplikasi: `[{ id, name, text, license, source, bytes, disk, ready, offered, ... }]` |
+| `POST /api/extras/:id/install` | Job `install` dengan `result: { extra }`. Dibatalkan lewat `/api/jobs/:id/cancel`; unduhan yang terputus diteruskan saat dicoba lagi. |
+| `GET /api/report` | `{ text, issueUrl }`: laporan masalah untuk dibaca lalu disalin pemakai sendiri. Tanpa nama akun, email, proyek, maupun file; folder pemakai ditulis `~`. |
+| `GET /api/update`, `POST /api/update` `{enabled?, check?}` | Versi terbaru menurut GitHub Releases. Paling sering sekali sehari, bisa dimatikan, dan diam bila tanpa internet. Permintaannya tidak memuat data pemakai. |
+
+**Menambah fitur pilihan:** buat `scripts/setup-<nama>.ts` memakai `scripts/setup-lib.ts` (unduhan dengan sidik jari, kemajuan, dan Python milik aplikasi), lalu tambahkan satu baris ke `EXTRAS` di `server/lib/extras.ts`. Kartu, tombol pasang, dan pembatalannya muncul sendiri. Filter FFmpeg baru dicatat di `NEEDS` di `server/lib/ffmpeg-check.ts`; tesnya gagal bila lupa.
+
+**Variabel untuk mencoba keadaan komputer lain:** `WASTRA_ENCODER=nvenc|amf|qsv|cpu`, `WASTRA_OPENCL=cpu` (atau nomor perangkat, misalnya `0.0`), `WASTRA_PYTHON=sendiri` (anggap Python tidak ada), `FFMPEG_PATH` dan `FFPROBE_PATH`, `WASTRA_TOOLS` (folder alat dan model), `WASTRA_UPDATE_URL` (alamat pengganti pemeriksa versi), `WASTRA_NO_BROWSER=1`.
 
 ## Fitur pintar, suara, dan YouTube
 Lihat [FITUR-V2.md](FITUR-V2.md): pelacakan objek, deteksi dan sensor wajah, warna otomatis, edit otomatis, teks otomatis, SRT, ketukan, efek suara, thumbnail, dan paket YouTube.

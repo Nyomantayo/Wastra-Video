@@ -73,7 +73,7 @@ export function deriveMedia(m: Media, o: DeriveRequest): Job {
 /** Turunan akan dirender sekali lagi saat ekspor, jadi disimpan setingkat lebih baik daripada hasil ekspor. */
 async function master(w: number, h: number, fps: number): Promise<string[]> {
   const a = await encoderArgs(w, h, 'high', fps), more = (k: string, f: (v: string) => string) => { const i = a.indexOf(k); if (i >= 0) a[i + 1] = f(a[i + 1]!); };
-  for (const k of ['-cq', '-crf']) more(k, (v) => String(Number(v) - 4));
+  for (const k of ['-cq', '-crf', '-qp_i', '-qp_p', '-global_quality', '-q:v']) more(k, (v) => String(Number(v) - 4));
   for (const k of ['-maxrate', '-bufsize']) more(k, (v) => `${parseInt(v) * 2}M`);
   return [...a, '-an', '-video_track_timescale', '90000'];
 }

@@ -1,4 +1,5 @@
 /** Server lokal Wastra Video: REST + SSE + MCP + file statis UI. Hanya menerima koneksi dari komputer ini. */
+import './lib/errorwatch.ts';
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -13,14 +14,17 @@ import { convertMedia, exportInfo, exportProject, FORMATS, freezeFrame, mediaFra
 import { body, jpeg, json, num, on, oneOf, routes, sendFile, type Handler } from './http.ts';
 import { UserError } from './lib/errors.ts';
 import { publish, subscribe } from './lib/events.ts';
+import { checkFfmpeg } from './lib/ffmpeg-check.ts';
 import { gpu } from './lib/gpu.ts';
-import { cancelJob, listJobs } from './lib/jobs.ts';
+import { cancelJob, listJobs, working } from './lib/jobs.ts';
 import { mediaFile } from './lib/mediadata.ts';
-import { DIR, DISK_RESERVE, freeBytes, ROOT, WORKSPACE, workspaceReady } from './lib/paths.ts';
+import { DIR, DISK_RESERVE, freeBytes, ROOT, VERSION, WORKSPACE, workspaceReady } from './lib/paths.ts';
 import { countWrites, guardStorage } from './lib/storage.ts';
 import * as store from './lib/store.ts';
 
 const PORT = Number(process.env.PORT || 3600), HOST = '127.0.0.1', BASE = `http://${HOST}:${PORT}`;
+/** Kode keluar yang dikenali scripts/start.ts untuk mencoba port berikutnya. */
+const PORT_TAKEN = 98;
 const evenNum = (v: number) => Math.round(v / 2) * 2;
 
 async function saveUpload(req: IncomingMessage, name: string): Promise<string> {
@@ -40,14 +44,16 @@ async function saveUpload(req: IncomingMessage, name: string): Promise<string> {
 }
 
 // ---------- rute ----------
+/** Dijawab seketika; dipakai scripts/start.ts untuk mengenali editor yang sudah berjalan. */
+on('GET', '/api/hello', () => ({ app: 'wastra-video', version: VERSION, pid: process.pid }));
 on('GET', '/api/health', async () => ({
-  ok: true, version: '1.0.0', gpu: await gpu(), disk: { freeBytes: workspaceReady() ? freeBytes() : 0 },
+  ok: true, version: VERSION, gpu: await gpu(), ffmpeg: (await checkFfmpeg()).state, disk: { freeBytes: workspaceReady() ? freeBytes() : 0 },
   cacheBytes: !workspaceReady() ? 0 : readdirSync(DIR.render).reduce((s, f) => s + (statSync(join(DIR.render, f), { throwIfNoEntry: false })?.size ?? 0), 0), mcpUrl: `${BASE}/mcp`,
 }));
 on('GET', '/api/events', ({ res }) => subscribe(res));
 /** Hanya menghapus potongan render sementara buatan aplikasi, dan hanya bila pengguna menekan tombolnya. */
 on('POST', '/api/cache/clear', () => {
-  if (listJobs().some((j) => j.status === 'running' || j.status === 'queued')) throw new UserError('Tunggu ekspor selesai dulu', 409);
+  if (working()) throw new UserError('Tunggu ekspor selesai dulu', 409);
   let freed = 0;
   for (const f of readdirSync(DIR.render)) if (/^[0-9a-f]{24}\.mp4(\.part\.mp4)?$/.test(f)) { const x = join(DIR.render, f); freed += statSync(x).size; unlinkSync(x); }
   return { freed };
@@ -64,7 +70,7 @@ on('POST', '/api/media/import', async ({ req }) => {
 on('POST', '/api/media/:id/rebuild', ({ p }) => {
   const m = store.getMedia(p[0]!);
   if (m.status === 'processing') throw new UserError('Media ini masih diproses', 409);
-  if (listJobs().some((j) => j.status === 'running' || j.status === 'queued')) throw new UserError('Tunggu ekspor/konversi selesai dulu', 409);
+  if (working()) throw new UserError('Tunggu ekspor/konversi selesai dulu', 409);
   return importFile(m.path, { name: m.name, transcript: m.transcript, force: true, id: m.id });
 });
 on('PUT', '/api/media/upload', async ({ req, q }) => importFile(await saveUpload(req, q.get('name') ?? ''), { name: q.get('name')!, transcript: q.get('transcript') ?? undefined }));
@@ -199,7 +205,7 @@ const server = createServer(async (req, res) => {
   } catch (e) {
     const known = e instanceof UserError || (e as { status?: number }).status;
     if (!known) console.error(req.method, req.url, e);
-    if (!res.headersSent) json(res, { error: (e as Error).message }, (e as { status?: number }).status ?? 500);
+    if (!res.headersSent) json(res, { error: (e as Error).message, ...(e instanceof UserError && e.extra ? { extra: e.extra } : {}) }, (e as { status?: number }).status ?? 500);
     else res.destroy();
   }
 });
@@ -210,12 +216,15 @@ server.listen(PORT, HOST, async () => {
   console.log(`Wastra Video siap: ${BASE}`);
   console.log(`AI agent (MCP):  ${BASE}/mcp`);
   const g = await gpu();
-  console.log(`GPU: ${g.opencl ? 'OpenCL aktif' : 'OpenCL TIDAK ADA'}, encoder ${g.name}`);
+  const f = await checkFfmpeg();
+  console.log(f.state === 'missing' ? 'FFmpeg belum ada. Pasang lewat “Komputer & fitur” di halaman depan.' : `Gambar: ${g.opencl ? `${g.deviceName}${g.onCpu ? ' (prosesor)' : ''}` : 'OpenCL TIDAK ADA'}. Pembuat video: ${g.name}. FFmpeg ${f.version}`);
   publish('health', g);
   resumeImports();
 });
 server.on('error', (e: NodeJS.ErrnoException) => {
-  console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} sudah dipakai. Mungkin editor sudah berjalan: buka ${BASE}` : e);
-  process.exit(1);
+  if (e.code !== 'EADDRINUSE') { console.error(e); process.exit(1); }
+  console.error(`Port ${PORT} sudah dipakai program lain. Kalau itu Wastra Video, buka ${BASE}. Kalau bukan, jalankan lewat start.bat: port lain dipilih otomatis.`);
+  process.exit(PORT_TAKEN);
 });
-for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => process.exit(0));
+// SIGHUP dan SIGBREAK: jendela hitamnya ditutup. Keluar sendiri supaya FFmpeg yang sedang bekerja ikut dihentikan.
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) process.on(s, () => process.exit(0));

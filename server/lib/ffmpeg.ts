@@ -1,13 +1,22 @@
 /** Pembungkus proses FFmpeg/ffprobe. */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Writable } from 'node:stream';
-import { UserError } from './errors.ts';
+import { installHint, UserError } from './errors.ts';
+import { PROGRAMS, ROOT } from './paths.ts';
 import { realProgram } from './program.ts';
 
-export const FFMPEG = realProgram(process.env.FFMPEG_PATH || 'ffmpeg');
-export const FFPROBE = realProgram(process.env.FFPROBE_PATH || 'ffprobe');
+/** FFmpeg yang dipasang dari dalam aplikasi (scripts/setup-ffmpeg.ts). */
+export const FFMPEG_DIR = join(PROGRAMS, 'ffmpeg');
+const locate = (name: 'ffmpeg' | 'ffprobe') => realProgram(process.env[`${name.toUpperCase()}_PATH`] || [join(FFMPEG_DIR, `${name}.exe`)].find((f) => existsSync(f)) || name);
+/** Bisa berubah selama aplikasi berjalan (setelah FFmpeg dipasang), jadi jangan disalin ke konstanta. */
+export let FFMPEG = locate('ffmpeg');
+export let FFPROBE = locate('ffprobe');
+const missing = (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? new UserError(installHint('FFmpeg (mesin pengolah video)'), 503, 'ffmpeg') : e);
 const answer = (...args: string[]) => spawnSync(FFMPEG, args, { encoding: 'utf8', windowsHide: true }).stdout ?? '';
 let major: number | undefined, premultiply: string | undefined;
+export function relocateFfmpeg(): void { FFMPEG = locate('ffmpeg'); FFPROBE = locate('ffprobe'); major = premultiply = undefined; }
 /** Angka depan versi FFmpeg; build harian yang tidak bernomor dianggap yang terbaru. */
 export const ffmpegMajor = () => (major ??= Number(/^ffmpeg version n?(\d+)\./.exec(answer('-version'))?.[1] ?? 99));
 /**
@@ -60,14 +69,14 @@ function track(p: ChildProcess) {
 
 /** Proses FFmpeg yang diatur sendiri oleh pemanggilnya; tetap dihentikan bila server berhenti. */
 export function startFfmpeg(args: string[], stdout: 'pipe' | 'ignore', o: { stdin?: boolean; level?: string } = {}): ChildProcess {
-  const p = spawn(FFMPEG, ['-hide_banner', '-nostdin', '-nostats', '-v', o.level ?? 'error', '-y', ...args], { stdio: [o.stdin ? 'pipe' : 'ignore', stdout, 'pipe'], windowsHide: true });
+  const p = spawn(FFMPEG, ['-hide_banner', '-nostdin', '-nostats', '-v', o.level ?? 'error', '-y', ...args], { stdio: [o.stdin ? 'pipe' : 'ignore', stdout, 'pipe'], cwd: ROOT, windowsHide: true });
   track(p);
   return p;
 }
 
 export async function ffmpeg(o: RunOptions): Promise<void> {
   const args = ['-hide_banner', '-nostdin', '-v', 'error', ...(o.onProgress ? ['-progress', 'pipe:2', '-nostats'] : []), '-y', ...o.args];
-  const p = spawn(FFMPEG, args, { stdio: [o.input ? 'pipe' : 'ignore', o.onStdout ? 'pipe' : 'ignore', 'pipe', ...(o.pipes ?? []).map(() => 'pipe' as const)], cwd: o.cwd, windowsHide: true });
+  const p = spawn(FFMPEG, args, { stdio: [o.input ? 'pipe' : 'ignore', o.onStdout ? 'pipe' : 'ignore', 'pipe', ...(o.pipes ?? []).map(() => 'pipe' as const)], cwd: o.cwd ?? ROOT, windowsHide: true });
   track(p);
   const kill = () => p.kill();
   o.signal?.addEventListener('abort', kill, { once: true });
@@ -86,7 +95,7 @@ export async function ffmpeg(o: RunOptions): Promise<void> {
   if (o.onStdout) p.stdout!.on('data', o.onStdout);
   if (o.input) feed(p.stdin!, o.input);
   o.pipes?.forEach((x, i) => feed(p.stdio[i + 3] as Writable, x));
-  const code = await new Promise<number | null>((res, rej) => { p.on('error', rej); p.on('close', res); });
+  const code = await new Promise<number | null>((res, rej) => { p.on('error', (e) => rej(missing(e))); p.on('close', res); });
   o.signal?.removeEventListener('abort', kill);
   if (o.signal?.aborted) throw new FfmpegError('Dibatalkan');
   if (code !== 0) throw new FfmpegError(`FFmpeg gagal (kode ${code}): ${(err + pending).trim().slice(-1500)}`);
@@ -110,15 +119,17 @@ export async function ffmpegFrames(o: { args: string[]; frameBytes: number; onFr
   });
 }
 
-async function ffprobe(args: string[]): Promise<{ out: string; err: string; code: number | null }> {
-  const p = spawn(FFPROBE, ['-v', 'error', ...args], { windowsHide: true });
+/** Jalankan sampai selesai dan ambil semua yang ditulisnya. Kode keluar tidak diperiksa. */
+export async function capture(program: 'ffmpeg' | 'ffprobe', args: string[]): Promise<{ out: string; err: string; code: number | null }> {
+  const p = spawn(program === 'ffmpeg' ? FFMPEG : FFPROBE, ['-hide_banner', ...args], { stdio: ['ignore', 'pipe', 'pipe'], cwd: ROOT, windowsHide: true });
   track(p);
   let out = '', err = '';
   p.stdout.on('data', (d) => (out += d));
   p.stderr.on('data', (d) => (err += d));
-  const code = await new Promise<number | null>((res, rej) => { p.on('error', rej); p.on('close', res); });
+  const code = await new Promise<number | null>((res, rej) => { p.on('error', (e) => rej(missing(e))); p.on('close', res); });
   return { out, err, code };
 }
+const ffprobe = (args: string[]) => capture('ffprobe', ['-v', 'error', ...args]);
 /** Waktu tampil semua frame video, berurutan (detik). */
 export async function packetTimes(file: string): Promise<number[]> {
   const { out } = await ffprobe(['-select_streams', 'v:0', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', file]);

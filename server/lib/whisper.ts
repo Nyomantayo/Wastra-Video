@@ -1,7 +1,7 @@
 /** Mengenali ucapan dengan Whisper (whisper.cpp di dalam FFmpeg, memakai GPU lewat Vulkan). Semua berjalan di komputer ini. */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { UserError } from './errors.ts';
+import { installHint, UserError } from './errors.ts';
 import { ffmpeg } from './ffmpeg.ts';
 import { TOOLS } from './paths.ts';
 import { speechProbability, speechSpans, type Span } from './vad.ts';
@@ -86,7 +86,7 @@ async function recognize(parts: readonly Float32Array[], language: Language, o: 
 export interface Transcript { said: Said[]; spans: Span[] }
 /** Kenali ucapan dalam beberapa rekaman. Waktu hasil dihitung dari awal tiap rekaman. */
 export async function transcribe(sources: readonly Float32Array[], language: Language, o: { signal?: AbortSignal; onProgress?: (p: number) => void } = {}): Promise<Transcript[]> {
-  if (!whisperReady()) throw new UserError('Pengenal ucapan belum terpasang. Jalankan sekali: npm run setup-whisper (mengunduh sekitar 635 MB).', 503);
+  if (!whisperReady()) throw new UserError(installHint('Pengenal ucapan'), 503, 'whisper');
   const out: Transcript[] = [], jobs: { src: number; from: number; pcm: Float32Array }[] = [];
   for (const [src, pcm] of sources.entries()) {
     const prob = await speechProbability(pcm, VAD, { signal: o.signal, onProgress: (p) => o.onProgress?.((0.3 * (src + p)) / sources.length) });

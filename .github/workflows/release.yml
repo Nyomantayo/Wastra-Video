@@ -1,0 +1,119 @@
+name: Release
+
+# Runs only when the owner pushes a version tag such as v1.2.0. It ends with a DRAFT release: nothing is public until the owner
+# reads it and presses "Publish release" on GitHub.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: windows-2025 # The app only supports Windows. This image includes Inno Setup 6.
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Compare the tag with package.json
+        id: version
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "The tag is $env:GITHUB_REF_NAME but package.json says $version. Update the version in package.json, merge it, then tag that commit." }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Install packages
+        run: npm ci
+      - name: Install the FFmpeg build that users get
+        run: |
+          node scripts/setup-ffmpeg.ts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "$PWD\tools\ffmpeg" >> $env:GITHUB_PATH
+      - name: Check types
+        run: npm run typecheck
+      - name: Run tests
+        run: npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/ci-reporter.mjs --test-reporter-destination=stdout
+      - name: Build the interface
+        run: npm run build
+      - name: Build the package
+        run: node scripts/make-package.ts
+      - name: Try the package like a new user
+        run: node scripts/check-package.ts
+      - name: Build the installer
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 --yes --no-progress }
+          & $iscc /Qp "/DVersion=$env:VERSION" scripts\installer\wastra-video.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install, open, update, and uninstall
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./scripts/installer/check-installer.ps1 -Setup "dist\Wastra-Video-$env:VERSION-setup.exe"
+      - name: Write checksums
+        run: |
+          $lines = Get-ChildItem dist\*.zip, dist\*-setup.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+          [IO.File]::WriteAllText("$PWD\dist\SHA256SUMS.txt", ($lines -join "`n") + "`n")
+          $lines
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # Only this job may write, and it runs no code from the repository or npm.
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: files
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          (cd files && sha256sum --check SHA256SUMS.txt)
+          cat > notes.md <<EOF
+          ## Pasang
+
+          1. Unduh **Wastra-Video-$VERSION-setup.exe**, lalu klik dua kali. Tidak perlu izin administrator.
+          2. Windows mungkin menampilkan "Windows protected your PC", karena aplikasi gratis ini belum punya tanda tangan digital berbayar. Pilih **More info**, lalu **Run anyway**.
+          3. Aplikasi terbuka di browser dan memandu langkah berikutnya.
+
+          Tidak mau memasang? Unduh **Wastra-Video-$VERSION-windows-x64.zip**, ekstrak, lalu klik dua kali **Wastra Video.bat**.
+          Memperbarui? Tutup aplikasinya, lalu pasang versi ini di atasnya. Proyek dan pengaturanmu tetap ada.
+
+          ## Install
+
+          1. Download **Wastra-Video-$VERSION-setup.exe** and double-click it. No administrator rights needed.
+          2. Windows may show "Windows protected your PC" because this free app has no paid digital signature yet. Choose **More info**, then **Run anyway**.
+          3. The app opens in your browser and guides you through the next step.
+
+          Prefer not to install? Download **Wastra-Video-$VERSION-windows-x64.zip**, extract it, and double-click **Wastra Video.bat**.
+          Updating? Close the app, then install this version on top. Your projects and settings stay.
+
+          Checksums: \`SHA256SUMS.txt\`
+          EOF
+          gh release create "v$VERSION" files/* --draft --verify-tag --title "Wastra Video $VERSION" --notes-file notes.md --generate-notes

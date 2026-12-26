@@ -4,7 +4,7 @@ import type { OpInput } from '../../../shared/ops.ts';
 export interface ProjectState { project: Project; canUndo: boolean; canRedo: boolean }
 export interface ProjectSummary { id: string; name: string; updatedAt: string; duration: number; clips: number; width: number; height: number; coverMediaId: string | null }
 export interface LibraryFile { path: string; name: string; size: number; kind: Media['kind']; mediaId: string | null }
-export interface Health { ok: boolean; version: string; gpu: { opencl: boolean; nvenc: boolean; name: string }; disk: { freeBytes: number }; cacheBytes: number; mcpUrl: string }
+export interface Health { ok: boolean; version: string; ffmpeg: 'ok' | 'partial' | 'broken' | 'missing'; gpu: { opencl: boolean; onCpu: boolean; nvenc: boolean; name: string }; disk: { freeBytes: number }; cacheBytes: number; mcpUrl: string }
 export interface ThumbInfo { count: number; cols: number; tileW: number; tileH: number; interval: number }
 /** rms = rata-rata per petak; tidak ada pada media yang disiapkan versi lama */
 export interface Peaks { rate: number; peaks: number[]; rms?: number[] }
@@ -26,10 +26,12 @@ export const CLIENT_ID = `ui-${Math.random().toString(36).slice(2, 10)}`;
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) { super(message); this.status = status; }
+  /** fitur pilihan yang perlu dipasang dulu; pesan galatnya ditampilkan bersama tombol pasang */
+  extra?: string;
+  constructor(message: string, status: number, extra?: string) { super(message); this.status = status; this.extra = extra; }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api${path}`, { method, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
@@ -39,7 +41,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const text = await res.text();
   let data: unknown = null;
   try { data = text ? JSON.parse(text) : null; } catch { /* bukan JSON */ }
-  if (!res.ok) throw new ApiError((data as { error?: string } | null)?.error ?? `Permintaan gagal (${res.status})`, res.status);
+  if (!res.ok) { const e = data as { error?: string; extra?: string } | null; throw new ApiError(e?.error ?? `Permintaan gagal (${res.status})`, res.status, e?.extra); }
   return data as T;
 }
 const id = encodeURIComponent;

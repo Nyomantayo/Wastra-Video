@@ -151,17 +151,19 @@ export async function calibrateSeam(file: string, info: InsvInfo, duration: numb
   const mapA = stripMap(lensBlock(info, 0, NEUTRAL_SEAM)), mapB = stripMap(lensBlock(info, 1, NEUTRAL_SEAM));
   const matches: Match[] = [];
   const every = Math.max(1, duration / 60);
-  const chain = (i: number, l: string) => `[0:v:${i}]select='isnan(prev_selected_t)+gte(t-prev_selected_t,${every.toFixed(3)})',scale_cuda=${IMG}:${IMG}:format=nv12,hwdownload,format=nv12,format=gray[${l}]`;
+  const chain = (i: number, l: string, cuda: boolean) => `[0:v:${i}]select='isnan(prev_selected_t)+gte(t-prev_selected_t,${every.toFixed(3)})',${cuda ? `scale_cuda=${IMG}:${IMG}:format=nv12,hwdownload,format=nv12` : `scale=${IMG}:${IMG}:flags=bilinear`},format=gray[${l}]`;
   let idx = 0;
-  await ffmpegFrames({
-    args: ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda', '-skip_frame', 'nokey', '-i', file,
-      '-filter_complex', `${chain(0, 'a')};${chain(1, 'b')};[a][b]vstack[v]`, '-map', '[v]', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'],
+  const read = (cuda: boolean) => ffmpegFrames({
+    args: [...(cuda ? ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda'] : []), '-skip_frame', 'nokey', '-i', file,
+      '-filter_complex', `${chain(0, 'a', cuda)};${chain(1, 'b', cuda)};[a][b]vstack[v]`, '-map', '[v]', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'],
     frameBytes: IMG * IMG * 2,
     onFrame: (buf) => {
       const A = sample(buf.subarray(0, IMG * IMG), mapA), B = sample(buf.subarray(IMG * IMG), mapB);
       matchStrips(A, B, idx++ * every, matches);
     },
   });
+  // Tanpa kartu NVIDIA keyframe-nya didekode prosesor: lebih lama, hasilnya setara.
+  await read(true).catch(() => { matches.length = idx = 0; return read(false); });
   if (matches.length < 40) return neutral;
 
   // Setel rotasi lensa belakang (x,y,z) dengan Gauss-Newton + bobot Huber; prior menahan nilai yang tak teramati.

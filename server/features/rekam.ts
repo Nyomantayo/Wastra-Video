@@ -274,7 +274,7 @@ async function finish(r: Recording): Promise<void> {
 // ---------- naskah teleprompter ----------
 export interface Script { id: string; name: string; text: string; updatedAt: string }
 const scriptFile = () => join(WORKSPACE, 'scripts.json');
-const scripts = (): Script[] => (existsSync(scriptFile()) ? (JSON.parse(readFileSync(scriptFile(), 'utf8')) as Script[]) : []);
+export const scripts = (): Script[] => (existsSync(scriptFile()) ? (JSON.parse(readFileSync(scriptFile(), 'utf8')) as Script[]) : []);
 const writeScripts = (list: Script[]) => { writeFileSync(`${scriptFile()}.tmp`, JSON.stringify(list, null, 1)); renameSync(`${scriptFile()}.tmp`, scriptFile()); publish('naskah', { count: list.length }); };
 export function saveScript(id: string | null, input: unknown): Script {
   const b = parse(z.object({ name: z.string().trim().min(1).max(120).optional(), text: z.string().max(200_000).optional() }), input), list = scripts(), old = list.find((s) => s.id === id);

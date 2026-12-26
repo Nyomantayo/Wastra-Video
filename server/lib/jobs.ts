@@ -13,7 +13,9 @@ type Work = (ctx: JobContext) => Promise<Partial<Job> | void>;
 const jobs = new Map<string, Job>();
 const control = new Map<string, AbortController>();
 type Lane = { busy: boolean; queue: { job: Job; work: Work }[] };
-const lanes: { heavy: Lane; analyze: Lane } = { heavy: { busy: false, queue: [] }, analyze: { busy: false, queue: [] } };
+const lanes: Record<'heavy' | 'analyze' | 'install', Lane> = { heavy: { busy: false, queue: [] }, analyze: { busy: false, queue: [] }, install: { busy: false, queue: [] } };
+/** Pemasangan fitur tidak menyentuh media, cache, dan hasil ekspor, jadi tidak menghalangi pekerjaan lain. */
+export const working = () => listJobs().some((j) => j.type !== 'install' && (j.status === 'running' || j.status === 'queued'));
 
 /** Perkiraan sisa waktu dari laju 45 detik terakhir (potongan yang sudah tersimpan melompat cepat, jadi rata-rata sejak awal menyesatkan). */
 export function remaining(samples: [ms: number, p: number][]): string {
@@ -30,7 +32,7 @@ export function enqueue(type: Job['type'], title: string, extra: Partial<Job>, w
   const job: Job = { id: newId('job'), type, title, status: 'queued', progress: 0, message: 'Menunggu giliran', createdAt: new Date().toISOString(), ...extra };
   jobs.set(job.id, job);
   control.set(job.id, new AbortController());
-  const lane = type === 'analyze' ? lanes.analyze : lanes.heavy;
+  const lane = type === 'analyze' ? lanes.analyze : type === 'install' ? lanes.install : lanes.heavy;
   lane.queue.push({ job, work });
   publish('job', job);
   void pump(lane);
@@ -62,7 +64,7 @@ async function pump(lane: Lane): Promise<void> {
           if (message) text = message;
           const now = Date.now();
           if (now - (samples.at(-1)?.[0] ?? 0) > 1000) { samples.push([now, job.progress]); if (samples.length > 60) samples.shift(); }
-          job.message = text + (job.type === 'export' || job.type === 'convert' ? remaining(samples) : '');
+          job.message = text + (job.type === 'analyze' || job.type === 'import' ? '' : remaining(samples));
           if (now - last > 200) { last = now; publish('job', job); }
         },
       });

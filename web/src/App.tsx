@@ -1,4 +1,6 @@
 import { lazy, Suspense } from 'react';
+import { ReportDialog } from './features/setup/ReportDialog.tsx';
+import { SetupDialog } from './features/setup/SetupDialog.tsx';
 import { AgentDialog } from './home/AgentDialog.tsx';
 import { Convert } from './home/Convert.tsx';
 import { Home } from './home/Home.tsx';
@@ -23,6 +25,8 @@ export function App() {
       {route.page === 'record' && <Suspense fallback={<div className="page-wait"><Spinner size={22} /></div>}><Rekam projectId={route.project} /></Suspense>}
       {missing ? <StorageMissing /> : dialog === 'storage' && <StorageDialog onClose={close} />}
       {dialog === 'agent' && <AgentDialog onClose={close} />}
+      {dialog === 'setup' && !missing && <SetupDialog onClose={close} />}
+      {dialog === 'report' && <ReportDialog onClose={close} />}
       <MenuHost />
       <Toasts />
       <TooltipHost />

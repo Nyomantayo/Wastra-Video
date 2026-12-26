@@ -1,5 +1,6 @@
 import { ArrowRight, Clapperboard, Copy, EllipsisVertical, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { HomeNotice } from '../features/setup/HomeNotice.tsx';
 import { api, type ProjectSummary } from '../lib/api.ts';
 import { ago, clock } from '../lib/format.ts';
 import { go } from '../lib/route.ts';
@@ -27,6 +28,7 @@ export function Home() {
     <div className="home">
       <TopBar />
       <Offline />
+      <HomeNotice />
       <main>
         <div className="start">
           <section className="start-new">

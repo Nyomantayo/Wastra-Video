@@ -1,0 +1,15 @@
+name: Usul fitur / Suggest a feature
+description: Ide supaya Wastra Video lebih berguna / An idea to make Wastra Video more useful
+labels: [enhancement]
+body:
+  - type: textarea
+    id: ide
+    attributes:
+      label: Apa yang ingin kamu lakukan? / What are you trying to do?
+      description: Ceritakan kebutuhannya, bukan hanya tombolnya. / Describe the need, not only the button.
+    validations:
+      required: true
+  - type: textarea
+    id: sekarang
+    attributes:
+      label: Bagaimana kamu melakukannya sekarang? / How do you do it today?

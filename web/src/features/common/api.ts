@@ -20,9 +20,9 @@ export async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE
   let data: unknown = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (res.ok) return data as T;
-  const message = (data as { error?: string } | null)?.error;
+  const message = (data as { error?: string } | null)?.error, extra = (data as { extra?: string } | null)?.extra;
   if (res.status === 405 || (res.status === 404 && (!message || message.startsWith('Alamat ')))) throw new FeatureMissing();
-  throw new ApiError(message ?? `Permintaan gagal (${res.status})`, res.status);
+  throw new ApiError(message ?? `Permintaan gagal (${res.status})`, res.status, extra);
 }
 const id = encodeURIComponent, origin = CLIENT_ID;
 
