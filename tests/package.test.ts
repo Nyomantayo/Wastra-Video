@@ -111,6 +111,12 @@ test('paket yang isinya rusak: pesannya memberi tahu apa yang harus dilakukan, b
     await assert.rejects(pack.unpackProject(file), (e: Error) => { assert.match(plainError(e), /^Isi paket ini rusak\. Salin ulang/, `isi ke-${i}`); return true; });
   }
   assert.equal(store.projectSummaries().length, count);
+  // Satu potongan yang rusak tidak menggagalkan sisanya, tetapi jumlahnya disebutkan.
+  const project = store.getProject(id).project, file = join(TMP, 'sebagian.zip'), w = await ZipWriter.create(file);
+  await w.add('proyek.json', Buffer.from(JSON.stringify({ ...base, project: { ...project, clips: [project.clips[0], { ...project.clips[1], in: 'rusak' }] } }))); await w.close();
+  const job = await settle(await pack.unpackProject(file));
+  assert.equal((job.result as { lost: number }).lost, 1);
+  assert.equal(store.getProject(job.projectId!).project.clips.length, 1);
 });
 test('penghapus latar: topeng dan gambar latarnya ikut dikemas, rekamannya tetap utuh', async () => {
   const picture = join(TMP, 'asal', 'latar.png'), name = 'orang1x590x130', files = [false, true].map((v) => matteFile(long.id, name, v));

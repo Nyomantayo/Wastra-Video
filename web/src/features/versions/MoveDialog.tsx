@@ -60,8 +60,8 @@ export function OpenPackage() {
   useEffect(() => {
     if (!job || active(job)) return;
     setJobId(null);
-    const r = job.result as { name: string; fonts: string[] } | undefined;
-    if (job.status === 'done' && job.projectId) { toast(`"${r?.name}" siap diedit${r?.fonts.length ? `. Huruf ${r.fonts.join(', ')} tidak ada di komputer ini, jadi diganti Poppins` : ''}`, { tone: 'success', ms: 9000 }); go.project(job.projectId); }
+    const r = job.result as { name: string; fonts: string[]; lost: number } | undefined;
+    if (job.status === 'done' && job.projectId) { toast(`"${r?.name}" siap diedit${r?.fonts.length ? `. Huruf ${r.fonts.join(', ')} tidak ada di komputer ini, jadi diganti Poppins` : ''}${r?.lost ? `. ${r.lost} bagian di paket ini rusak, jadi tidak ikut dibuka. Periksa lagi timeline-nya` : ''}`, { tone: r?.lost ? 'info' : 'success', ms: r?.lost ? 15000 : 9000 }); go.project(job.projectId); }
     else if (job.status === 'error') toast(job.error ?? 'Paket gagal dibuka', { tone: 'error', ms: 12000 });
   }, [job]);
   const choose = async () => {

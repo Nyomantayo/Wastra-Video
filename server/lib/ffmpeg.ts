@@ -107,6 +107,11 @@ export async function ffmpeg(o: RunOptions): Promise<void> {
   if (code !== 0) throw new FfmpegError(`FFmpeg gagal (kode ${code}): ${(err + pending).trim().slice(-1500)}`);
 }
 
+/** Jalankan `stop` saat dibatalkan, juga bila pembatalannya sudah lewat sebelum prosesnya dimulai: peristiwa "abort" tidak datang dua kali. */
+export function onAbort(signal: AbortSignal | undefined, stop: () => void): void {
+  if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, { once: true });
+}
+
 /** Baca stdout FFmpeg sebagai frame berukuran tetap. */
 export async function ffmpegFrames(o: { args: string[]; frameBytes: number; onFrame: (b: Buffer) => void; signal?: AbortSignal; input?: RunOptions['input'] }): Promise<void> {
   const frame = Buffer.alloc(o.frameBytes);

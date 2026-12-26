@@ -48,6 +48,7 @@ export function source(m: Media) {
 
 export async function askVision<T>(req: { do: string } & Record<string, unknown>, ctx?: Pick<JobContext, 'signal' | 'progress'>): Promise<T> {
   requireVision();
+  if (ctx?.signal.aborted) throw new Error('Dibatalkan');
   clearTimeout(timer);
   const w = idle ?? start(), id = nextId++;
   idle = null;

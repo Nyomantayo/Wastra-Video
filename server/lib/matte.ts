@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import type { Job, Matte, Media } from '../../shared/project.ts';
 import { MATTE_PAD } from '../../shared/matte.ts';
 import { UserError } from './errors.ts';
-import { FFMPEG, probe } from './ffmpeg.ts';
+import { FFMPEG, onAbort, probe } from './ffmpeg.ts';
 import { exactFps, rational } from './graph.ts';
 import { enqueue, listJobs, type JobContext } from './jobs.ts';
 import { GPU_RUNTIME, MATTE_DIR, MATTE_HINT, matteGpu, matteReady } from './matte-models.ts';
@@ -80,7 +80,7 @@ async function run(m: Media, model: Matte['model'], first: number, count: number
       let err = '';
       const stop = () => p.kill();
       p.stderr.on('data', (d) => { err = (err + d).slice(-1500); });
-      signal.addEventListener('abort', stop, { once: true });
+      onAbort(signal, stop);
       p.on('error', no);
       p.on('close', (code) => { signal.removeEventListener('abort', stop); if (code === 0) ok(); else no(new Error(signal.aborted ? 'Dibatalkan' : `Preview tanpa latar gagal dibuat: ${err.trim()}`)); });
     });
@@ -127,7 +127,7 @@ function worker(o: { model: Matte['model'] } & Record<string, unknown>, signal: 
       }
     });
     p.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
-    signal.addEventListener('abort', kill, { once: true });
+    onAbort(signal, kill);
     process.on('exit', kill);
     const end = (e?: Error) => { signal.removeEventListener('abort', kill); process.off('exit', kill); if (e) reject(e); else resolve(); };
     p.on('error', end);

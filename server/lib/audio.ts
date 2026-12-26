@@ -7,7 +7,7 @@ import { Mixdown } from '../../shared/mix.ts';
 import type { Project } from '../../shared/project.ts';
 import { soundsOf } from '../../shared/sound.ts';
 import { RATE } from '../../shared/stretch.ts';
-import { FfmpegError, startFfmpeg } from './ffmpeg.ts';
+import { FfmpegError, onAbort, startFfmpeg } from './ffmpeg.ts';
 import { DIR } from './paths.ts';
 import { PcmPool } from './pcm.ts';
 import { findMedia } from './store.ts';
@@ -20,7 +20,7 @@ export interface Loudness { /** LUFS terintegrasi */ lufs: number; /** puncak se
 async function meter(args: string[], signal?: AbortSignal, input?: AsyncIterable<Float32Array>): Promise<Loudness> {
   const p = startFfmpeg(args, 'ignore', { stdin: !!input, level: 'info' });
   const kill = () => p.kill();
-  signal?.addEventListener('abort', kill, { once: true });
+  onAbort(signal, kill);
   let log = '';
   p.stderr!.on('data', (d: Buffer) => (log = (log + d).slice(-8000)));
   const done = new Promise<number | null>((res, rej) => { p.on('error', rej); p.on('close', res); });

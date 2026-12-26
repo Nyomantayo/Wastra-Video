@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { ffmpeg } from './ffmpeg.ts';
+import { ffmpeg, onAbort } from './ffmpeg.ts';
 import { TOOLS } from './paths.ts';
 
 const HOME = join(TOOLS, 'assets', 'models', 'rife'), PROGRAM = join(HOME, process.platform === 'win32' ? 'rife-ncnn-vulkan.exe' : 'rife-ncnn-vulkan'), MODEL = join(HOME, 'rife-v4.6');
@@ -27,7 +27,7 @@ function run(args: string[], signal: AbortSignal, tick: () => void): Promise<voi
     let err = '';
     const timer = setInterval(tick, 1000), kill = () => p.kill(), quit = () => p.kill();
     p.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
-    signal.addEventListener('abort', kill, { once: true });
+    onAbort(signal, kill);
     process.on('exit', quit);
     const end = (e?: Error) => { clearInterval(timer); signal.removeEventListener('abort', kill); process.off('exit', quit); if (e) reject(e); else resolve(); };
     p.on('error', (e) => end(e));

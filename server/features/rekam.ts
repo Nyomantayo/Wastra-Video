@@ -248,7 +248,8 @@ async function finish(r: Recording): Promise<void> {
     let shown = Date.now(), whole = true;
     for (const [i, t] of jobs.entries()) {
       // Percobaan sebelumnya mungkin sudah menyelesaikan sebagian.
-      if (findMedia(r.media[t] ?? '')) continue;
+      // Lengkap atau tidaknya hasil itu tidak tercatat, jadi potongan mentahnya disimpan saja.
+      if (findMedia(r.media[t] ?? '')) { whole = false; continue; }
       const { file, duration } = await wrap(r, t, t === main ? voice : undefined, r.seconds, (v) => {
         r.progress = (i + v) / jobs.length;
         if (Date.now() - shown > 500) { shown = Date.now(); publish('rekaman', r); }

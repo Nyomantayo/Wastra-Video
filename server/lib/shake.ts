@@ -10,6 +10,7 @@ import { Worker } from 'node:worker_threads';
 import type { Media, Project } from '../../shared/project.ts';
 import { STEADY_FILE, STEADY_HEAD, STEADY_STRIDE, STEADY_VERSION } from '../../shared/steady.ts';
 import { UserError } from './errors.ts';
+import { onAbort } from './ffmpeg.ts';
 import { exactFps } from './graph.ts';
 import { mediaFile, shakeStamp } from './mediadata.ts';
 import { sharing } from './share.ts';
@@ -69,7 +70,7 @@ export async function readShake(o: { file: string; fps: number; frames: number; 
   const n = o.frames, threads = Math.max(1, Math.min(o.threads ?? Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2))), Math.ceil(n / 200)));
   const crew = new Crew(Array.from({ length: threads }, (_, i) => ({ file: o.file, fps: o.fps, from: Math.max(1, Math.round((i * n) / threads)), to: Math.round(((i + 1) * n) / threads), w, h, tall, cols: Math.round(w / cell), rows: Math.round(h / cell) })));
   const stop = () => void crew.stop();
-  signal?.addEventListener('abort', stop, { once: true });
+  onAbort(signal, stop);
   try {
     const done = new Array(threads).fill(0) as number[];
     const pairs = (await crew.wait<Pair[]>('pairs', (i, f) => { done[i] = f; onProgress?.((0.8 * done.reduce((a, b) => a + b, 0)) / n); })).flat(), total = pairs.length;

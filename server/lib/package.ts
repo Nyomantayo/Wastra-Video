@@ -32,7 +32,7 @@ const Info = z.object({
   mark: z.object({ from: z.number().min(0), to: z.number().min(0) }),
 }).partial();
 interface PackedMedia { id: string; file: string; size: number; whole: boolean; info: z.infer<typeof Info> }
-interface Manifest { format: 'wastra-paket'; version: 1; createdAt: string; project: Project; media: PackedMedia[]; fonts: { file: string }[]; luts: { name: string; file: string }[]; /** topeng penghapus latar: untuk ekspor dan untuk preview */ mattes?: { mediaId: string; name: string; file: string; look: string }[] }
+interface Manifest { format: 'wastra-paket'; version: 1; createdAt: string; project: Project; /** bagian proyek yang rusak dan tidak ikut dibuka */ lost?: string[]; media: PackedMedia[]; fonts: { file: string }[]; luts: { name: string; file: string }[]; /** topeng penghapus latar: untuk ekspor dan untuk preview */ mattes?: { mediaId: string; name: string; file: string; look: string }[] }
 const MANIFEST = 'proyek.json';
 
 const gb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1).replace('.', ',')} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
@@ -176,7 +176,7 @@ async function checkManifest(box: Box): Promise<Manifest> {
   const files = [...raw.media, ...(raw.fonts ?? []), ...(raw.luts ?? []), ...(raw.mattes ?? []), ...(raw.mattes ?? []).map((x) => ({ file: x.look }))].map((x) => x.file);
   if (files.some((f) => typeof f !== 'string' || !LISTED.test(f) || /(^|\/)\.+$/.test(f)) || raw.media.some((m) => typeof m.id !== 'string' || !SUPPORTED.includes(extname(m.file).toLowerCase()))) throw new UserError('Isi paket ini tidak wajar, jadi tidak dibuka.');
   if ((raw.mattes ?? []).some((x) => !/^[a-z0-9]{8,40}$/.test(x.name) || !raw.media.some((m) => m.id === x.mediaId))) throw new UserError('Isi paket ini tidak wajar, jadi tidak dibuka.');
-  return { ...raw, media: raw.media.map((m) => ({ ...m, info: Info.safeParse(m.info).data ?? {} })), project: readProject(raw.project).project };
+  return { ...raw, media: raw.media.map((m) => ({ ...m, info: Info.safeParse(m.info).data ?? {} })), ...readProject(raw.project) };
 }
 export async function unpackProject(path: string): Promise<Job> {
   const first = await openBox(path);
@@ -219,7 +219,7 @@ export async function unpackProject(path: string): Promise<Job> {
         if (gone.length) project = JSON.parse(JSON.stringify(project), (k, v) => (k === 'font' && gone.includes(v) ? 'Poppins' : v)) as Project;
         if (emptySlots(project).length) ensureSlotMedia();
         const made = insertProject(project, m.project.name).project;
-        return { projectId: made.id, result: { package: true, projectId: made.id, name: made.name, fonts: gone } };
+        return { projectId: made.id, result: { package: true, projectId: made.id, name: made.name, fonts: gone, lost: m.lost?.length ?? 0 } };
       } catch (e) {
         // Yang dihapus hanya salinan yang baru saja dibuat di folder ini, dan hanya bila belum tercatat sebagai media.
         if (!ids.size) await rm(folder, { recursive: true, force: true });
