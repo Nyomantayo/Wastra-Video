@@ -23,6 +23,7 @@ import { LookBar } from './LookBar.tsx';
 import { dragCamera, dragFlat, editNote, finishZoom, viewAt, wheelZoom } from './look.ts';
 import { ColorStage } from '../features/color/Compare.tsx';
 import { MaskBox } from '../features/color/MaskBox.tsx';
+import { ZoomPicker } from '../features/rekam/ZoomTool.tsx';
 import { StageTools } from '../features/smart/StageTools.tsx';
 import { MiniMap } from './MiniMap.tsx';
 import { CensorBox } from './CensorBox.tsx';
@@ -196,6 +197,7 @@ export function Stage() {
           <SelectionBox />
           <InlineText />
           <StageTools />
+          <ZoomPicker />
           <CensorBox />
           <MaskBox />
           <ColorStage />

@@ -24,6 +24,16 @@ Rekaman lama dihitung ulang otomatis saat editor dinyalakan. Bila file aslinya t
 ## Ekspor
 Timeline dipotong menjadi badan klip dan transisi. Klip panjang dibagi lagi per 20 detik. Tiap potongan dirender terpisah, di-cache menurut isinya, lalu disambung tanpa encode ulang. RAM tetap datar berapa pun panjang videonya, dan mengganti satu teks hanya merender ulang potongan yang terkena.
 
+## Rekaman
+1. Browser memberi gambar dan suara mentah. `web/src/features/rekam/worker.ts` menyandikannya dengan WebCodecs (kartu grafis lebih dulu) dan menulis satu berkas Matroska per trek. Semuanya berjalan di worker, karena halaman yang tertutup jendela lain diperlambat browser.
+2. Tiap trek dipasang menurut saat terekamnya, bukan saat sampainya. Gambar memakai jam sejak komputer menyala dan suara memakai jam halaman; `clock.ts` menyamakannya, menjaga laju frame tetap, dan membayar selisih jam mikrofon satu sampel demi satu sampel.
+3. Kira-kira tiap detik satu gugus dikirim dan langsung ditulis ke `recordings/<id>/` di tempat penyimpanan. Tiap gugus lengkap sendiri, jadi rekaman yang terputus tetap terbaca sampai gugus terakhir. Server yang dimulai ulang di tengah jalan cukup melanjutkan dari letak byte terakhir.
+4. Setelah selesai, gambarnya disalin ke MP4 tanpa disandikan ulang dan suaranya menjadi AAC. Potongan mentah baru dibuang setelah hasilnya terbukti lengkap. Mikrofon menjadi suara video utamanya supaya teks otomatis dan potong jeda langsung bisa dipakai; suara komputer menjadi berkas sendiri.
+
+**Pencatatan klik mouse untuk zoom otomatis** mati sejak awal dan hanya menyala bila pemakai menyalakannya. Browser tidak bisa membaca klik di jendela lain, jadi `server/lib/cursor.ts` menjalankan skrip PowerShell kecil selama merekam. Yang dibaca hanya letak kursor, tombol kiri mouse, dan bingkai jendela yang direkam; keyboard tidak pernah dibaca. Skripnya dikirim apa adanya lewat stdin, tanpa disandikan dan tanpa melonggarkan aturan PowerShell. Catatannya dipakai sekali untuk mencari letak klik lalu dihapus, dan tidak keluar dari komputer. Bila antivirus memblokirnya, rekaman tetap jalan dan zoom bisa dipasang dengan tangan.
+
+Terukur dengan tab uji serta kamera dan mikrofon palsu Chrome: selisih layar dan kamera -6 sampai 4 ms (median), layar dan mikrofon sekitar -11 ms, tanpa frame hilang pada 1440p60 dan 4K60 (RTX 5060 Ti).
+
 ## Fakta terukur (Insta360 X5, mode 8K30)
 - Sumbu y gambar kalibrasi terbalik terhadap gambar tersimpan; roll dihitung dari 90 derajat; panjang fokus dikali (5376/5312)^2.
 - Sumbu IMU ke badan kamera: x = imuZ, y = imuX, z = imuY. Diuji terhadap 48 kemungkinan pada dua klip.

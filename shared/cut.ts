@@ -6,7 +6,8 @@
 import { captionWords, wordTimes } from './layers.ts';
 import { newId, type OpInput } from './ops.ts';
 import type { AudioItem, CameraKeyframe, CaptionItem, Clip, Overlay, Project } from './project.ts';
-import { clipDuration, layoutClips, overlayPose, projectDuration, sourceAt, toSourceTime, toTimelineTime, turns, type PlacedClip } from './timeline.ts';
+import { syncedPieces, syncedSpans } from './sync.ts';
+import { clipDuration, layoutClips, projectDuration, sourceAt, toSourceTime, toTimelineTime, turns, type PlacedClip } from './timeline.ts';
 
 /** `words` = kata yang ikut terbuang (waktu sumber), supaya teks otomatis kehilangan kata yang sama persis. */
 export interface SourceCut { clipId: string; from: number; to: number; words?: readonly { text: string; start: number; end: number }[] }
@@ -134,6 +135,17 @@ export function cutOps(p: Project, cuts: readonly SourceCut[], transitions: Read
       own.forEach((x, i) => ops.push(i ? { op: 'audio.add', item: { ...x, id: newId('aud') } } : { op: 'audio.update', id: a.id, patch: { clipId: x.clipId, in: x.in, start: x.start, duration: x.duration, fadeIn: x.fadeIn, fadeOut: x.fadeOut } }));
       continue;
     }
+    const pieces = a.sync && !a.loop && !a.speedCurve.length ? syncedSpans(a, a.speed, a.sync, before, after, home) : null;
+    if (pieces) {
+      if (!pieces.length) { ops.push({ op: 'audio.remove', id: a.id }); result.removed++; continue; }
+      shift.set(a.id, pieces[0]!.start - a.start);
+      pieces.forEach(({ skip: _, ...x }, i) => {
+        const next = { ...a, ...x, fadeIn: i ? 0 : a.fadeIn, fadeOut: i < pieces.length - 1 ? 0 : a.fadeOut }, id = i ? newId('aud') : a.id;
+        audio.push({ ...next, id });
+        ops.push(i ? { op: 'audio.add', item: { ...next, id } } : { op: 'audio.update', id, patch: { ...x, fadeIn: next.fadeIn, fadeOut: next.fadeOut } });
+      });
+      continue;
+    }
     const s = at(a.start), e = at(a.start + a.duration), start = ms(s.t);
     let duration = a.duration;
     if (a.kind === 'music') duration = ms(Math.min(a.duration, e.t - s.t));
@@ -144,8 +156,8 @@ export function cutOps(p: Project, cuts: readonly SourceCut[], transitions: Read
   }
   const voices = audio.filter((a) => a.kind === 'voice').sort((a, b) => a.start - b.start), old = new Map(p.audio.map((a) => [a.id, a]));
   voices.forEach((v, i) => {
-    const w = voices[i + 1], a = old.get(v.id)!, b = w && old.get(w.id)!;
-    if (w && b && v.start + v.duration > w.start + 0.05 && !(a.start < b.start + b.duration && b.start < a.start + a.duration)) result.overlaps.push(w.name || w.id);
+    const w = voices[i + 1], a = old.get(v.id), b = w && old.get(w.id);
+    if (w && a && b && v.start + v.duration > w.start + 0.05 && !(a.start < b.start + b.duration && b.start < a.start + a.duration)) result.overlaps.push(w.name || w.id);
   });
 
   ops.push(...captionCuts(p, cuts, before, at, shift));
@@ -180,20 +192,6 @@ function linkedPieces(a: AudioItem, before: readonly PlacedClip[], after: readon
     return [{ ...a, clipId: x.clip.id, in: from, start: Math.max(0, start), duration }];
   });
   return list.map((x, i) => ({ ...x, fadeIn: i ? 0 : a.fadeIn, fadeOut: i < list.length - 1 ? 0 : a.fadeOut }));
-}
-
-/** Video kecil yang memutar saat yang sama dari rekaman yang sama (sudut lain) harus ikut terpotong supaya tetap serempak. */
-function syncedPieces(o: Extract<Overlay, { type: 'video' }>, before: readonly PlacedClip[], after: readonly PlacedClip[], home: ReadonlyMap<string, string>): Extract<Overlay, { type: 'video' }>[] | null {
-  const host = before.findLast((p) => o.start >= p.start - EPS), end = o.start + o.duration;
-  if (!host || host.clip.mediaId !== o.mediaId || host.clip.speedCurve.length || Math.abs(host.clip.speed - o.speed) > 1e-3 || Math.abs(toSourceTime(host, o.start) - o.in) > 0.5 || end > host.end + 0.05) return null;
-  const lag = toSourceTime(host, o.start) - o.in, from = o.in + lag, to = from + o.duration * o.speed;
-  const list = after.filter((p) => (home.get(p.clip.id) ?? p.clip.id) === host.clip.id).flatMap((p) => {
-    const a = Math.max(from, p.clip.in), b = Math.min(to, p.clip.out), start = ms(toTimelineTime(p, a)), duration = ms((b - a) / o.speed);
-    if (duration < 0.1) return [];
-    const skip = (a - from) / o.speed, pose = (t: number) => ({ ...overlayPose(o, skip + t), t, ease: 'smooth' as const });
-    return [{ ...o, start, duration, in: Math.max(0, a - lag), keys: o.keys.length ? [pose(0), ...o.keys.map((k) => ({ ...k, t: ms(k.t - skip) })).filter((k, i) => o.keys[i]!.t > skip + 0.02 && k.t < duration - 0.02), pose(duration)] : [] }];
-  });
-  return list.map((x, i) => ({ ...x, animIn: i ? 'none' : o.animIn, animOut: i < list.length - 1 ? 'none' : o.animOut }));
 }
 
 /** Teks otomatis: kata yang terbuang hilang dari teksnya, sisanya tetap muncul saat diucapkan. */

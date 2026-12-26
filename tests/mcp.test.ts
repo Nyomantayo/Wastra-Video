@@ -36,7 +36,7 @@ const near = (a: number, b: number, eps = 0.02) => assert.ok(Math.abs(a - b) <= 
 
 test('daftar alat, instruksi, prompt, dan resource', async () => {
   const { tools } = await client.listTools();
-  assert.ok(tools.length >= 30 && tools.length <= 40, `${tools.length} alat`);
+  assert.ok(tools.length >= 30 && tools.length <= 42, `${tools.length} alat`);
   for (const t of tools) {
     assert.ok(t.description!.length > 40 && t.annotations?.title, t.name);
     assert.equal(t.inputSchema.additionalProperties, false, t.name);
@@ -500,4 +500,13 @@ test('suara: preset, titik volume, J-cut, dan memisahkan suara', async () => {
   await ok('fix_sound', { project_id: id, action: 'attach', scene_id: 2 });
   assert.deepEqual([p().audio.length, p().clips[1]!.volume], [0, 1]);
   assert.match((await call('fix_sound', { project_id: id, action: 'use_microphone', scene_id: 1 })).text, /needs media_id/);
+});
+
+test('rekaman: daftar, masuk ke proyek, dan naskah; agent tidak bisa mulai merekam', async () => {
+  const l = await ok('recordings');
+  assert.match(l.text, /rec_uji "Rekaman uji" .*ready.*screen med_vid.*marked at 3 s/);
+  const r = await ok('recordings', { action: 'add', recording_id: 'rec_uji' });
+  assert.match(r.text, /placed at 0 s[\s\S]*shadow 0\.7/);
+  assert.match((await ok('recordings', { action: 'save_script', name: 'Pembuka', text: 'Halo semua' })).text, /Pembuka/);
+  assert.match((await client.listTools()).tools.find((t) => t.name === 'recordings')!.description!, /cannot start a recording/);
 });

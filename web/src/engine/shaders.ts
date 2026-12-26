@@ -2,6 +2,8 @@
  * Shader preview. Arah pandang, sensor, dan grade() adalah salinan dari server/kernel/reframe.cl; MIX_FS dan FX_FS dari effects.cl:
  * ubah keduanya bersamaan supaya preview tetap sama dengan hasil ekspor.
  */
+import { SHADOW_GLSL } from '../../../shared/shadow.ts';
+
 const HEAD = `#version 300 es
 precision highp float;
 precision highp int;
@@ -404,6 +406,10 @@ void main() {
   else c.g -= spill * max(c.g - 0.5 * (c.r + c.b), 0.0);
   color = vec4(clamp(c, 0.0, 1.0) * a, a);
 }`;
+
+export const SHADOW_FS = `${HEAD}
+in vec2 uv;
+out vec4 color;${SHADOW_GLSL}`;
 
 export const FILL_FS = `${HEAD}
 in vec2 uv;

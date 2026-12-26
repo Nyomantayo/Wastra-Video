@@ -9,7 +9,7 @@ export class FeatureMissing extends Error {
   constructor() { super('Fitur ini belum aktif di aplikasi yang sedang berjalan. Tutup jendela hitam Wastra Video, buka lagi lewat start.bat, lalu muat ulang halaman ini.'); }
 }
 
-async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+export async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api${path}`, { method, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });

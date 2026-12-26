@@ -7,6 +7,7 @@ import { useApp, useMedia } from '../state/app.ts';
 import { toast, toastError } from '../state/ui.ts';
 import { Dialog } from '../ui/Dialog.tsx';
 import { GoalIcon, goalOps, GOALS, Ratio, type Goal } from '../ui/Goal.tsx';
+import { RecordStart } from '../features/rekam/Entry.tsx';
 import { Button, Empty, IconButton, Spinner } from '../ui/kit.tsx';
 import { openMenu } from '../ui/Menu.tsx';
 import { Thumb } from '../ui/Thumb.tsx';
@@ -41,6 +42,7 @@ export function Home() {
             </div>
           </section>
           <section className="start-convert">
+            <RecordStart />
             <h2>Cuma mau ubah format?</h2>
             <p className="muted">Ubah rekaman .insv menjadi MP4 atau MOV supaya bisa dibuka di CapCut, DaVinci Resolve, atau diunggah ke YouTube 360.</p>
             <Button className="start-link" onClick={go.convert}>Konversi cepat<ArrowRight size={16} /></Button>

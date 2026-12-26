@@ -97,6 +97,7 @@ Salin lalu sesuaikan:
 | `check_frames` | Melihat potongan hasil akhir untuk memeriksa pekerjaannya sendiri |
 | **Menyusun** | |
 | `import_media` | Memasukkan file dari komputer (file aslinya tetap di tempat) |
+| `recordings` | Melihat rekaman layar, webcam, dan suara yang kamu buat di aplikasi, menaruhnya di proyek, dan menyimpan naskah teleprompter. Merekamnya sendiri hanya bisa kamu yang memulai |
 | `create_project` | Membuat proyek baru atau salinan proyek |
 | `build_scenario` | Menyusun seluruh skenario sekaligus: scene, kamera, narasi, teks, transisi, musik |
 | `auto_edit` | Memilih momen bagus sendiri dan membuat draf pertama. Isi timeline lama diganti |

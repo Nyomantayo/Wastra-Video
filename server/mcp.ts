@@ -13,6 +13,7 @@ import { SOUND_PRESETS } from '../shared/dsp.ts';
 import { clamp } from '../shared/math.ts';
 import { applyOps, OpError, type OpInput } from '../shared/ops.ts';
 import { AUDIO_ENHANCE, Background, CANVAS_PRESETS, CAPTION_STYLES, Clip, Grade, LOGS, LOOKS, Mask, MAX_CENSOR, MAX_MASK, OVERLAY_ANIMS, TextOverlay, TRACKS, TRANSITIONS, AudioFx, type AudioItem, type CanvasPreset, type Censor, type Job, type LogKind, type Media, type Project, type Track, type TrackId } from '../shared/project.ts';
+import type { Recording } from '../shared/rekam.ts';
 import { slowFactor } from '../shared/derive.ts';
 import { heardRange } from '../shared/sound.ts';
 import { speedKeys, SPEED_PRESETS, type SpeedPresetId } from '../shared/speed.ts';
@@ -112,6 +113,7 @@ const sceneLook = {
   x: z.number().min(-1).max(1).optional().describe('shift of a scaled-down frame, fraction of width'),
   y: z.number().min(-1).max(1).optional(),
   radius: z.number().min(0).max(0.5).optional().describe('rounded corners'),
+  shadow: z.number().min(0).max(1).optional().describe('soft shadow behind a scaled-down frame; a screen recording looks good with scale 0.9, radius 0.028, shadow 0.7 on a gradient background'),
   filter: z.enum(FILTERS).optional().describe('ready-made colour look: auto = measured from this footage, asli = original, cerah = bright, sinematik, hangat = warm, dingin = cool, tropis = vivid, film = faded, hitamputih = black & white, malam = rescue dark footage, tealorange = teal shadows and warm skin, senja = sunset, pastel = soft, neon = vivid night; the other names are Indonesian moods (pantai = beach, hutan = forest, kopi = coffee, ...). For one look over the whole video use update_project look'),
   color: ColorSpec.optional(), fx: FxSpec.optional(),
   grade: z.strictObject(Object.fromEntries(Object.entries(Grade.shape).map(([k, v]) => [k, v.unwrap().meta({ description: undefined })])) as unknown as { [K in keyof Grade]: z.ZodNumber }).partial().optional().describe('fine colour control, on top of filter: exposure 0.2-3 (1 = unchanged), contrast 0.5-2 and saturation 0-2 (1 = unchanged); temperature (+ warmer), tint, highlights (- saves a bright sky), shadows (+ opens dark parts) all -1..1; fade, vignette, sharpness 0..1'),
@@ -415,6 +417,30 @@ export function createMcpServer(baseUrl: string): McpServer {
     title: 'Baca proyek', kind: 'look', input: { project_id: projectId },
     description: 'Read a project: scenes with timeline and source times, camera keyframes, texts, images, small videos, captions, chapters, audio, plus automatic warnings about likely mistakes. Call it before editing a project you did not just build, because the user may have changed it by hand.',
   }, async (a) => { const { project, media, canUndo, canRedo } = await load(a.project_id), d = describe(project, media, { canUndo, canRedo, captions: true }); return say(d.text, d.data); });
+
+  tool('recordings', {
+    title: 'Rekaman dari aplikasi', kind: 'add',
+    input: {
+      action: z.enum(['list', 'add', 'save_script']).default('list').describe('list = recordings made in the app; add = put one at the end of a project; save_script = store a text for the teleprompter'),
+      recording_id: z.string().optional().describe('add: rec_... from the list'), project_id: projectId.optional().describe('add: leave out to make a new project'),
+      name: z.string().min(1).max(120).optional().describe('save_script: title of the script'), text: z.string().max(200_000).optional().describe('save_script: what the user will read aloud, plain text'),
+    },
+    description: 'Screen, webcam and voice recordings the user made in the app. You cannot start a recording: only the user can, with "Rekam" on the home page or in the Media panel, because the browser asks them for permission. When a recording is added, the screen becomes a scene, the webcam a small video in the corner and the computer sound its own audio item. All three stay in sync when the scene is cut.',
+  }, async (a) => {
+    if (a.action === 'save_script') {
+      if (!a.text?.trim()) throw new ToolError('save_script needs text.');
+      const s = await api.json<{ id: string; name: string }>('POST', '/api/naskah', { name: a.name ?? 'Naskah', text: a.text });
+      return say(`Script "${s.name}" saved. The user finds it under Rekam, with Teleprompter switched on.`, { id: s.id });
+    }
+    if (a.action === 'add') {
+      if (!a.recording_id) throw new ToolError('add needs recording_id. Call recordings {"action":"list"} first.');
+      const r = await api.json<{ projectId: string; clipId: string | null; start: number }>('POST', `/api/rekam/${encodeURIComponent(a.recording_id)}/pasang`, { projectId: a.project_id ?? null }), { project, media, canUndo, canRedo } = await load(r.projectId), d = describe(project, media, { canUndo, canRedo });
+      return say(`Recording placed at ${r2(r.start)} s.\n${d.text}`, d.data);
+    }
+    const { recordings } = await api.json<{ recordings: Recording[] }>('GET', '/api/rekam'), state = { merekam: 'being recorded now', terputus: 'interrupted: the user can recover it on the Rekam page', menyiapkan: 'being prepared', siap: 'ready', gagal: 'could not be prepared' };
+    return say(recordings.length ? recordings.map((r) => `- ${r.id} "${r.name}" ${clock(r.seconds)}, ${state[r.status]}${Object.entries(r.media).map(([k, m]) => `, ${{ layar: 'screen', kamera: 'webcam', mik: 'microphone', sistem: 'computer sound' }[k]} ${m}`).join('')}${r.marks.length ? `, marked at ${r.marks.map((m) => r2(m.t)).join(', ')} s` : ''}${r.clicks.length ? `, ${r.clicks.length} mouse clicks noted` : ''}`).join('\n') : 'No recordings yet. The user can make one with "Rekam" on the home page.',
+      { recordings: recordings.map((r) => ({ id: r.id, name: r.name, status: r.status, seconds: r2(r.seconds), created: r.createdAt, media: r.media, marks: r.marks.map((m) => m.t) })) });
+  });
 
   // ------------------------------------------------ MENGEDIT ------------------------------------------------
 

@@ -5,6 +5,7 @@
  */
 import { groupOf, groupSpan, retimeGroup } from './groups.ts';
 import type { AudioItem, CaptionItem, Marker, Media, Overlay, Project } from './project.ts';
+import { syncedPieces, syncedSpans } from './sync.ts';
 import { layoutClips, toSourceTime, toTimelineTime, type PlacedClip } from './timeline.ts';
 import { trackOf } from './tracks.ts';
 
@@ -119,6 +120,10 @@ export function ripple(before: Project, p: Project, media: (id: string) => Pick<
     return (s1 - s0) / speed < 0.05 ? 'gone' : { start: toTimelineTime(c, s0), in: s0, duration: (s1 - s0) / speed };
   };
 
+  // Rekaman yang dibuat bersamaan (webcam, suara komputer) mengikuti semua potongan klipnya, bukan hanya klip tempat ia mulai.
+  const layout = to, held = from.some((c) => o.keep.has(c.clip.id) && !alive(c));
+  /** Pengenal potongan diturunkan dari isinya, supaya UI dan server mendapat id yang sama dari operasi yang sama. */
+  const piece = (id: string, i: number, at: number) => (i ? `${id.replace(/~.*$/, '').slice(0, 48)}~${Math.round(at * 1000).toString(36)}` : id);
   /** Bagian-bagian satu grup (mis. template judul) masuk bergiliran, jadi grupnya digeser sebagai satu kesatuan. null = ikut terhapus. */
   const groups = new Map<string, ReturnType<typeof retimeGroup> | null>();
   const placeGroup = (group: string) => {
@@ -130,6 +135,9 @@ export function ripple(before: Project, p: Project, media: (id: string) => Pick<
   if (!trackOf(p, 'overlay').locked) p.overlays = p.overlays.flatMap((cur): Overlay[] => {
     const old = oldOverlay.get(cur.id);
     if (!old || old.start !== cur.start || old.duration !== cur.duration) return [cur];
+    // Webcam yang direkam bersama klipnya lebih dulu dijaga serempak, juga bila ia anggota sebuah grup.
+    const pieces = cur.type === 'video' && cur.sync && !held ? syncedPieces(cur, from, layout, o.home) : null;
+    if (pieces) return pieces.map((x, i) => ({ ...x, id: piece(cur.id, i, x.in) }));
     if (cur.group && !groups.has(cur.group)) { const g = placeGroup(cur.group); if (g !== undefined) groups.set(cur.group, g); }
     const own = cur.group ? groups.get(cur.group) : undefined;
     if (own !== undefined) return own ? [{ ...cur, ...own.get(cur.id) }] : [];
@@ -155,6 +163,11 @@ export function ripple(before: Project, p: Project, media: (id: string) => Pick<
     // Suara yang dipisahkan sudah digeser bersama klip asalnya oleh applyOps, dan ikut hilang bersamanya walaupun letaknya sudah digeser.
     if (old.clipId && !pieces.has(old.clipId) && !o.keep.has(old.clipId) && !trackOf(p, cur.kind).locked) { delta.set(cur.id, null); return []; }
     if (cur.clipId || old.start !== cur.start || old.duration !== cur.duration || trackOf(p, cur.kind).locked) return [cur];
+    const linked = cur.sync && !cur.loop && !cur.speedCurve.length && !held ? syncedSpans(cur, cur.speed, cur.sync, from, layout, o.home) : null;
+    if (linked) {
+      delta.set(cur.id, linked.length ? linked[0]!.start - cur.start : null);
+      return linked.map(({ skip: _, ...x }, i) => ({ ...cur, ...x, id: piece(cur.id, i, x.in), fadeIn: i ? 0 : cur.fadeIn, fadeOut: i < linked.length - 1 ? 0 : cur.fadeOut }));
+    }
     const music = cur.kind === 'music', s = music || cur.loop || cur.speedCurve.length ? null : synced(cur, cur.speed);
     if (s === 'gone') { delta.set(cur.id, null); return []; }
     if (s) { delta.set(cur.id, s.start - cur.start); return [{ ...cur, start: set(cur.start, s.start), duration: set(cur.duration, s.duration), in: set(cur.in, s.in) }]; }

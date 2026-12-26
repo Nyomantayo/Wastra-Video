@@ -9,6 +9,7 @@ import { refreshLibrary, useApp } from '../state/app.ts';
 import { commit } from '../state/editor.ts';
 import { toast, toastError } from '../state/ui.ts';
 import { importPath, useUploads } from '../state/uploads.ts';
+import { RecordButton } from '../features/rekam/Entry.tsx';
 import { AddMedia } from '../ui/AddMedia.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { Button, Empty, IconButton, Progress } from '../ui/kit.tsx';
@@ -24,6 +25,7 @@ export function MediaPanel() {
       <div className="panel-head"><h2>Media</h2><IconButton icon={FolderOpen} tip="Buka folder inbox. File yang disalin ke sana muncul di sini tanpa diunggah." onClick={() => void api.openFolder('inbox').then(() => setTimeout(refreshLibrary, 3000)).catch(toastError)} /><IconButton icon={RefreshCw} tip="Cek ulang folder" onClick={() => void refreshLibrary()} /></div>
       <div className="panel-body">
         <AddMedia block />
+        <RecordButton />
         {!items.length && !uploads.length && !waiting.length && <Empty icon={FileVideo} title="Belum ada rekaman"><p>Tarik file .insv, video, atau foto ke sini.</p></Empty>}
         <div className="media-grid">
           {uploads.map((u) => <div key={u.id} className="media-card"><div className="pic"><FileVideo size={20} /></div><b className="ellipsis">{u.name}</b><Progress value={u.progress} /></div>)}

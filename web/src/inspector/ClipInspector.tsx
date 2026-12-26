@@ -157,6 +157,7 @@ function FrameSection({ clip, is360 }: { clip: Clip; is360: boolean }) {
       {!is360 && <Segmented label="Cara mengisi layar" value={clip.fit} onChange={(fit) => set({ fit })} options={[{ value: 'cover', label: 'Penuhi layar', tip: 'Tepi yang lebih akan terpotong' }, { value: 'contain', label: 'Tampil utuh', tip: 'Sisanya diisi latar' }]} />}
       <Slider label="Ukuran" value={clip.scale} min={0.1} max={1} mul={100} unit="%" onChange={(scale, f) => set({ scale }, f)} />
       <Slider label="Sudut membulat" value={clip.radius} min={0} max={0.5} step={0.005} mul={200} unit="%" onChange={(radius, f) => set({ radius }, f)} />
+      {small && <Slider label="Bayangan" value={clip.shadow} min={0} max={1} step={0.05} origin={0} mul={100} unit="%" onChange={(shadow, f) => set({ shadow }, f)} />}
       <Slider label="Geser mendatar" value={clip.x} min={-0.5} max={0.5} step={0.005} mul={100} unit="%" origin={0} onChange={(x, f) => set({ x }, f)} />
       <Slider label="Geser tegak" value={clip.y} min={-0.5} max={0.5} step={0.005} mul={100} unit="%" origin={0} onChange={(y, f) => set({ y }, f)} />
       <p className="hint">Ruang di sekeliling bingkai diisi latar. Atur di panel Latar.</p>

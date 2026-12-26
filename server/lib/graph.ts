@@ -14,7 +14,7 @@ import { imageTable, tonePlain, toneRow, toneTables, type ToneSetup } from './gr
 import { findMedia } from './store.ts';
 import { mediaFile, motionOf, techOf } from './mediadata.ts';
 import { NEUTRAL_SEAM, PARAM_FRAME_FLOATS, PARAM_W, writeParams, writeRow, type FrameParams, type StaticParams } from './params.ts';
-import { captionStrip, coverImage, gradientImage, imageSprite, maskImage, maskSprite, scriptFile, shapeSprite, textSprite, type Sprite, type Stream } from './raster.ts';
+import { captionStrip, coverImage, gradientImage, imageSprite, maskImage, maskSprite, scriptFile, shadowImage, shapeSprite, textSprite, type Sprite, type Stream } from './raster.ts';
 import { UserError } from './errors.ts';
 import { gpu } from './gpu.ts';
 
@@ -317,6 +317,12 @@ export class Graph {
       cur = a;
       this.add(`[${b}]scale=${sw}:${sh}:force_original_aspect_ratio=increase:flags=area,crop=${sw}:${sh},gblur=sigma=${(1 + bg.amount * Math.min(sw, sh) * 0.09).toFixed(2)}:steps=2,scale=${W}:${H}:flags=bicubic,lutyuv=y='(val-${this.deep ? 64 : 16})*0.8+${this.deep ? 64 : 16}'[${back}]`);
     } else back = await this.backdrop(bg);
+    const left = Math.round(W * (0.5 + clip.x) - bw / 2), top = Math.round(H * (0.5 + clip.y) - bh / 2);
+    if (clip.shadow > 0) {
+      const dark = this.still(await shadowImage(W, H, { x: left, y: top, width: bw, height: bh, corner: clip.radius * Math.min(bw, bh) }, clip.shadow), `scale=${W}:${H}:flags=bilinear,format=yuva420p`), l = this.label('byg');
+      this.add(`[${back}][${dark}]overlay=shortest=1:format=${this.deep ? 'yuv420p10' : 'yuv420'},format=${this.flat}[${l}]`);
+      back = l;
+    }
     if (clip.radius > 0) {
       const mask = this.still(await maskImage(bw, bh, clip.radius), this.deep ? 'format=gray10le' : 'format=gray'), r = this.label('rnd');
       // alphamerge hanya mengenal 8-bit; menyusun planenya sendiri memberi hasil yang sama untuk 10-bit.
@@ -324,7 +330,7 @@ export class Graph {
       cur = r;
     }
     const o = this.label('cmp');
-    this.add(`[${back}][${cur}]overlay=x=${Math.round(W * (0.5 + clip.x) - bw / 2)}:y=${Math.round(H * (0.5 + clip.y) - bh / 2)}:shortest=1:format=${this.deep ? 'yuv420p10' : 'yuv420'},format=${this.flat}[${o}]`);
+    this.add(`[${back}][${cur}]overlay=x=${left}:y=${top}:shortest=1:format=${this.deep ? 'yuv420p10' : 'yuv420'},format=${this.flat}[${o}]`);
     return o;
   }
   /** Klip biasa di hasil 360: latar menyelimuti bola, gambarnya melayang di depan selebar layar teks. */

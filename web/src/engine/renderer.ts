@@ -6,7 +6,7 @@ import { clipBox, flatView } from '../../../shared/layers.ts';
 import type { Warp } from '../../../shared/warp.ts';
 import { Grade, TRANSITIONS, type Background, type ChromaKey, type Clip, type ColorPlus, type Fx, type ImageOverlay, type Media } from '../../../shared/project.ts';
 import { createTable, createTexture, Program, Target, type Uniform } from './gl.ts';
-import { BLUR_FS, BOARD_FS, COPY_FS, FILL_FS, FLAT_FS, FX_FS, KEY_FS, MIX_FS, QUAD_VS, SHARP_FS, TINT_FS, TONE_FS, VIEW_FS } from './shaders.ts';
+import { BLUR_FS, BOARD_FS, COPY_FS, FILL_FS, FLAT_FS, FX_FS, KEY_FS, MIX_FS, QUAD_VS, SHADOW_FS, SHARP_FS, TINT_FS, TONE_FS, VIEW_FS } from './shaders.ts';
 
 export interface Picture { tex: WebGLTexture; width: number; height: number }
 /** Satu gambar bergerak: klip utama atau video kecil. */
@@ -74,6 +74,7 @@ export class Renderer {
   private view: Program;
   private flat: Program;
   private fill: Program;
+  private shade: Program;
   private copy: Program;
   private board: Program;
   private boardTex: WebGLTexture[] = [];
@@ -113,6 +114,7 @@ export class Renderer {
     this.view = make(VIEW_FS);
     this.flat = make(FLAT_FS);
     this.fill = make(FILL_FS);
+    this.shade = make(SHADOW_FS);
     this.copy = make(COPY_FS);
     this.board = make(BOARD_FS);
     this.wall = new Target(gl);
@@ -271,7 +273,11 @@ export class Renderer {
     gl.disable(gl.BLEND);
     this.background(s, target, W, H);
     // Kanvas preview lebih kecil dari hasil ekspor, jadi ketajamannya dikurangi supaya kesannya setara.
-    this.painted(s, rect, W, H, corner, () => { target.bind(W, H); gl.enable(gl.BLEND); }, active(s.clip.fx) ? { set: s.clip.fx, time: s.since, frame: s.frame } : null, 1.4 * Math.min(1, s.grade.sharpness + s.paint.sharp) * Math.min(1, W / s.canvasWidth));
+    this.painted(s, rect, W, H, corner, () => {
+      target.bind(W, H);
+      gl.enable(gl.BLEND);
+      if (s.clip.shadow > 0) this.shade.draw({ rect: FULL, dim: [W, H], box: [rect[0] * W, rect[1] * H, rect[2] * W, rect[3] * H], corner, amount: s.clip.shadow });
+    }, active(s.clip.fx) ? { set: s.clip.fx, time: s.since, frame: s.frame } : null, 1.4 * Math.min(1, s.grade.sharpness + s.paint.sharp) * Math.min(1, W / s.canvasWidth));
     gl.disable(gl.BLEND);
   }
 

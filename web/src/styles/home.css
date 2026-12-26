@@ -80,3 +80,5 @@ button.source:hover { background: var(--raised); }
 .note.bad { color: var(--text); box-shadow: inset 3px 0 var(--danger); }
 .place + .note, .note + .place { margin-top: 14px; }
 .option .grow + .hint { flex: none; align-self: center; }
+.rec-start { margin-bottom: 30px; }
+.rec-lost { margin-top: 12px; }

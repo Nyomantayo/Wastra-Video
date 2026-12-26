@@ -147,6 +147,22 @@ Bawaannya folder `workspace/` di dalam folder aplikasi. Lokasi lain dicatat di `
 | `GET /api/tts/voices` | `{ ready, hint, voices: [{ id, label, lang, license }] }`; `ready:false` + `hint` bila belum dipasang |
 | `POST /api/tts` `{ text, voice?, speed? }` | speed 0.5..2. Balas `Media` audio berstatus `ready` dengan `transcript`. |
 
+## Rekaman dari aplikasi
+Rekaman hanya bisa dimulai dari browser (izin layar, kamera, dan mikrofon diminta di sana). Bentuk datanya `Recording` di `shared/rekam.ts`; cara kerjanya di [ARSITEKTUR.md](ARSITEKTUR.md#rekaman).
+
+| | |
+|---|---|
+| `GET /api/rekam` | `{ recordings, freeBytes, reserve }`, terbaru dulu. `status`: `merekam`, `terputus` (menunggu dipulihkan), `menyiapkan`, `siap`, `gagal`. SSE `rekaman` dan `rekaman-removed`. |
+| `POST /api/rekam` `{parts: [{track, width?, height?, fps?}], projectId?, look?, cursor?}` | Memulai sesi. `track`: `layar`, `kamera`, `mik`, `sistem`. 507 bila sisa disk kurang dari 6 GB. |
+| `PUT /api/rekam/:id/:track?at=` | Potongan Matroska berikutnya, paling besar 64 MB. `at` = letak byte-nya. Potongan yang terkirim dua kali dilewati. Balas `{ size, gap, low }`: `gap` = ada yang hilang, kirim lagi dari `size`; `low` = disk hampir habis. |
+| `PATCH /api/rekam/:id` `{seconds?, segments?, marks?, ignore?, name?, look?}` | Kabar berkala. Tanpa kabar 20 detik, rekaman dianggap terputus. |
+| `POST /api/rekam/:id/selesai` | Menyusun berkas akhir lalu memasukkannya ke media. Dipakai juga untuk memulihkan rekaman yang terputus dan mengulang yang gagal. |
+| `POST /api/rekam/:id/pasang` `{projectId?}` | Menaruhnya di akhir timeline sebagai satu langkah undo; tanpa `projectId` dibuatkan proyek baru. Balas `{ projectId, clipId, start }`. |
+| `DELETE /api/rekam/:id` | Dipindah ke `trash`. Media yang sudah jadi tidak ikut. |
+| `GET/POST /api/naskah`, `PUT/DELETE /api/naskah/:id` `{name?, text?}` | Naskah teleprompter. Yang dihapus dipindah ke `trash`. |
+
+`sync` pada video kecil dan suara berisi id media klip utama yang direkam bersamaan. Selama terisi, keduanya ikut terpotong dan bergeser bersama klip itu. `shadow` (0..1) pada klip = bayangan di belakang bingkai yang diperkecil.
+
 ## Fitur pintar, suara, dan YouTube
 Lihat [FITUR-V2.md](FITUR-V2.md): pelacakan objek, deteksi dan sensor wajah, warna otomatis, edit otomatis, teks otomatis, SRT, ketukan, efek suara, thumbnail, dan paket YouTube.
 

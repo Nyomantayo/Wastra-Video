@@ -6,6 +6,7 @@ import { createCanvas, loadImage, type SKRSContext2D } from '@napi-rs/canvas';
 import { captionAt, captionWords, wordTimes } from '../../shared/layers.ts';
 import type { Pen } from '../../shared/pen.ts';
 import type { CaptionItem, Captions, Cutout, ImageOverlay, ShapeOverlay, TextOverlay } from '../../shared/project.ts';
+import { shadowAt, type Box } from '../../shared/shadow.ts';
 import { maskLines, trace } from '../../shared/shapes.ts';
 import { shapeSheet, textSheet, type Sheet } from '../../shared/sheet.ts';
 import { captionByWord, captionKey, captionMoves, drawCaption, type TextContext } from '../../shared/text.ts';
@@ -166,6 +167,13 @@ export const gradientImage = (from: string, to: string, angle: number, w: number
 export const coverImage = (path: string, w: number, h: number) => cached(['latar', path, w, h], async () => {
   const img = await loadImage(path), c = createCanvas(w, h), s = Math.max(w / img.width, h / img.height);
   c.getContext('2d').drawImage(img, (w - img.width * s) / 2, (h - img.height * s) / 2, img.width * s, img.height * s);
+  return c.toBuffer('image/png');
+});
+/** Bayangan bingkai seukuran kanvas: hitam dengan kejelasan dari shadowAt(). Dihitung per dua piksel karena bentuknya lembut. */
+export const shadowImage = (W: number, H: number, box: Box, amount: number) => cached(['bayangan', W, H, box, amount], () => {
+  const w = Math.ceil(W / 2), h = Math.ceil(H / 2), c = createCanvas(w, h), ctx = c.getContext('2d'), img = ctx.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) img.data[(y * w + x) * 4 + 3] = Math.round(255 * shadowAt(x * 2 + 1, y * 2 + 1, box, W, H, amount));
+  ctx.putImageData(img, 0, 0);
   return c.toBuffer('image/png');
 });
 export const maskImage = (w: number, h: number, radius: number) => cached(['topeng', w, h, radius], () => {

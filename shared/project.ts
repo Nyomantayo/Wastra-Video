@@ -223,6 +223,7 @@ export const Clip = z.object({
   x: num(-1, 1).default(0).describe('geser bingkai, pecahan lebar layar'),
   y: num(-1, 1).default(0),
   radius: num(0, 0.5).default(0).describe('sudut membulat bingkai, pecahan sisi terpendek'),
+  shadow: num(0, 1).default(0).describe('bayangan lembut di belakang bingkai; terlihat bila scale < 1'),
 });
 export type Clip = z.infer<typeof Clip>;
 
@@ -365,6 +366,8 @@ export type ShapeOverlay = z.infer<typeof ShapeOverlay>;
 /** Layar hijau: warna latar menjadi tembus pandang. */
 export const ChromaKey = z.object({ color: Color.default('#00d000'), similarity: num(0.01, 0.6).default(0.16).describe('makin besar makin banyak warna mirip yang hilang'), blend: num(0, 0.5).default(0.06).describe('kelembutan tepi'), spill: num(0, 1).default(0.8).describe('hapus pantulan warna latar di tepi objek') });
 export type ChromaKey = z.infer<typeof ChromaKey>;
+/** Terisi pada bagian rekaman yang direkam bersamaan (mis. webcam dan layar): memotong klipnya ikut memotong bagian ini. */
+const Sync = Id.nullable().default(null).describe('media klip utama yang direkam bersamaan dengan ini dan mulai pada detik sumber yang sama; bila klip itu dipotong, ini ikut terpotong di tempat yang sama');
 /** Gambar-dalam-gambar: video kedua, atau sudut lain dari rekaman 360 yang sama. */
 export const VideoOverlay = z.object({
   ...overlayBase,
@@ -387,6 +390,7 @@ export const VideoOverlay = z.object({
   grade: Grade.prefault({}),
   tone: ColorPlus.prefault({}).describe('warna lanjutan, isinya sama dengan color pada klip'),
   chroma: ChromaKey.nullable().default(null).describe('hilangkan latar satu warna (layar hijau)'),
+  sync: Sync,
   mask: z.enum(CUTOUTS).default('none').describe('bentuk potongan; tidak berlaku bersama layar hijau'),
   flipX: z.boolean().default(false),
   flipY: z.boolean().default(false),
@@ -412,6 +416,7 @@ export const AudioItem = z.object({
   fadeOut: num(0, 30).default(0),
   loop: z.boolean().default(false).describe('ulangi file bila duration lebih panjang dari audionya'),
   enhance: z.enum(AUDIO_ENHANCE).default('none'),
+  sync: Sync,
   ...soundFields,
   speed: num(0.1, 16).default(1).describe('kecepatan putar tanpa mengubah nada; diabaikan bila speedCurve terisi'),
   speedCurve: z.array(SpeedKey).max(50).default([]).describe('waktu media sumber, sama dengan klip'),
