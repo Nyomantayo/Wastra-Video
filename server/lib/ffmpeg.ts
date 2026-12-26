@@ -1,10 +1,21 @@
 /** Pembungkus proses FFmpeg/ffprobe. */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import type { Writable } from 'node:stream';
 import { UserError } from './errors.ts';
 
 export const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 export const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
+const answer = (...args: string[]) => spawnSync(FFMPEG, args, { encoding: 'utf8', windowsHide: true }).stdout ?? '';
+let major: number | undefined, premultiply: string | undefined;
+/** Angka depan versi FFmpeg; build harian yang tidak bernomor dianggap yang terbaru. */
+export const ffmpegMajor = () => (major ??= Number(/^ffmpeg version n?(\d+)\./.exec(answer('-version'))?.[1] ?? 99));
+/**
+ * Warna dikali alfa. FFmpeg baru menandai hasilnya, lalu mencoba menyamakan tandanya sendiri di antara masukan program_opencl,
+ * yang tidak bisa dilakukan pada gambar di kartu grafis. Tandanya dibuang; compose.cl sudah tahu warnanya dikali alfa.
+ */
+export const PREMULTIPLY = () => (premultiply ??= `premultiply=inplace=1${answer('-v', 'quiet', '-h', 'filter=setparams').includes('alpha_mode') ? ',setparams=alpha_mode=unspecified' : ''}`);
+/** Masukan gambar RGBA mentah dari pipa ke-`pipe`. Antreannya dibuat pendek supaya hemat memori; sejak versi 9 FFmpeg mengaturnya sendiri dan menolak opsinya. */
+export const rawPictures = (width: number, height: number, rate: string, pipe: number) => ['-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-framerate', rate, ...(ffmpegMajor() < 9 ? ['-thread_queue_size', '2'] : []), '-i', `pipe:${pipe}`];
 const children = new Set<ChildProcess>();
 process.on('exit', () => { for (const c of children) c.kill(); });
 

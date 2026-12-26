@@ -16,6 +16,7 @@ import { mediaFile, motionOf, techOf } from './mediadata.ts';
 import { NEUTRAL_SEAM, PARAM_FRAME_FLOATS, PARAM_W, writeParams, writeRow, type FrameParams, type StaticParams } from './params.ts';
 import { captionStrip, coverImage, gradientImage, imageSprite, maskImage, maskSprite, scriptFile, shadowImage, shapeSprite, textSprite, type Sprite, type Stream } from './raster.ts';
 import { UserError } from './errors.ts';
+import { PREMULTIPLY, rawPictures } from './ffmpeg.ts';
 import { gpu } from './gpu.ts';
 
 /** 29.97 -> 30000/1001, dst. */
@@ -470,7 +471,7 @@ export class Graph {
     const a = this.label('rgb'), b = this.label('alf'), c = this.label('col'), d = this.label('msk'), to = mix ? 'format=rgba' : 'scale=out_color_matrix=bt709:out_range=tv,format=nv12';
     if (moving?.stream) {
       // Gambar mentah sudah dikali alfa. Waktunya jarang: yang tidak berubah tidak dikirim ulang, digandakan filter fps di bawah.
-      const i = this.input('-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${moving.width}x${moving.height}`, '-framerate', this.rate, '-thread_queue_size', '2', '-i', `pipe:${3 + this.pipes.length}`);
+      const i = this.input(...rawPictures(moving.width, moving.height, this.rate, 3 + this.pipes.length));
       this.pipes.push({ [Symbol.iterator]: moving.stream.pictures });
       this.add(`[${i}:v]setpts='(${moving.stream.when})/(${this.rate})/TB',format=gbrap,split[${a}][${b}]`);
       this.add(`[${a}]${to}[${c}]`);
@@ -478,7 +479,7 @@ export class Graph {
     } else {
       const i = this.input(...input);
       this.add(`[${i}:v]${table ? `format=gbrapf32le,lut3d=file=${table}:interp=trilinear,` : ''}format=gbrap,split[${a}][${b}]`);
-      this.add(`[${a}]premultiply=inplace=1,${to}[${c}]`);
+      this.add(`[${a}]${PREMULTIPLY()},${to}[${c}]`);
       this.add(`[${b}]colorchannelmixer=rr=0:ra=1:gg=0:ga=1:bb=0:ba=1,format=gbrp[${d}]`);
     }
     return [c, d].map((x) => { const l = this.label('spr'); this.add(`[${this.up(x, x === d || mix)}]fps=${this.rate}:round=near:start_time=0[${l}]`); return l; });
@@ -489,7 +490,7 @@ export class Graph {
     const [y, u, v] = yuv(c.color).map((n) => Math.round(n * 255).toString(16).padStart(2, '0')), n = parseInt(c.color.slice(1), 16), blue = (n & 255) > ((n >> 8) & 255);
     this.add(`[${frame}]hwdownload,format=${this.semi},format=yuva420p,${TAGS},chromakey=color=0x${y}${u}${v}:yuv=1:similarity=${c.similarity}:blend=${c.blend}[${cpu}]`);
     this.add(`[${cpu}]scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=gbrap,despill=type=${blue ? 'blue' : 'green'}:mix=0.5:expand=0:${blue ? 'green=0:blue' : 'green'}=${-c.spill},split[${a}][${b}]`);
-    this.add(`[${a}]premultiply=inplace=1,${mix ? 'format=rgba' : 'scale=out_color_matrix=bt709:out_range=tv,format=nv12'}[${col}]`);
+    this.add(`[${a}]${PREMULTIPLY()},${mix ? 'format=rgba' : 'scale=out_color_matrix=bt709:out_range=tv,format=nv12'}[${col}]`);
     this.add(`[${b}]colorchannelmixer=rr=0:ra=1:gg=0:ga=1:bb=0:ba=1,format=gbrp[${msk}]`);
     return [col, msk].map((x) => this.up(x, x === msk || mix));
   }

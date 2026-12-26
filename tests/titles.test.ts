@@ -188,3 +188,10 @@ test('semua transisi mulai dari gambar pertama dan berakhir di gambar kedua', { 
 });
 
 test('folder uji berada di luar data pemakai', () => assert.ok(DIR.startsWith(tmpdir())));
+
+test('FFmpeg yang terpasang menerima gambar mentah dari pipa', async () => {
+  // Ekspor lengkap butuh kartu grafis, jadi tidak berjalan di CI; opsi masukannya bisa ditolak versi FFmpeg yang lebih baru.
+  const { ffmpeg, rawPictures } = await import('../server/lib/ffmpeg.ts'), out: Buffer[] = [];
+  await ffmpeg({ args: [...rawPictures(4, 2, '30', 3), '-f', 'rawvideo', 'pipe:1'], pipes: [[new Uint8Array(32).fill(9), new Uint8Array(32).fill(200)]], onStdout: (c) => out.push(c) });
+  assert.deepEqual([Buffer.concat(out).length, Buffer.concat(out)[0], Buffer.concat(out)[63]], [64, 9, 200]);
+});
