@@ -1,4 +1,5 @@
 /** Frame yang dipilih FFmpeg harus sama dengan frame yang dipakai menghitung stabilisasi; selisih satu frame saja membuat gambar bergetar. */
+import { FFMPEG } from '../server/lib/ffmpeg.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
@@ -16,7 +17,7 @@ const cases: [string, object, number, number, number][] = [
 for (const [name, extra, sf, of, first] of cases) test(`frame FFmpeg = frame stabilisasi: ${name}`, () => {
   const clip = Clip.parse({ id: 'c', mediaId: 'm', in: 1, out: 25, ...extra }), src = exactFps(sf), fps = exactFps(of), COUNT = 200;
   const f0 = Math.floor(sourceAt(clip, first / fps) * src + 1e-6), time = retime(clip, src, f0, COUNT / fps + 1);
-  const out = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `color=s=2x2:r=30:d=400,format=gray,geq=lum='mod(N,251)'`, '-vf', `settb=1/1000000,setpts='${time.expr}+0',fps=${of === 30 ? '30/1' : `${of}/1`}:round=up:start_time=0`, '-frames:v', String(COUNT), '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: 1e8 });
+  const out = execFileSync(FFMPEG, ['-v', 'error', '-f', 'lavfi', '-i', `color=s=2x2:r=30:d=400,format=gray,geq=lum='mod(N,251)'`, '-vf', `settb=1/1000000,setpts='${time.expr}+0',fps=${of === 30 ? '30/1' : `${of}/1`}:round=up:start_time=0`, '-frames:v', String(COUNT), '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: 1e8 });
   let cursor = 0;
   for (let j = 0; j < COUNT; j++) {
     while (shownFrom(time.at(cursor + 1), fps) <= j) cursor++;
