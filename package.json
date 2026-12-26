@@ -19,6 +19,7 @@
     "setup-ffmpeg": "node scripts/setup-ffmpeg.ts",
     "setup-opencl": "node scripts/setup-opencl.ts",
     "package": "node scripts/make-package.ts",
+    "claude": "node scripts/make-claude.ts",
     "setup-slowmo": "node scripts/setup-slowmo.ts",
     "setup-matte": "node scripts/setup-matte.ts",
     "setup-translate": "node scripts/setup-translate.ts",
