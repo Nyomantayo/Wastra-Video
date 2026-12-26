@@ -52,4 +52,15 @@ export function aimAt(view: CameraState, found: readonly Detected[], aspect: num
   const dy = ((((best.yaw - view.yaw + 180) % 360) + 360) % 360) - 180;
   return { yaw: view.yaw + dy, pitch: clamp(view.pitch + (best.pitch - view.pitch) * 0.6, -90, 90) };
 }
+/** Video biasa yang bingkainya belum diatur sendiri: di layar tegak hanya sepertiga lebarnya yang terlihat, jadi bingkainya mengikuti orangnya. */
+export const followable = (c: Clip, m: Media | undefined) => !!m && !m.is360 && m.kind !== 'image' && c.camera.length <= 1 && c.scale === 1;
+/** Saat-saat yang diperiksa: orangnya belum tentu terlihat tepat di tengah klip. */
+export const looks = (c: Clip) => [0.5, 0.2, 0.8].map((f) => Math.round((c.in + (c.out - c.in) * f) * 100) / 100);
+/** Orang yang paling menonjol pada gambar biasa: besar, jelas, dan dekat tengah. */
+export function lead(found: readonly Detected[]): { spot: Detected; score: number } | null {
+  // Muka sering ikut terdeteksi di dalam tubuhnya; tubuhnya lebih mudah diikuti. Yang sangat kecil hanya orang lewat di kejauhan.
+  const score = (d: Detected) => (d.score < (d.kind === 'person' ? 0.55 : 0.8) || d.size < (d.kind === 'person' ? 4 : 2) ? 0 : d.score * Math.sqrt(d.size) * (1 - (0.5 * Math.abs(d.yaw)) / 50) * (d.kind === 'person' ? 1 : 0.8));
+  const best = found.map((spot) => ({ spot, score: score(spot) })).sort((a, b) => b.score - a.score)[0];
+  return best && best.score > 0 ? best : null;
+}
 export const middle = (c: Clip) => ({ t: (c.in + c.out) / 2, view: cameraAt(c.camera, (c.in + c.out) / 2) });

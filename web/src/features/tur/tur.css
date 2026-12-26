@@ -1,0 +1,53 @@
+.tur { height: 100%; display: flex; flex-direction: column; }
+.tur-name { width: min(320px, 34vw); height: 32px; padding: 0 9px; border: 1px solid transparent; border-radius: var(--r-s); background: none; color: var(--text); font: 600 15px/1 var(--font); }
+.tur-name:hover, .tur-name:focus { border-color: var(--line-strong); }
+.tur > main { flex: 1; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr) 300px; }
+.tur > .tur-start { display: grid; grid-template-columns: 1fr; place-items: center; padding: 24px; }
+.tur-start .empty { max-width: 460px; }
+.tur-list, .tur-side { overflow: auto; background: var(--panel); }
+.tur-list { padding: 10px; border-right: 1px solid var(--line); }
+.tur-side { border-left: 1px solid var(--line); }
+.tur-list > .hint { margin: 10px 4px 0; }
+.tur-list ol { display: flex; flex-direction: column; gap: 2px; margin: 0 0 10px; padding: 0; list-style: none; }
+.tur-list li { display: flex; align-items: center; }
+.tur-list li > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 6px; border: 0; border-radius: var(--r-s); background: none; color: var(--text); text-align: left; cursor: pointer; }
+.tur-list li > button:first-child:hover { background: var(--hover); }
+.tur-list li > button[aria-current] { background: var(--accent-soft); }
+.tur-list .grow { min-width: 0; }
+.tur-list .grow > span { display: block; }
+.tur-list .face { position: relative; flex: none; display: grid; place-items: center; width: 64px; height: 40px; border-radius: 4px; background: var(--stage); overflow: hidden; }
+.tur-list .face img { width: 100%; height: 100%; object-fit: cover; }
+.tur-list .face b { position: absolute; left: 3px; bottom: 3px; padding: 0 5px; border-radius: 3px; background: rgb(0 0 0 / 72%); color: #fff; font-size: 11px; }
+.tur-mid { min-width: 0; display: flex; flex-direction: column; }
+.tur-stage { position: relative; flex: 1; min-height: 0; background: var(--stage); overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.tur-stage:active { cursor: grabbing; }
+.tur-stage canvas { display: block; width: 100%; height: 100%; }
+.tur-spot { position: absolute; display: grid; place-items: center; width: 44px; height: 44px; margin: -22px 0 0 -22px; padding: 0; border: 2px solid #fff; border-radius: 50%; background: rgb(16 19 20 / 82%); color: #fff; cursor: move; }
+.tur-spot.go { border-color: rgb(0 0 0 / 35%); background: var(--c); color: #111; }
+.tur-spot[aria-pressed='true'] { outline: 3px solid #fff; outline-offset: 3px; }
+.tur-spot > span { position: absolute; top: 48px; max-width: 160px; width: max-content; padding: 2px 8px; border-radius: 4px; background: rgb(16 19 20 / 82%); color: #fff; font-size: 12.5px; }
+.tur-wait { position: absolute; left: 50%; top: 50%; display: flex; align-items: center; gap: 8px; max-width: 80%; margin: 0; padding: 7px 14px; border-radius: var(--r-s); background: rgb(12 14 15 / 82%); color: #fff; font-size: 13px; transform: translate(-50%, -50%); }
+.tur-wait.corner { left: auto; right: 10px; top: auto; bottom: 10px; padding: 4px 10px; font-size: 12px; transform: none; }
+.tur-tools { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.tur-spots { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.tur-spots button { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 6px; border: 0; border-radius: var(--r-s); background: none; color: var(--text-2); cursor: pointer; }
+.tur-spots button:hover { background: var(--hover); color: var(--text); }
+.tur-side .checks .link { text-align: left; }
+.tur-image { aspect-ratio: 16 / 9; border-radius: var(--r-s); background: var(--stage); overflow: hidden; }
+.tur-image .thumb { width: 100%; height: 100%; object-fit: contain; }
+.tur-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; max-height: 44vh; overflow: auto; padding: 3px; }
+.tur-pick button { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
+.tur-pick .face { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; margin-bottom: 4px; border-radius: var(--r-s); background: var(--stage); overflow: hidden; }
+.tur-pick .face .thumb { width: 100%; height: 100%; object-fit: cover; }
+.tur-pick button:hover .face { box-shadow: 0 0 0 2px var(--line-strong); }
+.tur-pick button[aria-pressed='true'] .face { box-shadow: 0 0 0 2px var(--accent); }
+.tur-pick i { position: absolute; right: 6px; top: 6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+.tur-pick .ellipsis { width: 100%; }
+.tur-moment { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; align-items: center; }
+.tur-moment img { width: 100%; aspect-ratio: 2; border-radius: var(--r-s); background: var(--stage); }
+.dialog.wide:has(.tur-view) { width: min(1180px, 100%); }
+.tur-view { display: grid; place-items: center; height: min(66vh, 680px); border-radius: var(--r); background: var(--stage); overflow: hidden; }
+.tur-view iframe { width: 100%; height: 100%; border: 0; }
+.tur-view.hp { place-items: start center; }
+.tur-view.hp iframe { width: 390px; height: 844px; transform: scale(var(--k)); transform-origin: top center; }
+@media (max-width: 1000px) { .tur > main { grid-template-columns: 180px minmax(0, 1fr); grid-template-rows: minmax(300px, 1fr) auto; overflow: auto; } .tur > .tur-start { grid-template-columns: 1fr; } .tur-side { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); } }

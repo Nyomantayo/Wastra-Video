@@ -17,7 +17,7 @@ import { v2, type AutoEditResult, type EditStyle } from '../common/api.ts';
 import { runTask, TaskStatus, useTask } from '../common/tasks.tsx';
 
 const LENGTHS = ['30', '60', '120', '300'] as const;
-const usable = (m: Media) => m.status === 'ready' && m.kind !== 'audio';
+const usable = (m: Media) => m.status === 'ready' && m.kind !== 'audio' && !m.hidden;
 
 export function AutoEditDialog({ onClose }: { onClose: () => void }) {
   const project = useEditor((s) => s.project!), media = useApp((s) => s.media).filter(usable), songs = useApp((s) => s.media).filter((m) => m.kind === 'audio' && m.status === 'ready' && !isVoice(m) && m.duration > 8);

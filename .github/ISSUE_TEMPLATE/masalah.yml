@@ -1,0 +1,28 @@
+name: Laporkan masalah (Bahasa Indonesia)
+description: Ada yang rusak, gagal, atau hasilnya aneh
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Terima kasih sudah melapor. Laporan ini bisa dibaca siapa saja, jadi jangan tulis data pribadi atau lampirkan video yang tidak boleh dilihat orang lain.
+  - type: textarea
+    id: cerita
+    attributes:
+      label: Apa yang terjadi?
+      description: Tulis pesan galatnya kalau ada, dan apa yang seharusnya terjadi. Tangkapan layar sangat membantu.
+    validations:
+      required: true
+  - type: textarea
+    id: langkah
+    attributes:
+      label: Langkah untuk mengulanginya
+      placeholder: |
+        1. Buka proyek
+        2. Klik ...
+        3. Muncul ...
+  - type: textarea
+    id: teknis
+    attributes:
+      label: Info teknis
+      description: Di Wastra Video, klik "Komputer & fitur", lalu "Laporkan masalah", lalu "Salin teks". Tempel di sini. Nama proyek, nama file, dan alamat foldermu sudah dibuang.
+      render: text

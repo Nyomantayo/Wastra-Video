@@ -2,11 +2,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { applyOps, createProject, type OpInput } from '../shared/ops.ts';
-import type { CaptionItem, Media } from '../shared/project.ts';
+import { cameraAt } from '../shared/camera.ts';
+import { Clip, type CaptionItem, type Media } from '../shared/project.ts';
 import { layoutClips, pointAt } from '../shared/timeline.ts';
 import { gapAt, mergeOps, parseTime, splitOps, splitWord } from '../web/src/features/captions/edit.ts';
-import { aimAt, layoutOps } from '../web/src/features/shorts/shorts.ts';
-import { followCamera, followError, thin } from '../web/src/features/smart/path.ts';
+import { aimAt, followable, layoutOps, lead } from '../web/src/features/shorts/shorts.ts';
+import { followCamera, followError, roomToFollow, thin } from '../web/src/features/smart/path.ts';
 import { beatsOnTimeline, snapCuts } from '../web/src/features/sound/beats.ts';
 
 const VIEW = { yaw: 170, pitch: 5, roll: 0, fov: 100, lens: 0 };
@@ -22,6 +23,27 @@ test('kamera mengikuti objek dengan sedikit keyframe, juga saat melewati arah be
   assert.ok(cam.every((k) => k.fov === 100 && k.ease === 'smooth'));
   assert.ok(cam.every((k, i) => !i || Math.abs(k.yaw - cam[i - 1]!.yaw) < 180), 'tidak ada putaran balik');
   assert.ok(Math.abs(cam[0]!.yaw - VIEW.yaw) < 180, 'mulai dari putaran terdekat dengan pandangan sekarang');
+});
+test('bingkai tegak video biasa mengikuti orang seperti juru kamera', () => {
+  const m = { id: 'v', is360: false, width: 1920, height: 1080 } as Media, clip = Clip.parse({ id: 'c', mediaId: 'v', in: 0, out: 20 }), room = roomToFollow(clip, m, 1080, 1920), view = room.view({ yaw: 0, pitch: 0, roll: 0, fov: 100, lens: 0 }), seen = 31.6;
+  const keys = (f: (t: number) => number) => Array.from({ length: 200 }, (_, i) => ({ t: i / 10, yaw: f(i / 10) + wobble(i), pitch: 0 }));
+  // Berdiri dan bergoyang sedikit: bingkai diam. Berjalan melintas: diam dulu, lalu ikut, dan berhenti sebelum tepi rekaman.
+  assert.equal(room.camera(keys((t) => 10 + 1.5 * Math.sin(t)), view, 'normal').length, 1);
+  const walk = keys((t) => Math.min(48, Math.max(-20, -20 + (t - 5) * 7))), cam = room.camera(walk, view, 'normal'), x = Array.from({ length: 600 }, (_, i) => cameraAt(cam, i / 30).yaw);
+  assert.ok(cam.length <= 12, `${cam.length} keyframe`);
+  assert.ok(Math.max(...x) <= 50 - seen / 2 + 0.05, 'tidak melewati tepi rekaman');
+  assert.ok(Math.abs(x[100]! - x[0]!) < 1, 'diam selama orangnya diam');
+  for (const k of walk) if (k.yaw < 50 - seen / 2) assert.ok(Math.abs(cameraAt(cam, k.t).yaw - k.yaw) < seen * 0.14, `detik ${k.t}`);
+  const push = Math.max(...x.slice(2).map((v, i) => Math.abs(v - 2 * x[i + 1]! + x[i]!) * 900));
+  assert.ok(push < 25, `percepatan ${push}`);
+  assert.equal(roomToFollow(clip, { ...m, width: 1080, height: 1920 }, 1080, 1920).view(view).fov, 72);
+});
+test('versi Shorts memilih orang yang paling menonjol', () => {
+  const at = (kind: 'person' | 'face', yaw: number, size: number, score: number) => ({ kind, yaw, pitch: 0, size, score });
+  assert.equal(lead([at('person', -40, 6, 0.9), at('person', 5, 14, 0.85), at('face', 5, 4, 0.95), at('person', 0, 30, 0.3)])!.spot.size, 14);
+  assert.equal(lead([at('face', 0, 5, 0.6)]), null);
+  const flat = { kind: 'video', is360: false } as Media, clip = Clip.parse({ id: 'c', mediaId: 'v', in: 0, out: 5 });
+  assert.deepEqual([followable(clip, flat), followable({ ...clip, camera: [cameraAt([], 0), cameraAt([], 1)] as never }, flat), followable(clip, { ...flat, is360: true })], [true, false, false]);
 });
 test('objek yang diam menghasilkan satu pandangan tetap', () => assert.equal(followCamera(track(() => [20, 0]), VIEW).length, 1));
 test('penyederhanaan jalur sensor tetap menempel', () => {

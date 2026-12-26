@@ -5,14 +5,18 @@ import { clamp, wrapDeg } from '../../../shared/math.ts';
 import { newId, type OpInput } from '../../../shared/ops.ts';
 import type { AudioItem, Clip, Media, Overlay, OverlayKey, Project } from '../../../shared/project.ts';
 import { clipsAt, layoutClips, overlayPose, projectDuration, toSourceTime, toTimelineTime, type PlacedClip } from '../../../shared/timeline.ts';
+import { roomFor } from '../../../shared/tracks.ts';
 import { player, usePlayback } from '../engine/player.ts';
+import { fillNext } from '../features/contoh/slots.ts';
 import { splitOps, splitWord } from '../features/captions/edit.ts';
+import { wholeGroup } from '../features/titles/groups.ts';
 import { getMedia, useApp } from '../state/app.ts';
-import { commit, select, useEditor } from '../state/editor.ts';
+import { commit, isMulti, select, selectMany, useEditor } from '../state/editor.ts';
 import { setUi, toast } from '../state/ui.ts';
 import { nameMarker } from '../timeline/Markers.tsx';
 import { addKeyOps, cameraMode, cleanCamera, keyNear } from './camera-edit.ts';
 import { baseName } from './format.ts';
+import { duplicatePicked, removePicked, splitAudioOps, splitOverlayOps, splitOverlaysOps } from './timeline-edit.ts';
 
 export const IMAGE_SECONDS = 5;
 const doc = () => useEditor.getState().project;
@@ -38,8 +42,9 @@ export function addClip(media: Media, index?: number) {
   if (!p) return;
   if (media.status !== 'ready') { toast(`${media.name} masih disiapkan. Tunggu sebentar.`); return; }
   if (media.kind === 'audio') { addAudio(media, 'music'); return; }
+  if (index === undefined && fillNext(media)) return;
   const id = newId('clip'), at = index ?? p.clips.length;
-  const ok = commit([{ op: 'clip.add', index: at, clip: { id, mediaId: media.id, in: 0, out: media.kind === 'image' ? IMAGE_SECONDS : media.duration } }]);
+  const ok = commit([{ op: 'clip.add', index: at, clip: { id, mediaId: media.id, ...(media.kind === 'image' ? { in: 0, out: IMAGE_SECONDS } : { in: media.mark?.from ?? 0, out: Math.min(media.mark?.to ?? Infinity, media.duration) }) } }]);
   if (!ok) return;
   select({ kind: 'clip', id });
   const placed = player.layout.find((x) => x.clip.id === id);
@@ -53,7 +58,7 @@ export function addAudio(media: Media, kind: AudioItem['kind'], start = player.t
   const id = newId('aud'), left = projectDuration(p) - start;
   // Musik yang lebih panjang dari video dipotong di akhir video; voice over tidak pernah dipotong otomatis.
   const duration = kind === 'music' && left > 1 ? Math.min(media.duration, left) : media.duration;
-  const look = kind === 'music' ? { volume: 0.5, fadeIn: 0.5, fadeOut: 1.5 } : {};
+  const look = kind === 'music' ? { volume: 0.5, fadeIn: 0.5, fadeOut: 1.5, crossfade: true } : {};
   const ok = commit([{ op: 'audio.add', item: { id, kind, mediaId: media.id, name: baseName(media.name), start: Math.max(0, start), duration: Math.max(0.05, duration), ...look, ...extra } }]);
   if (!ok) return null;
   select({ kind: 'audio', id });
@@ -61,13 +66,18 @@ export function addAudio(media: Media, kind: AudioItem['kind'], start = player.t
 }
 
 type OverlayInput = Extract<OpInput, { op: 'overlay.add' }>['overlay'];
+/** Menambah overlay sebagai satu langkah, di lajur yang masih kosong. `items` = satu overlay atau satu grup. */
+export function addOverlayOps(p: Project, items: readonly OverlayInput[]): OpInput[] {
+  const id = items[0]!.id!, lane = roomFor([...p.overlays, ...items.map((o) => ({ lane: 0, ...o }) as Overlay)], id);
+  return [...items.map((overlay): OpInput => ({ op: 'overlay.add', overlay })), ...(lane === null ? [] : [{ op: 'overlay.order' as const, id, lane }])];
+}
 /** Tambah teks/gambar di playhead. */
 export function addOverlay(overlay: OverlayInput extends infer O ? (O extends unknown ? Omit<O, 'id' | 'start' | 'duration'> & { duration?: number } : never) : never) {
   const p = doc();
   if (!p) return;
   const total = projectDuration(p), start = total > 0.5 ? Math.min(player.time, total - 0.5) : 0, id = newId('ovl');
   const duration = Math.min(overlay.duration ?? 4, total > 0.5 ? total - start : 60);
-  if (!commit([{ op: 'overlay.add', overlay: { ...overlay, id, start, duration } as OverlayInput }])) return;
+  if (!commit(addOverlayOps(p, [{ ...overlay, id, start, duration } as OverlayInput]))) return;
   select({ kind: 'overlay', id });
 }
 export const addImageOverlay = (media: Media) => addOverlay({ type: 'image', mediaId: media.id, width: 0.3 });
@@ -92,18 +102,17 @@ function clipOf(p: Project): string | null {
 export function splitAtPlayhead() {
   const p = doc(), s = selection(), t = player.time;
   if (!p) return;
+  const group = wholeGroup(p.overlays, useEditor.getState().picked);
+  if (group) {
+    const { ops, right } = splitOverlaysOps(group, t);
+    if (right.length && ops.length) { if (commit(ops)) selectMany(right); } else toast('Taruh playhead di tengah grup ini dulu, lalu potong.');
+    return;
+  }
   if (s?.kind === 'audio' || s?.kind === 'overlay') {
     const item = s.kind === 'audio' ? p.audio.find((a) => a.id === s.id) : p.overlays.find((o) => o.id === s.id);
     if (item && t > item.start + 0.1 && t < item.start + item.duration - 0.1) {
-      const left = t - item.start, id = newId(s.kind === 'audio' ? 'aud' : 'ovl');
-      if (s.kind === 'audio') {
-        const a = item as AudioItem;
-        commit([{ op: 'audio.update', id: a.id, patch: { duration: left, fadeOut: 0 } }, { op: 'audio.add', item: { ...a, id, start: t, in: a.in + left, duration: a.duration - left, fadeIn: 0 } }]);
-      } else {
-        const o = item as Project['overlays'][number];
-        commit([{ op: 'overlay.update', id: o.id, patch: { duration: left, animOut: 'none' } }, { op: 'overlay.add', overlay: { ...o, ...(o.type === 'video' && { in: o.in + left * o.speed }), id, start: t, duration: o.duration - left, animIn: 'none', keys: shiftPoses(o, left) } }]);
-      }
-      select({ kind: s.kind, id });
+      const id = newId(s.kind === 'audio' ? 'aud' : 'ovl');
+      if (commit(s.kind === 'audio' ? splitAudioOps(item as AudioItem, t, id) : splitOverlayOps(item as Overlay, t, id))) select({ kind: s.kind, id });
       return;
     }
   }
@@ -122,14 +131,16 @@ export function splitAtPlayhead() {
 /** Titik gerak setelah awal overlay dimajukan `cut` detik. */
 export function shiftPoses(o: Pick<Overlay, 'keys' | 'x' | 'y' | 'rotation' | 'opacity'>, cut: number): OverlayKey[] {
   if (!o.keys.length) return [];
-  const first = o.keys.findLast((k) => k.t <= cut);
-  return [...(cut > 0 && first ? [{ ...overlayPose(o, cut), t: 0, ease: first.ease }] : []), ...o.keys.filter((k) => k.t > cut).map((k) => ({ ...k, t: k.t - cut }))];
+  const i = o.keys.findLastIndex((k) => k.t <= cut);
+  if (cut > 0 && i === o.keys.length - 1) return [{ ...overlayPose(o, cut), t: 0, ease: o.keys[i]!.ease }];
+  // Dua titik sebelum potongan tetap dibawa: tanpa itu gerakannya berhenti sebentar di titik potong.
+  return (cut > 0 ? o.keys.slice(Math.max(0, i - 1)) : o.keys).map((k) => ({ ...k, t: k.t - cut }));
 }
 
 export function removeSelection() {
   const s = selection();
   if (!s) return;
-  if (s.kind === 'clip') commit([{ op: 'clip.remove', id: s.id }]);
+  if (s.kind === 'clip' || isMulti()) removePicked();
   else if (s.kind === 'overlay') commit([{ op: 'overlay.remove', id: s.id }]);
   else if (s.kind === 'audio') commit([{ op: 'audio.remove', id: s.id }]);
   else if (s.kind === 'caption') commit([{ op: 'caption.remove', id: s.id }]);
@@ -145,6 +156,7 @@ export function removeSelection() {
 export function duplicateSelection() {
   const p = doc(), s = selection();
   if (!p || !s) return;
+  if (isMulti()) { duplicatePicked(); return; }
   if (s.kind === 'overlay' || s.kind === 'audio') {
     const list: { id: string; start: number; duration: number }[] = s.kind === 'overlay' ? p.overlays : p.audio;
     const item = list.find((x) => x.id === s.id);

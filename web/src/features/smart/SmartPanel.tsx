@@ -6,6 +6,7 @@ import { Button, Segmented } from '../../ui/kit.tsx';
 import { Tool } from '../common/bits.tsx';
 import { TaskStatus, useTask } from '../common/tasks.tsx';
 import { SpeechTool } from '../speech/SpeechTool.tsx';
+import { ZoomTool } from '../rekam/ZoomTool.tsx';
 import { censorFaces, fixColors, type Scope } from './auto.ts';
 import { FollowObject } from './FollowObject.tsx';
 
@@ -18,6 +19,7 @@ export function SmartPanel() {
       <div className="panel-body tools">
         <SpeechTool />
         <FollowObject />
+        <ZoomTool />
         <Tool icon={ScanFace} title="Tutup wajah otomatis" text="Semua wajah dicari lalu diburamkan, dan ikut bergerak.">
           {clips > 1 && !censor && <ScopePick value={face} onChange={setFace} />}
           {censor ? <TaskStatus of="censor" onRetry={() => void censorFaces(face)} /> : <Button block icon={ScanFace} disabled={!clips} onClick={() => void censorFaces(face)}>Cari dan tutup wajah</Button>}

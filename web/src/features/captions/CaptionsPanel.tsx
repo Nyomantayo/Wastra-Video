@@ -5,12 +5,14 @@ import { useEditor } from '../../state/editor.ts';
 import { Button, Empty, IconButton, Segmented } from '../../ui/kit.tsx';
 import { openMenu } from '../../ui/Menu.tsx';
 import { TaskStatus, useTask } from '../common/tasks.tsx';
-import { clearCaptions, exportSrt, importSrt, makeCaptions, type Language, type Source } from './actions.ts';
+import { clearCaptions, exportCaptions, importSrt, makeCaptions, type Language, type Source } from './actions.ts';
 import { CaptionList } from './CaptionList.tsx';
 import { StylePicker } from './StylePicker.tsx';
+import { Translation } from './Translation.tsx';
 
+type Tab = 'list' | 'translate' | 'style';
 /** Pilihan terakhir tetap diingat selama aplikasi terbuka. */
-let last: { language: Language; source: Source; tab: 'list' | 'style' } = { language: 'id', source: 'all', tab: 'list' };
+let last: { language: Language; source: Source; tab: Tab } = { language: 'id', source: 'all', tab: 'list' };
 
 export function CaptionsPanel() {
   const count = useEditor((s) => s.project!.captions.items.length), { task, running } = useTask('captions'), [tab, setTab] = useState(last.tab), [again, setAgain] = useState(false);
@@ -18,19 +20,20 @@ export function CaptionsPanel() {
     { label: 'Buat ulang dari suara', icon: RefreshCw, disabled: !count || running, run: () => setAgain(true) },
     'line',
     { label: 'Masukkan file SRT', icon: FileUp, disabled: running, run: () => void importSrt() },
-    { label: 'Simpan sebagai SRT', icon: FileDown, disabled: !count, run: () => void exportSrt() },
+    { label: 'Simpan sebagai SRT', icon: FileDown, disabled: !count, run: () => void exportCaptions('srt') },
+    { label: 'Simpan sebagai VTT', icon: FileDown, disabled: !count, run: () => void exportCaptions('vtt') },
     'line',
     { label: 'Hapus semua teks', icon: Trash2, danger: true, disabled: !count, run: clearCaptions },
   ]);
-  const switchTab = (t: 'list' | 'style') => { last.tab = t; setTab(t); };
+  const switchTab = (t: Tab) => { last.tab = t; setTab(t); };
   return (
     <div className="panel">
       <div className="panel-head"><h2>Teks otomatis</h2>{count > 0 && <span className="hint num">{count} teks</span>}<IconButton icon={EllipsisVertical} tip="Pilihan lain" onClick={menu} /></div>
       <div className="panel-body">
         {(task || !count || again) && <Maker first={!count} onDone={() => setAgain(false)} onCancel={again && count ? () => setAgain(false) : undefined} />}
         {count > 0 && !running && <>
-          <Segmented label="Bagian" value={tab} onChange={switchTab} options={[{ value: 'list', label: 'Isi teks' }, { value: 'style', label: 'Gaya' }]} />
-          {tab === 'list' ? <CaptionList /> : <StylePicker />}
+          <Segmented label="Bagian" value={tab} onChange={switchTab} options={[{ value: 'list', label: 'Isi teks' }, { value: 'translate', label: 'Terjemahan' }, { value: 'style', label: 'Gaya' }]} />
+          {tab === 'list' ? <CaptionList /> : tab === 'translate' ? <Translation /> : <StylePicker />}
         </>}
       </div>
     </div>

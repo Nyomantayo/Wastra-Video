@@ -1,5 +1,5 @@
 import { Clapperboard, Plus } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { cameraAt } from '../../../shared/camera.ts';
 import { clamp } from '../../../shared/math.ts';
 import type { Overlay } from '../../../shared/project.ts';
@@ -9,15 +9,26 @@ import { pipCamera, pipSource, setCameraOps } from '../lib/camera-edit.ts';
 import { poseNow, poseOps } from '../lib/overlay-keys.ts';
 import { censorHit, movePinned } from '../lib/places.ts';
 import { getMedia, useApp } from '../state/app.ts';
-import { commitDraft, select, setDraft, useEditor } from '../state/editor.ts';
+import { frameOf, snapMove, snapTargets } from '../features/titles/snap.ts';
+import { pickedOverlays, pickOverlay, shiftOps, wholeGroup, withGroup } from '../features/titles/groups.ts';
+import { InlineText } from '../features/titles/InlineText.tsx';
+import { shown } from '../../../shared/slot.ts';
+import { SlotStage } from '../features/contoh/Slots.tsx';
+import { SafeArea } from '../features/titles/SafeArea.tsx';
+import { commitDraft, select, selectMany, setDraft, useEditor } from '../state/editor.ts';
 import { setUi, toast, useUi } from '../state/ui.ts';
+import { tellSound } from '../state/uploads.ts';
 import { AddMedia } from '../ui/AddMedia.tsx';
 import { track } from '../ui/drag.ts';
 import { Button, Spinner } from '../ui/kit.tsx';
 import { lookBy, lookNow, looksAround, lookZoom, stopLook } from './audience.ts';
 import { LookBar } from './LookBar.tsx';
 import { dragCamera, dragFlat, editNote, finishZoom, viewAt, wheelZoom } from './look.ts';
+import { ColorStage } from '../features/color/Compare.tsx';
+import { MaskBox } from '../features/color/MaskBox.tsx';
+import { ZoomPicker } from '../features/rekam/ZoomTool.tsx';
 import { StageTools } from '../features/smart/StageTools.tsx';
+import { MissingStageNote } from '../features/media/StageNote.tsx';
 import { MiniMap } from './MiniMap.tsx';
 import { CensorBox } from './CensorBox.tsx';
 import { SelectionBox } from './SelectionBox.tsx';
@@ -28,18 +39,25 @@ const MAX_CANVAS = 1920;
 
 export function Stage() {
   const width = useEditor((s) => s.project!.canvas.width), height = useEditor((s) => s.project!.canvas.height), empty = useEditor((s) => !s.project!.clips.length);
-  const room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), hud = useRef<HTMLDivElement>(null), hudTimer = useRef(0);
-  const [size, setSize] = useState({ w: 0, h: 0, side: 0, below: 0 }), [error, setError] = useState(''), [grab, setGrab] = useState<'look' | 'move' | null>(null);
-  const buffering = usePlayback((s) => s.buffering), failed = usePlayback((s) => s.failed), minimap = useUi((s) => s.minimap), guides = useUi((s) => s.guides), looking = useUi((s) => s.looking), pano = useEditor((s) => s.project!.output === '360');
-  const editing = useEditor((s) => (s.selection?.kind === 'overlay' ? s.selection.id : null));
+  const resume = useRef(0), room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), hud = useRef<HTMLDivElement>(null), hudTimer = useRef(0);
+  const [size, setSize] = useState({ w: 0, h: 0, side: 0, below: 0 }), [error, setError] = useState(''), [grab, setGrab] = useState<'look' | 'move' | null>(null), [gpu, setGpu] = useState(0);
+  const buffering = usePlayback((s) => s.buffering), online = useApp((s) => s.online), failed = usePlayback((s) => s.failed) && online, minimap = useUi((s) => s.minimap), guides = useUi((s) => s.guides), looking = useUi((s) => s.looking), pano = useEditor((s) => s.project!.output === '360');
+  const picked = useEditor((s) => s.picked), overlays = useEditor((s) => s.project!.overlays);
+  // Yang sedang diedit tampil tanpa animasi. Pilihan besar yang campur aduk tetap tampil seperti biasa.
+  const editing = useMemo(() => new Set(picked.length === 1 && picked[0]!.kind === 'overlay' ? [picked[0]!.id] : (wholeGroup(overlays, picked) ?? []).map((o) => o.id)), [picked, overlays]);
 
   useEffect(() => {
     const view = document.createElement('canvas'), text = document.createElement('canvas'), videos = document.createElement('div');
     videos.className = 'video-host';
     host.current!.prepend(view, text, videos);
     try { player.attach(view, text, videos); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    return () => { player.detach(); view.remove(); text.remove(); videos.remove(); };
-  }, []);
+    // Kartu grafis bisa direset sistem (laptop bangun dari tidur, driver diperbarui). Kanvasnya dipasang ulang, isi dan playhead tetap.
+    let at = 0;
+    if (gpu) { player.setProject(useEditor.getState().project); player.seek(resume.current); }
+    const lost = () => { at = window.setTimeout(() => { resume.current = player.time; setGpu(gpu + 1); }, 300); };
+    if (gpu < 5) view.addEventListener('webglcontextlost', lost);
+    return () => { clearTimeout(at); view.removeEventListener('webglcontextlost', lost); player.detach(); view.remove(); text.remove(); videos.remove(); };
+  }, [gpu]);
 
   useLayoutEffect(() => {
     const fit = () => {
@@ -56,7 +74,7 @@ export function Stage() {
     if (!size.w) return;
     const dpr = Math.min(2, devicePixelRatio || 1), k = Math.min(dpr, MAX_CANVAS / Math.max(size.w, size.h), Math.max(width, height) / Math.max(size.w, size.h));
     player.resize(Math.round(size.w * k), Math.round(size.h * k));
-  }, [size, width, height]);
+  }, [size, width, height, gpu]);
   useEffect(() => { player.editing = editing; player.invalidate(); }, [editing]);
   useEffect(() => { if (looking && (!pano || empty)) stopLook(); }, [looking, pano, empty]);
   useEffect(() => stopLook, []);
@@ -102,7 +120,11 @@ export function Stage() {
       });
       return;
     }
-    if (overlay) { player.pause(); select({ kind: 'overlay', id: overlay.id }); dragOverlay(e, overlay, r); return; }
+    if (overlay) {
+      player.pause();
+      if (e.ctrlKey || e.metaKey || e.shiftKey) { const { chosen, picked: now } = useEditor.getState(), add = withGroup(overlay); selectMany(chosen.has(overlay.id) ? now.filter((x) => !add.some((y) => y.id === x.id)) : [...now, ...add]); return; }
+      pickOverlay(overlay); dragOverlay(e, overlay, r); return;
+    }
     const c = currentClip();
     if (!c) { select(null); return; }
     const chosen = useEditor.getState().selection;
@@ -154,18 +176,23 @@ export function Stage() {
       return;
     }
     setGrab('move');
-    if (o.anchor) { track(e, (dx, dy) => setDraft(movePinned(o, dx / r.width, dy / r.height)), (moved) => { setGrab(null); if (moved) commitDraft(); }); return; }
-    const from = poseNow(o);
-    track(e, (dx, dy) => {
-      const x = snap(from.x + dx / r.width, 0.5, r.width), y = snap(from.y + dy / r.height, 0.5, r.height);
-      setUi({ guides: { v: x === 0.5 ? 0.5 : null, h: y === 0.5 ? 0.5 : null } });
-      setDraft(poseOps(o, { x, y }));
+    const list = pickedOverlays().some((x) => x.id === o.id) ? pickedOverlays() : [o];
+    if (o.anchor && list.length === 1) { track(e, (dx, dy) => setDraft(movePinned(o, dx / r.width, dy / r.height)), (moved) => { setGrab(null); if (moved) commitDraft(); }); return; }
+    const from = poseNow(o), ids = new Set(list.map((x) => x.id)), frame = frameOf(ids), targets = snapTargets(ids), reach = { x: 7 / r.width, y: 7 / r.height };
+    track(e, (dx, dy, m) => {
+      // Alt: geser bebas tanpa menempel.
+      const s = frame && !m.altKey ? snapMove(frame, dx / r.width, dy / r.height, targets, reach) : { dx: dx / r.width, dy: dy / r.height, v: null, h: null };
+      setUi({ guides: { v: s.v, h: s.h } });
+      setDraft(list.length === 1 ? poseOps(o, { x: from.x + s.dx, y: from.y + s.dy }) : shiftOps(list, s.dx, s.dy));
     }, (moved) => { setGrab(null); setUi({ guides: { v: null, h: null } }); if (moved) commitDraft(); });
   };
   const dbl = () => {
     if (looking) return;
-    const s = useEditor.getState();
-    if (s.selection?.kind === 'overlay' && s.project!.overlays.find((o) => o.id === s.selection!.id)?.type === 'text') setUi((u) => ({ focusText: u.focusText + 1 }));
+    const s = useEditor.getState(), o = s.selection?.kind === 'overlay' ? s.project!.overlays.find((x) => x.id === s.selection!.id) : undefined;
+    if (!o) return;
+    // Klik dua kali masuk ke satu bagian grup; pada teks langsung bisa diketik.
+    select({ kind: 'overlay', id: o.id });
+    if (o.type === 'text') setUi({ typing: o.id });
   };
 
   return (
@@ -175,16 +202,23 @@ export function Stage() {
         {guides.v !== null && <i className="guide v" style={{ left: `${guides.v * 100}%` }} />}
         {guides.h !== null && <i className="guide h" style={{ top: `${guides.h * 100}%` }} />}
         {looking ? <LookBar /> : <>
+          <SafeArea />
           <SelectionBox />
+          <InlineText />
+          <SlotStage />
           <StageTools />
+          <ZoomPicker />
           <CensorBox />
+          <MaskBox />
+          <ColorStage />
         </>}
         <div className="hud num" ref={hud} role="status" />
         {buffering && <div className="buffering"><Spinner size={22} /></div>}
       </div>
+      <MissingStageNote />
       {empty && !error && <EmptyStage />}
       {(error || failed) && <div className="stage-error">{error || 'Video ini tidak bisa diputar di browser. Coba “Siapkan ulang preview” dari menu media.'}</div>}
-      {!empty && minimap && !looking && <MiniMap size={size} />}
+      {!empty && minimap && !looking && <MiniMap key={gpu} size={size} />}
     </div>
   );
 }
@@ -192,7 +226,7 @@ export function Stage() {
 const snap = (v: number, target: number, pixels: number) => (Math.abs(v - target) * pixels < 7 ? target : Math.round(v * 1e4) / 1e4);
 
 function EmptyStage() {
-  const media = useApp((s) => s.media), ready = media.filter((m) => m.status === 'ready' && m.kind !== 'audio'), first = ready.find((m) => m.is360 && m.kind !== 'image') ?? ready.find((m) => m.is360) ?? ready[0];
+  const media = useApp((s) => s.media), ready = shown(media).filter((m) => m.status === 'ready' && m.kind !== 'audio'), first = ready.find((m) => m.is360 && m.kind !== 'image') ?? ready.find((m) => m.is360) ?? ready[0];
   return (
     <div className="stage-empty">
       <Clapperboard size={30} strokeWidth={1.4} />
@@ -200,7 +234,7 @@ function EmptyStage() {
       <p className="muted">{first ? 'Tekan + pada rekaman di panel Media, atau tarik ke timeline.' : 'Masukkan file .insv dari kamera 360, video, atau foto.'}</p>
       {first
         ? <Button tone="primary" icon={Plus} onClick={() => addClip(first)}>Pakai {first.name.length > 26 ? `${first.name.slice(0, 24)}…` : first.name}</Button>
-        : <AddMedia tone="primary" onAdded={() => toast('File masuk. Setelah siap, tekan + untuk menaruhnya di timeline.')} />}
+        : <AddMedia tone="primary" onAdded={(l) => { tellSound(l); if (l.some((m) => m.kind !== 'audio')) toast('File masuk. Setelah siap, tekan + untuk menaruhnya di timeline.'); }} />}
     </div>
   );
 }

@@ -4,6 +4,7 @@
  */
 import { cutOps, plainWord, type CutResult, type SourceCut } from './cut.ts';
 import type { Clip, Project } from './project.ts';
+import { hasSound } from './sound.ts';
 import { layoutClips, toTimelineTime, type PlacedClip } from './timeline.ts';
 
 /** Kata yang diucapkan dalam sebuah media, dengan waktu sumber (detik dalam medianya). */
@@ -50,9 +51,9 @@ export function fillerOf(text: string): Filler | null {
 }
 
 /** Kata yang terdengar di tiap klip. Klip tanpa suara atau yang belum didengarkan tidak ikut. */
-export function wordsOnTimeline(p: Pick<Project, 'clips'>, speech: (mediaId: string) => MediaSpeech | undefined): Scene[] {
+export function wordsOnTimeline(p: Pick<Project, 'clips'> & Partial<Pick<Project, 'audio'>>, speech: (mediaId: string) => MediaSpeech | undefined): Scene[] {
   return layoutClips(p.clips).flatMap((x) => {
-    const c = x.clip, s = c.volume > 0 ? speech(c.mediaId) : undefined;
+    const c = x.clip, s = hasSound(c, p.audio) ? speech(c.mediaId) : undefined;
     if (!s) return [];
     const make = (w: { start: number; end: number }, text: string, sound: boolean): TimelineWord[] => {
       const mid = (w.start + w.end) / 2;

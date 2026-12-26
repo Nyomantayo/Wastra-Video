@@ -1,6 +1,7 @@
 /** Menyusun "gambar parameter" per frame untuk kernel reframe.cl (lihat konstanta P_* di sana). */
 import { DEG, mul, rotX, rotY, rotZ, type Mat3 } from '../../shared/math.ts';
 import type { FlatView } from '../../shared/layers.ts';
+import { warpRow } from '../../shared/warp.ts';
 import type { Grade } from '../../shared/project.ts';
 import type { InsvInfo, LensCalibration } from './insv.ts';
 
@@ -61,6 +62,8 @@ export interface FrameParams {
   seamTable?: number[];
   /** hasil censorBlock() */
   censors?: number[];
+  /** hasil maskBlock(): area koreksi sebagian, dipakai langkah warna (lihat grading.ts) */
+  masks?: number[];
 }
 export interface StaticParams {
   fullRange: boolean;
@@ -70,6 +73,8 @@ export interface StaticParams {
   lensB?: number[];
   seam: SeamFit;
   grade: Grade;
+  /** bulatkan hasilnya ke 8 atau 10 bit dengan butir halus; 0 = apa adanya */
+  dither?: number;
 }
 
 /** Salin angka apa adanya ke satu baris (dipakai compose.cl). */
@@ -99,12 +104,15 @@ export function writeParams(out: Float32Array, frame: number, row: number, rows:
   p[58] = s.grade.temperature;
   p[59] = s.grade.tint;
   if (f.flat) { p[60] = f.flat.w; p[61] = f.flat.h; p[104] = f.flat.x; p[105] = f.flat.y; p[106] = f.flat.cos; p[107] = f.flat.sin; }
+  // Gambar datar tidak memakai putaran pandangan dan kalibrasi lensa, jadi tempatnya dipakai untuk pembengkokan.
+  if (f.flat?.warp) { p.set(f.flat.warp.turn, 8); p.set(warpRow(f.flat.warp), 17); }
   p[62] = (f.censors?.length ?? 0) / 8;
   p.set(f.seamTable ?? s.seam.table, 64);
   p[100] = s.grade.highlights;
   p[101] = s.grade.shadows;
   p[102] = s.grade.fade;
   p[103] = f.mode === 'equirect' ? 0 : s.grade.vignette;
+  p[120] = s.dither ?? 0;
   if (f.steady) p.set(f.steady, 108);
   if (f.censors) p.set(f.censors, 128);
   out.copyWithin(offset + plane, offset, offset + PARAM_W);

@@ -7,14 +7,17 @@
  *   2. sisa pergeseran per arah (paralaks) disimpan sebagai tabel 36 bin yang berubah menurut waktu.
  * Hanya keyframe yang didekode, jadi cepat dan ringan memori.
  */
+import { readFileSync, rmSync } from 'node:fs';
 import { apply, DEG, mul, rotX, rotY, rotZ, transpose, type Mat3, type Vec3 } from '../../shared/math.ts';
 import type { InsvInfo } from './insv.ts';
 import { lensBlock, NEUTRAL_SEAM, SEAM_BINS, type SeamFit } from './params.ts';
-import { ffmpegFrames } from './ffmpeg.ts';
+import { ffmpeg, ffmpegFrames } from './ffmpeg.ts';
 
 export interface SeamTrack extends SeamFit {
   /** detik; table[i] berlaku di times[i], diinterpolasi di antaranya */
   times: number[];
+  /** `times` dibaca dari rekaman; versi lama menghitungnya dari nomor urut (lihat retimeSeam) */
+  timed?: true;
   tables: number[][];
   matches: number;
 }
@@ -145,23 +148,47 @@ function solve(A: number[][], b: number[]): number[] {
   return x;
 }
 
-export async function calibrateSeam(file: string, info: InsvInfo, duration: number): Promise<SeamTrack> {
-  const neutral: SeamTrack = { ...NEUTRAL_SEAM, times: [0], tables: [NEUTRAL_SEAM.table], matches: 0 };
+/** Jarak terpendek antargambar yang dibaca, detik. */
+const spacing = (duration: number) => Math.max(1, duration / 60);
+
+/**
+ * Betulkan waktu tabel dari versi lama, yang menganggap jaraknya selalu tepat `spacing`. Tiap tabel berasal dari satu
+ * gambar, jadi cukup waktunya yang diganti. Yang dibaca hanya daftar keyframe, bukan isi rekamannya.
+ */
+export async function retimeSeam(file: string, s: SeamTrack, duration: number): Promise<SeamTrack> {
+  const every = spacing(duration), out: Buffer[] = [], picked: number[] = [];
+  await ffmpeg({ args: ['-discard', 'nokey', '-i', file, '-map', '0:v:0', '-c', 'copy', '-f', 'mkvtimestamp_v2', '-'], onStdout: (x) => out.push(Buffer.from(x)) });
+  for (const x of Buffer.concat(out).toString('utf8').split('\n')) if (/^\d/.test(x)) { const t = Number(x) / 1000; if (!picked.length || t - picked.at(-1)! >= +every.toFixed(3)) picked.push(t); }
+  const times = s.times.map((t) => picked[Math.round(t / every)]);
+  if (times.includes(undefined)) throw new Error('jumlah keyframe tidak cocok');
+  return { ...s, times: times as number[], timed: true };
+}
+
+/** `clock` = alamat file sementara untuk waktu tiap gambar yang dibaca; dihapus lagi sesudahnya. */
+export async function calibrateSeam(file: string, info: InsvInfo, duration: number, clock: string): Promise<SeamTrack> {
+  const neutral: SeamTrack = { ...NEUTRAL_SEAM, times: [0], tables: [NEUTRAL_SEAM.table], matches: 0, timed: true };
   if (!info.lenses) return neutral;
   const mapA = stripMap(lensBlock(info, 0, NEUTRAL_SEAM)), mapB = stripMap(lensBlock(info, 1, NEUTRAL_SEAM));
   const matches: Match[] = [];
-  const every = Math.max(1, duration / 60);
-  const chain = (i: number, l: string) => `[0:v:${i}]select='isnan(prev_selected_t)+gte(t-prev_selected_t,${every.toFixed(3)})',scale_cuda=${IMG}:${IMG}:format=nv12,hwdownload,format=nv12,format=gray[${l}]`;
+  const every = spacing(duration);
+  const chain = (i: number, l: string, cuda: boolean) => `[0:v:${i}]select='isnan(prev_selected_t)+gte(t-prev_selected_t,${every.toFixed(3)})',${cuda ? `scale_cuda=${IMG}:${IMG}:format=nv12,hwdownload,format=nv12` : `scale=${IMG}:${IMG}:flags=bilinear`},format=gray[${l}]`;
   let idx = 0;
-  await ffmpegFrames({
-    args: ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda', '-skip_frame', 'nokey', '-i', file,
-      '-filter_complex', `${chain(0, 'a')};${chain(1, 'b')};[a][b]vstack[v]`, '-map', '[v]', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'],
+  const read = (cuda: boolean) => ffmpegFrames({
+    args: [...(cuda ? ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda'] : []), '-skip_frame', 'nokey', '-i', file,
+      '-filter_complex', `${chain(0, 'a', cuda)};${chain(1, 'b', cuda)};[a][b]vstack,split[v][w]`, '-map', '[v]', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-', '-map', '[w]', '-fps_mode', 'passthrough', '-f', 'mkvtimestamp_v2', clock],
     frameBytes: IMG * IMG * 2,
     onFrame: (buf) => {
       const A = sample(buf.subarray(0, IMG * IMG), mapA), B = sample(buf.subarray(IMG * IMG), mapB);
-      matchStrips(A, B, idx++ * every, matches);
+      matchStrips(A, B, idx++, matches);
     },
   });
+  try {
+    // Tanpa kartu NVIDIA keyframe-nya didekode prosesor: lebih lama, hasilnya setara.
+    await read(true).catch(() => { matches.length = idx = 0; return read(false); });
+    // Yang terbaca hanya keyframe, jadi jaraknya bisa hampir dua kali `every`: waktunya diambil dari FFmpeg, bukan dihitung dari nomor urut.
+    const at = readFileSync(clock, 'utf8').split('\n').filter((x) => /^\d/.test(x)).map((x) => Number(x) / 1000);
+    for (const m of matches) m.t = at[m.t]!;
+  } finally { rmSync(clock, { force: true }); }
   if (matches.length < 40) return neutral;
 
   // Setel rotasi lensa belakang (x,y,z) dengan Gauss-Newton + bobot Huber; prior menahan nilai yang tak teramati.
@@ -225,7 +252,7 @@ export async function calibrateSeam(file: string, info: InsvInfo, duration: numb
   const g = Math.sqrt(Math.max(0.7, Math.min(1.4, median(good.map((x) => x.m.ratio)))));
   return {
     scale: 1, rot: [rot[0] / DEG, rot[1] / DEG, rot[2] / DEG], table: global,
-    gainA: 1 / g, gainB: g, times, tables, matches: good.length,
+    gainA: 1 / g, gainB: g, times, tables, matches: good.length, timed: true,
   };
 }
 

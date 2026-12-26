@@ -1,8 +1,8 @@
 /** Suara: perubahan kecepatan tidak boleh meleset dari gambar, pembersih derau tidak boleh menggeser suara. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DENOISE, Denoiser } from '../server/lib/denoise.ts';
-import { RATE, Stretcher, type Timed } from '../server/lib/stretch.ts';
+import { DENOISE, Denoiser } from '../shared/denoise.ts';
+import { RATE, Stretcher, type Timed } from '../shared/stretch.ts';
 import { clipDuration, sourceAt } from '../shared/timeline.ts';
 
 /** Jalankan satu tahap dengan potongan yang ukurannya ganjil, seperti dari pipa FFmpeg. */

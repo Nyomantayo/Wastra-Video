@@ -1,135 +1,51 @@
 /** Sampul (thumbnail) dan paket unggah YouTube. Tidak ada yang diunggah: berkasnya disimpan di folder hasil. */
 import { closeSync, existsSync, openSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { createCanvas, loadImage, type SKRSContext2D } from '@napi-rs/canvas';
-import '../lib/raster.ts'; // mendaftarkan font
-import { body, on, oneOf } from '../http.ts';
-import { guessLanguage, toSrt, type Lang } from '../lib/captions.ts';
+import { body, on, oneOf, sendFile } from '../http.ts';
+import { captionText, guessLanguage, toSrt, type Lang } from '../lib/captions.ts';
 import { UserError } from '../lib/errors.ts';
-import { ffmpeg } from '../lib/ffmpeg.ts';
-import { Graph } from '../lib/graph.ts';
 import { listJobs } from '../lib/jobs.ts';
-import { DIR, ROOT } from '../lib/paths.ts';
-import { findMedia, getMedia, getProject } from '../lib/store.ts';
-import { spokenInfo, VOICES } from '../lib/tts.ts';
+import { DIR } from '../lib/paths.ts';
+import { findMedia, getProject } from '../lib/store.ts';
+import { composeThumb, thumbBase, thumbFile, thumbPicks } from '../lib/thumb.ts';
+import { spokenInfo, voiceInfo } from '../lib/tts.ts';
 import { exportInfo } from '../render.ts';
-import { cameraAt } from '../../shared/camera.ts';
-import type { Clip, Media, Project } from '../../shared/project.ts';
-import { clipsAt, layoutClips, projectDuration, toSourceTime } from '../../shared/timeline.ts';
+import { mediaOf, type Media, type Project } from '../../shared/project.ts';
+import { withoutEmpty } from '../../shared/slot.ts';
+import { THUMB_PRESETS, ThumbDesign } from '../../shared/thumb.ts';
+import { layoutClips, projectDuration } from '../../shared/timeline.ts';
 
 /** Nama berkas tetap per proyek, supaya mencoba berkali-kali tidak menumpuk berkas. */
 const fileBase = (p: Project) => `${p.name.normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'video'}_${p.id.slice(-4)}`;
 const number = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : undefined);
 
 // ---------- sampul ----------
-const W = 1280, H = 720, MARGIN = 60, MAX_BYTES = 2_000_000;
-export const THUMB_STYLES = ['tebal', 'bersih', 'kotak', 'tanpa'] as const;
-type ThumbStyle = (typeof THUMB_STYLES)[number];
-
-/** Gambar klip pada waktu t tanpa teks dan lapisan lain, dirender dua kali lebih besar supaya tajam. */
-async function cleanFrame(p: Project, t: number, view: Partial<Record<'yaw' | 'pitch' | 'fov' | 'lens', number>>): Promise<Buffer> {
-  const at = clipsAt(layoutClips(p.clips), t), on = at.mix < 0.5 && at.from ? at.from : at.to;
-  if (!on) throw new UserError('Timeline masih kosong. Tambahkan klip dulu sebelum membuat sampul.');
-  const m = getMedia(on.clip.mediaId);
-  if (m.status !== 'ready' || !existsSync(m.path)) throw new UserError(`Media "${m.name}" belum siap atau filenya tidak ada. Periksa panel Media.`, 409);
-  const src = Math.max(on.clip.in, Math.min(toSourceTime(on, t), Math.max(0, (m.kind === 'image' ? Infinity : m.duration) - 1.5 / (m.fps || 30))));
-  const clip: Clip = { ...on.clip, in: src, out: src + 1, speed: 1, speedCurve: [], motionBlur: 0, camera: [{ ...cameraAt(on.clip.camera, src), ...view, t: 0, ease: 'smooth' }] };
-  const g = await Graph.create(W * 2, H * 2, 30, 1), out = await g.clip({ canvas: { ...p.canvas, width: W * 2, height: H * 2 } }, clip, m, 0, { mode: 'flat' }), chunks: Buffer[] = [];
-  const { args, input } = g.jpeg(out, 2, true);
-  await ffmpeg({ args, input, cwd: ROOT, onStdout: (c) => chunks.push(c) });
-  if (!chunks.length) throw new UserError('Gambar pada waktu itu tidak bisa dirender. Coba geser sedikit waktunya.');
-  return Buffer.concat(chunks);
+/** Bentuk lama: judul, gaya, dan arah kamera dikirim langsung, tanpa rancangan lengkap. */
+function designOf(b: any): ThumbDesign {
+  const view = { yaw: number(b.yaw, -3600, 3600), pitch: number(b.pitch, -90, 90), fov: number(b.fov, 10, 340), lens: number(b.lens, 0, 1) }, asked = Object.values(view).some((v) => v !== undefined);
+  const r = ThumbDesign.safeParse(b.design ?? { t: Math.max(0, Number(b.t) || 0), title: String(b.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 100), preset: oneOf(b.style, THUMB_PRESETS, 'style', 'tebal') });
+  if (!r.success) throw new UserError(`Rancangan sampul tidak sesuai (${r.error.issues[0]!.path.join('.')}: ${r.error.issues[0]!.message}).`);
+  return asked && !r.data.view ? { ...r.data, view: Object.fromEntries(Object.entries(view).filter(([, v]) => v !== undefined)) } : r.data;
 }
-
-/** Pecah judul menjadi paling banyak `rows` baris dengan lebar seimbang, sebesar mungkin. */
-function fitTitle(ctx: SKRSContext2D, text: string, face: string, o: { rows: number; width: number; max: number; min: number }): { lines: string[]; size: number } {
-  const words = text.split(/\s+/), measure = (s: string) => ctx.measureText(s).width;
-  ctx.font = `100px "${face}", "Segoe UI Emoji"`;
-  let best = { lines: [text], size: 0 };
-  for (let rows = 1; rows <= Math.min(o.rows, words.length); rows++) {
-    // Cari pembagian dengan baris terlebar yang paling sempit.
-    const memo = new Map<string, { width: number; lines: string[] }>();
-    const split = (from: number, left: number): { width: number; lines: string[] } => {
-      if (left === 1) { const s = words.slice(from).join(' '); return { width: measure(s), lines: [s] }; }
-      const key = `${from}|${left}`, have = memo.get(key);
-      if (have) return have;
-      let pick = { width: Infinity, lines: [] as string[] };
-      for (let i = from + 1; i <= words.length - left + 1; i++) {
-        const head = words.slice(from, i).join(' '), tail = split(i, left - 1), width = Math.max(measure(head), tail.width);
-        if (width < pick.width) pick = { width, lines: [head, ...tail.lines] };
-      }
-      memo.set(key, pick);
-      return pick;
-    };
-    const s = split(0, rows), size = Math.min(o.max / rows ** 0.35, (100 * o.width) / s.width);
-    if (size > best.size * 1.08) best = { lines: s.lines, size };
-  }
-  return { lines: best.lines, size: Math.max(o.min, Math.round(best.size)) };
-}
-
-function drawTitle(ctx: SKRSContext2D, title: string, style: Exclude<ThumbStyle, 'tanpa'>): void {
-  const face = style === 'tebal' ? 'BebasNeue-400' : 'Poppins-700', text = style === 'tebal' ? title.toLocaleUpperCase('id') : title;
-  const { lines, size } = fitTitle(ctx, text, face, { rows: 3, width: W - MARGIN * 2 - (style === 'kotak' ? 70 : 40), max: style === 'tebal' ? 250 : 150, min: 40 });
-  const step = size * (style === 'tebal' ? 0.98 : style === 'kotak' ? 1.32 : 1.14), top = H - MARGIN - lines.length * step;
-  ctx.font = `${size}px "${face}", "Segoe UI Emoji"`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.lineJoin = 'round';
-  if (style !== 'kotak') {
-    // Bayangan lembut dari bawah supaya tulisan terbaca di atas gambar apa pun.
-    const g = ctx.createLinearGradient(0, Math.max(0, top - 160), 0, H);
-    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, `rgba(0,0,0,${style === 'bersih' ? 0.78 : 0.6})`);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-  }
-  lines.forEach((line, i) => {
-    const y = top + (i + 0.5) * step, last = i === lines.length - 1;
-    if (style === 'kotak') {
-      const w = ctx.measureText(line).width, pad = size * 0.28;
-      ctx.fillStyle = last ? '#ffd60a' : '#ffffff';
-      ctx.beginPath();
-      ctx.roundRect(MARGIN, y - step * 0.47, w + pad * 2, step * 0.94, size * 0.14);
-      ctx.fill();
-      ctx.fillStyle = '#101010';
-      ctx.fillText(line, MARGIN + pad, y + size * 0.05);
-      return;
-    }
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.65)';
-    ctx.shadowBlur = size * 0.16;
-    ctx.shadowOffsetY = size * 0.04;
-    if (style === 'tebal') { ctx.strokeStyle = '#000000'; ctx.lineWidth = size * 0.13; ctx.strokeText(line, MARGIN, y); ctx.shadowColor = 'transparent'; }
-    ctx.fillStyle = style === 'tebal' && last && lines.length > 1 ? '#ffd60a' : '#ffffff';
-    ctx.fillText(line, MARGIN, y);
-    ctx.restore();
-  });
-}
-
 on('POST', '/api/projects/:id/thumbnail', async ({ req, p }) => {
-  const b = await body(req), { project } = getProject(p[0]!), style = oneOf(b.style, THUMB_STYLES, 'style', 'tebal'), title = String(b.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 100);
-  const view = Object.fromEntries(Object.entries({ yaw: number(b.yaw, -3600, 3600), pitch: number(b.pitch, -90, 90), fov: number(b.fov, 10, 340), lens: number(b.lens, 0, 1) }).filter(([, v]) => v !== undefined));
-  const image = await loadImage(await cleanFrame(project, Math.max(0, Math.min(Number(b.t) || 0, projectDuration(project) - 0.05)), view));
-  const canvas = createCanvas(W, H), ctx = canvas.getContext('2d');
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(image, 0, 0, W, H);
-  if (title && style !== 'tanpa') drawTitle(ctx, title, style);
-  let quality = 93, jpg = await canvas.encode('jpeg', quality);
-  while (jpg.length > MAX_BYTES && quality > 40) jpg = await canvas.encode('jpeg', (quality -= 8));
-  const name = `${fileBase(project)}_sampul.jpg`;
+  const { project } = getProject(p[0]!), { jpg, notes } = await composeThumb(project, designOf(await body(req))), name = `${fileBase(project)}_sampul.jpg`;
   writeFileSync(join(DIR.exports, name), jpg);
-  return exportInfo(name);
+  return { ...exportInfo(name), notes };
 });
+/** Bahan untuk jendela sampul; gambarnya dibaca dari /api/thumb/:file. */
+on('POST', '/api/projects/:id/thumbnail/base', async ({ req, p }) => { const d = designOf(await body(req)); return thumbBase(getProject(p[0]!).project, { t: d.t, view: d.view, erase: d.erase, model: d.subject?.model ?? null }); });
+on('GET', '/api/projects/:id/thumbnail/picks', async ({ p }) => ({ picks: await thumbPicks(getProject(p[0]!).project) }));
+on('GET', '/api/thumb/:file', ({ req, res, p }) => { if (!/^sampul-(?:kecil-)?[0-9a-f]{20}\.(?:jpg|png)$/.test(p[0]!)) throw new UserError('Gambar tidak ditemukan', 404); sendFile(req, res, thumbFile(p[0]!), { cache: 'private, max-age=86400' }); });
 
 // ---------- paket unggah ----------
 const T = {
   id: {
-    open: 'Pembuka', about: (t: string) => `${t}.`, music: 'Musik', voice: 'Suara narasi', chapters: 'Bab',
+    open: 'Pembuka', about: (t: string) => `${t}.`, music: 'Musik', voice: 'Suara narasi', ai: 'dibuat dengan AI (Supertonic 3)', chapters: 'Bab',
     look: 'Video ini 360 derajat. Di HP, gerakkan HP atau geser layar untuk melihat sekeliling. Di komputer, seret gambar dengan mouse. Pilih kualitas 4K atau lebih supaya tajam.',
     tags360: ['video 360', '360 derajat', 'video vr', 'virtual reality', '360 video'], tags: ['vlog', 'indonesia'], hash360: ['#Video360', '#VR'], suffix: ' | Video 360',
   },
   en: {
-    open: 'Intro', about: (t: string) => `${t}.`, music: 'Music', voice: 'Narration voice', chapters: 'Chapters',
+    open: 'Intro', about: (t: string) => `${t}.`, music: 'Music', voice: 'Narration voice', ai: 'AI-generated (Supertonic 3)', chapters: 'Chapters',
     look: 'This is a 360 degree video. On a phone, move the phone or swipe to look around. On a computer, drag the picture with your mouse. Pick 4K or higher for a sharp picture.',
     tags360: ['360 video', 'vr video', 'virtual reality', '360 degree', 'immersive'], tags: ['vlog'], hash360: ['#360Video', '#VR'], suffix: ' | 360 Video',
   },
@@ -191,7 +107,7 @@ function voicesUsed(p: Project) {
     const id = spokenInfo(m.path)?.voice ?? (/^vo-\d+\.wav$/.test(basename(m.path)) ? (guessLanguage(m.transcript ?? '') === 'id' ? 'id_ID-news_tts-medium' : 'en_US-kristin-medium') : null);
     if (id) ids.add(id);
   }
-  return [...ids].map((id) => ({ id, label: VOICES.find((v) => v.id === id)?.label ?? id, license: VOICES.find((v) => v.id === id)?.license ?? 'lisensi tidak diketahui' }));
+  return [...ids].map(voiceInfo);
 }
 /** Apakah berkas hasil ekspor membawa tanda video 360 (kotak uuid Spherical Video). */
 function hasSphericalTag(file: string): boolean {
@@ -199,12 +115,13 @@ function hasSphericalTag(file: string): boolean {
   try { readSync(fd, b, 0, n, size - n); } finally { closeSync(fd); }
   return b.includes(Buffer.from('ffcc8263f8554a938814587a02521fdd', 'hex'));
 }
+const isSupertonic = (v: { id: string }) => v.id.startsWith('supertonic-');
 const comma = (v: number) => v.toFixed(1).replace('.', ',');
 
 export interface Check { ok: boolean; text: string }
 function makeChecks(p: Project, is360: boolean, duration: number, chapterProblem: string | null, chapters: Chapter[]): Check[] {
   const checks: Check[] = [], add = (ok: boolean, text: string) => checks.push({ ok, text });
-  const used = [...new Set([...p.clips.map((c) => c.mediaId), ...p.overlays.flatMap((o) => (o.type === 'text' ? [] : [o.mediaId])), ...p.audio.map((a) => a.mediaId)])], media = used.map((id) => findMedia(id)).filter((m): m is Media => !!m);
+  const used = [...new Set([...p.clips.map((c) => c.mediaId), ...p.overlays.flatMap((o) => mediaOf(o) ?? []), ...p.audio.map((a) => a.mediaId)])], media = used.map((id) => findMedia(id)).filter((m): m is Media => !!m);
   const lost = media.filter((m) => m.status !== 'ready' || !existsSync(m.path));
   if (lost.length || media.length < used.length) add(false, `File ini belum siap atau tidak ditemukan: ${lost.map((m) => m.name).join(', ') || 'media yang sudah dihapus'}. Ekspor akan gagal sampai filenya dikembalikan.`);
   const { width, height, fps } = p.canvas, short = Math.min(width, height);
@@ -225,8 +142,11 @@ function makeChecks(p: Project, is360: boolean, duration: number, chapterProblem
   if (is360) { const tagged = last && hasSphericalTag(last.output!.path); add(tagged !== false, tagged === false ? 'File ekspor terakhir tidak punya tanda 360. Ekspor ulang dari sini.' : tagged ? 'Tanda video 360 sudah ada di file ekspor terakhir.' : 'Tanda video 360 dipasang otomatis saat ekspor, jadi YouTube langsung mengenalinya.'); }
   if (chapterProblem) add(false, chapterProblem);
   else if (chapters.length) add(true, `${chapters.length} bab sudah sesuai aturan YouTube.`);
-  if (p.captions.items.length) add(true, `${p.captions.items.length} teks siap diunggah sebagai file subtitle (SRT).`);
-  for (const v of voicesUsed(p)) if (/NC|non-komersial/i.test(v.license)) add(false, `Suara otomatis "${v.label}" hanya boleh untuk video yang tidak menghasilkan uang (${v.license.split(',')[0]}). Jangan aktifkan monetisasi, atau rekam suaramu sendiri.`);
+  if (p.captions.items.length) add(true, `${p.captions.items.length} teks siap diunggah sebagai file subtitle (SRT)${p.captions.items.some((c) => c.translation) ? ', dalam dua bahasa' : ''}.`);
+  const voices = voicesUsed(p);
+  for (const v of voices) if (v.paid === false) add(false, `Suara otomatis "${v.label}" hanya boleh untuk video yang tidak menghasilkan uang (${v.license.split(',')[0]}). Jangan aktifkan monetisasi, ganti dengan suara lain, atau rekam suaramu sendiri.`);
+  for (const v of voices) if (v.paid === null) add(false, `Lisensi suara "${v.label}" tidak diketahui. Pastikan boleh dipakai sebelum mengunggah.`);
+  if (voices.some(isSupertonic)) add(true, 'Suara AI di video ini boleh dipakai di video berbayar. Biarkan keterangan suara AI tetap ada di deskripsi; itu syarat lisensinya.');
   const music = [...new Set(p.audio.filter((a) => a.kind === 'music' && a.volume > 0 && !basename(findMedia(a.mediaId)?.path ?? '').startsWith('musik-bawaan-')).map((a) => findMedia(a.mediaId)?.name ?? a.name))];
   if (music.length) add(false, `Pastikan kamu punya izin memakai musik ini: ${music.join(', ')}. Musik berhak cipta bisa membuat video diblokir.`);
   if (duration > 900) add(false, 'Video lebih dari 15 menit. Akun YouTube harus diverifikasi dengan nomor HP dulu.');
@@ -234,8 +154,8 @@ function makeChecks(p: Project, is360: boolean, duration: number, chapterProblem
 }
 
 on('POST', '/api/projects/:id/youtube', async ({ req, p }) => {
-  const b = await body(req), { project } = getProject(p[0]!), lang = oneOf(b.language, ['id', 'en'], 'language', 'id'), duration = projectDuration(project), t = T[lang];
-  if (!project.clips.length) throw new UserError('Timeline masih kosong. Tambahkan klip dulu.');
+  const b = await body(req), { project, skipped } = withoutEmpty(getProject(p[0]!).project, findMedia), lang = oneOf(b.language, ['id', 'en'], 'language', 'id'), duration = projectDuration(project), t = T[lang];
+  if (!project.clips.length) throw new UserError(skipped.length ? 'Semua bagian masih kosong. Isi minimal satu bagian dengan rekaman dulu.' : 'Timeline masih kosong. Tambahkan klip dulu.');
   const is360 = typeof b.is360 === 'boolean' ? b.is360 : project.output === '360', about = clean(b.about, 1500), title = makeTitle(project, clean(b.title, 100), about, is360, lang);
   // Tanpa penanda bab, nama scene dipakai bila memang sudah diberi nama.
   const marks = project.markers.filter((m) => m.kind === 'chapter'), scenes = layoutClips(project.clips).filter((c) => c.clip.name.trim() && !/\.(insv|mp4|mov|jpe?g|png)$/i.test(c.clip.name)).map((c) => ({ t: c.start, name: c.clip.name }));
@@ -247,15 +167,11 @@ on('POST', '/api/projects/:id/youtube', async ({ req, p }) => {
     about ? about.charAt(0).toLocaleUpperCase('id') + about.slice(1) + (/[.!?]$/.test(about) ? '' : '.') : t.about(title.replace(t.suffix, '')),
     is360 && t.look,
     chapters.length > 0 && `${t.chapters}\n${chapters.map((c) => `${chapterTime(c.t)} ${c.name}`).join('\n')}`,
-    [...voices.map((v) => `${t.voice}: Piper "${v.id}" (${v.license.split(',')[0]})`), ...(music.length ? [`${t.music}: ${music.join(', ')}`] : [])].join('\n'),
+    [...new Set(voices.map((v) => `${t.voice}: ${isSupertonic(v) ? t.ai : `Piper "${v.id}" (${v.license.split(',')[0]})`}`)), ...(music.length ? [`${t.music}: ${music.join(', ')}`] : [])].join('\n'),
     hash.join(' '),
   ].filter(Boolean).join('\n\n').slice(0, 5000);
-  let srt = null;
-  if (project.captions.items.length) {
-    const file = `${fileBase(project)}.srt`;
-    writeFileSync(join(DIR.exports, file), toSrt(project.captions.items));
-    const { file: name, url } = exportInfo(file);
-    srt = { file: name, url };
-  }
-  return { title, description, tags, chapters, checks: makeChecks(project, is360, duration, marks.length ? problem : null, chapters), srt };
+  const said = project.captions.items, tr = project.captions.second && said.some((c) => c.translation) ? project.captions.second : null;
+  const write = (file: string, which: 'main' | 'second', language: Lang) => { writeFileSync(join(DIR.exports, file), toSrt(captionText(said, which))); const x = exportInfo(file); return { file: x.file, url: x.url, language }; };
+  const base = fileBase(project), own = guessLanguage(said.map((c) => c.text).join(' ')), srt = said.length ? write(`${base}${tr ? `.${own}` : ''}.srt`, 'main', own) : null, srt2 = tr ? write(`${base}.${tr}.srt`, 'second', tr) : null;
+  return { title, description, tags, chapters, checks: [...(skipped.length ? [{ ok: false, text: `${skipped.length} bagian masih kosong dan tidak akan ada di videonya: ${skipped.map((c) => c.name).join(', ')}.` }] : []), ...makeChecks(project, is360, duration, marks.length ? problem : null, chapters)], srt, srt2 };
 });

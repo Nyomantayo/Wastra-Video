@@ -25,3 +25,6 @@ PROGRESS.md
 *.log
 __pycache__/
 *.pyc
+# Model gambar antara untuk gerak lambat (npm run setup-slowmo)
+assets/models/rife/
+assets/models/translate/

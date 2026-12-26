@@ -22,7 +22,9 @@ function cached<T>(load: (id: string) => Promise<T>) {
   };
 }
 export const useThumbs = cached<ThumbInfo>(api.thumbs);
-export const usePeaks = cached<Peaks>(api.peaks);
+const useTrackPeaks = cached<Peaks>((key) => { const [id, track] = key.split('#'); return api.peaks(id!, Number(track)); });
+/** track = jalur suara di dalam rekaman; 0 yang utama. */
+export const usePeaks = (id: string | null, ready: boolean, track = 0) => useTrackPeaks(id && `${id}#${track}`, ready);
 
 export function thumbStyle(id: string, info: ThumbInfo, t: number, height: number): CSSProperties {
   const i = Math.max(0, Math.min(info.count - 1, Math.round(t / Math.max(0.001, info.interval)))), k = height / info.tileH;

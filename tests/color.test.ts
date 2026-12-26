@@ -1,11 +1,12 @@
 /** Warna lanjutan (LUT, kurva, roda, per warna), zoom media biasa, dan titik gerak teks. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bakeColor, curveAt, parseCube, plainColor, sampleLut, writeCube, type Lut } from '../shared/color.ts';
+import { bakeColor, blendLook, colorFn, curveAt, gradeRgb, parseCube, plainColor, sampleLut, writeCube, type Lut } from '../shared/color.ts';
 import { flatToFrame, flatView, frameToFlat } from '../shared/layers.ts';
+import { matchColor, skin, whiteFrom } from '../shared/match.ts';
 import { cameraMove, FLAT_MOVES, OVERLAY_MOVES, overlayMove } from '../shared/moves.ts';
 import { applyOps, createProject, OpError, type OpInput } from '../shared/ops.ts';
-import { ColorPlus, LOOKS, type Project } from '../shared/project.ts';
+import { ColorPlus, Grade, LOOK_GROUPS, LOOKS, type Project } from '../shared/project.ts';
 import { overlayPose, overlayState } from '../shared/timeline.ts';
 
 type Rgb = [number, number, number];
@@ -107,4 +108,39 @@ test('layar hijau hanya untuk video kecil', () => {
   const p = run(base(), { op: 'overlay.add', overlay: { id: 'v', type: 'video', mediaId: 'flat', start: 0, duration: 3, chroma: { color: '#00ff00' } } }), v = p.overlays.find((o) => o.id === 'v');
   assert.ok(v?.type === 'video' && v.chroma!.similarity > 0);
   assert.throws(() => run(p, { op: 'overlay.update', id: 't', patch: { chroma: { color: '#00ff00' } } } as OpInput), OpError);
+});
+
+// ---------- menyamakan warna ----------
+/** Gambar buatan: abu-abu, kulit, daun, langit, dan benda merah dalam beberapa tingkat terang. */
+const scene = (f: (c: Rgb) => Rgb = (c) => c) => {
+  const base: Rgb[] = [[0.35, 0.35, 0.35], [0.6, 0.6, 0.6], [0.8, 0.63, 0.53], [0.27, 0.43, 0.2], [0.47, 0.65, 0.84], [0.8, 0.8, 0.8], [0.2, 0.2, 0.2], [0.6, 0.2, 0.18]], px = new Uint8ClampedArray(8 * 100 * 4);
+  for (let y = 0; y < 100; y++) base.forEach((c, x) => { const v = f(c.map((k) => Math.min(1, k * (0.5 + y / 120))) as Rgb); px.set([...v.map((k) => Math.round(k * 255)), 255], (y * 8 + x) * 4); });
+  return px;
+};
+const apart = (a: Uint8ClampedArray, b: Uint8ClampedArray) => a.reduce((s, v, i) => s + (i % 4 < 3 ? Math.abs(v - b[i]!) : 0), 0) / (a.length * 0.75);
+test('menyamakan warna: selisih dengan acuan jauh mengecil, dan kekuatan nol tidak mengubah apa pun', () => {
+  for (const g of [{ temperature: 0.5, exposure: 1.1 }, { temperature: -0.5, contrast: 1.15 }, { exposure: 0.75, saturation: 1.2 }, { contrast: 0.8, saturation: 0.7 }]) {
+    const want = scene((c) => gradeRgb(c, Grade.parse(g))), m = matchColor(scene(), want), fn = colorFn(m.color, null), got = scene((c) => fn(gradeRgb(c, m.grade)));
+    assert.ok(apart(got, want) < apart(scene(), want) * 0.4, `${JSON.stringify(g)}: ${apart(scene(), want).toFixed(1)} -> ${apart(got, want).toFixed(1)}`);
+    const face = fn(gradeRgb([0.72, 0.52, 0.42], m.grade));
+    assert.ok(face[0] > face[1] && face[1] > face[2], `kulit tetap berwarna kulit: ${face}`);
+  }
+  const none = matchColor(scene(), scene((c) => gradeRgb(c, Grade.parse({ temperature: 0.8 }))), 0);
+  assert.deepEqual([none.grade, plainColor(none.color)], [Grade.parse({}), true]);
+});
+test('kulit dikenali, langit dan daun tidak', () => {
+  for (const c of [[0.86, 0.68, 0.58], [0.72, 0.52, 0.42], [0.45, 0.31, 0.24]] as Rgb[]) assert.ok(skin(c) > 0.5, `${c}`);
+  for (const c of [[0.4, 0.6, 0.9], [0.3, 0.5, 0.2], [0.5, 0.5, 0.5], [0.8, 0.1, 0.5]] as Rgb[]) assert.ok(skin(c) < 0.1, `${c}`);
+});
+test('pipet putih menetralkan warna yang diklik tanpa mengubah terangnya', () => {
+  const c: Rgb = [0.7, 0.55, 0.4], w = whiteFrom(c)!, out = colorFn(color({ white: w }), null)(c), y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  nearAll(out, [y, y, y], 0.002);
+  assert.equal(whiteFrom([1, 1, 1]), null); assert.equal(whiteFrom([0.02, 0.02, 0.02]), null);
+});
+test('gaya diencerkan: nol netral, penuh sama, dan semua gaya punya kelompok', () => {
+  for (const [id, l] of Object.entries(LOOKS)) {
+    const g = Grade.parse(l.grade), c = color(l.color ?? {}), none = blendLook(g, c, 0);
+    assert.ok(l.group in LOOK_GROUPS, id); assert.ok(plainColor(none.color), id); assert.deepEqual(none.grade, Grade.parse({}), id);
+    const all = blendLook(g, c, 1); assert.deepEqual(all.grade, g, id); assert.deepEqual(ColorPlus.parse(all.color), c, id);
+  }
 });

@@ -24,6 +24,17 @@ export function IconButton({ icon: Icon, tip, keys, on, size = 16, className, ..
 }
 export const Spinner = ({ size = 15 }: { size?: number }) => <LoaderCircle size={size} className="spin" aria-hidden />;
 
+/**
+ * Akhir geseran sebuah pengatur. "change" tidak dikirim browser bila nilainya kembali ke semula, padahal draft-nya sudah terpasang:
+ * tanpa pemeriksaan saat dilepas, layar menampilkan perubahan yang tidak pernah tersimpan.
+ */
+function finishing(el: HTMLInputElement, moving: { current: boolean }, final: () => void) {
+  const done = () => { moving.current = false; final(); }, released = () => { setTimeout(() => { if (moving.current && el.isConnected) done(); }, 30); };
+  el.addEventListener('change', done);
+  for (const n of ['pointerup', 'pointercancel', 'blur']) el.addEventListener(n, released);
+  return () => { el.removeEventListener('change', done); for (const n of ['pointerup', 'pointercancel', 'blur']) el.removeEventListener(n, released); };
+}
+
 export interface SliderProps {
   label: string;
   value: number;
@@ -43,15 +54,16 @@ export interface SliderProps {
   /** final = pointer dilepas atau angka selesai diketik */
   onChange: (value: number, final: boolean) => void;
 }
-export function Slider({ label, value, min, max, step = 0.01, origin, mul = 1, digits = 0, unit = '', hint, disabled, format, onChange }: SliderProps) {
-  const id = useId(), range = useRef<HTMLInputElement>(null), latest = useRef(onChange);
+export function Slider({ label, value: given, min, max, step = 0.01, origin, mul = 1, digits = 0, unit = '', hint, disabled, format, onChange }: SliderProps) {
+  const id = useId(), range = useRef<HTMLInputElement>(null), latest = useRef(onChange), moving = useRef(false);
   latest.current = onChange;
-  const [text, setText] = useState<string | null>(null);
+  const [text, setText] = useState<string | null>(null), [held, setHeld] = useState<{ from: number; to: number } | null>(null);
+  // Pemakai yang baru menyimpan saat dilepas tidak mengubah nilainya selama digeser; tanpa ini React mengembalikan tuasnya terus.
+  const value = held?.from === given ? held.to : given;
   // Peristiwa "change" bawaan browser hanya terjadi saat geseran selesai; onChange React terjadi terus-menerus.
   useEffect(() => {
-    const el = range.current!, done = () => latest.current(Number(el.value), true);
-    el.addEventListener('change', done);
-    return () => el.removeEventListener('change', done);
+    const el = range.current!;
+    return finishing(el, moving, () => { latest.current(Number(el.value), true); setHeld(null); });
   }, []);
   const pos = (v: number) => `${clamp((v - min) / (max - min), 0, 1) * 100}%`;
   const from = origin === undefined || origin <= min ? min : origin;
@@ -69,7 +81,7 @@ export function Slider({ label, value, min, max, step = 0.01, origin, mul = 1, d
       <input
         ref={range} id={id} type="range" min={min} max={max} step={step} value={value} disabled={disabled}
         style={{ '--lo': pos(Math.min(from, value)), '--hi': pos(Math.max(from, value)) } as CSSProperties}
-        onChange={(e) => onChange(Number(e.target.value), false)}
+        onChange={(e) => { const to = Number(e.target.value); moving.current = true; setHeld({ from: held?.from ?? given, to }); onChange(to, false); }}
       />
       <input
         className="val" aria-label={`${label}, angka`} inputMode="decimal" disabled={disabled} value={text ?? shown}
@@ -126,12 +138,11 @@ export function Options<T extends string>({ value, options, onChange, label }: {
 export const COLORS = ['#ffffff', '#101314', '#f2b632', '#e8553f', '#2f9e8f', '#3d7fc4', '#f4e9d8', '#7a8a56'];
 /** Pemilih warna: perubahan dikirim sebagai draft selama dialog warna terbuka, lalu final saat ditutup. */
 export function ColorField({ value, onChange, label, swatches = COLORS }: { value: string; onChange: (v: string, final: boolean) => void; label: string; swatches?: string[] }) {
-  const ref = useRef<HTMLInputElement>(null), latest = useRef(onChange), [text, setText] = useState<string | null>(null);
+  const ref = useRef<HTMLInputElement>(null), latest = useRef(onChange), moving = useRef(false), [text, setText] = useState<string | null>(null);
   latest.current = onChange;
   useEffect(() => {
-    const el = ref.current!, done = () => latest.current(el.value, true);
-    el.addEventListener('change', done);
-    return () => el.removeEventListener('change', done);
+    const el = ref.current!;
+    return finishing(el, moving, () => latest.current(el.value, true));
   }, []);
   const apply = () => {
     if (text === null) return;
@@ -142,7 +153,7 @@ export function ColorField({ value, onChange, label, swatches = COLORS }: { valu
   return (
     <div className="stack" style={{ gap: 7 }}>
       <div className="color">
-        <input ref={ref} type="color" aria-label={label} value={value} onChange={(e) => onChange(e.target.value, false)} />
+        <input ref={ref} type="color" aria-label={label} value={value} onChange={(e) => { moving.current = true; onChange(e.target.value, false); }} />
         <span className="grow label">{label}</span>
         <input className="field num" style={{ width: 82 }} aria-label={`${label}, kode hex`} value={text ?? value} onFocus={() => setText(value)} onChange={(e) => setText(e.target.value)} onBlur={apply} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
       </div>

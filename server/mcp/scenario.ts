@@ -1,12 +1,17 @@
-/** Logika edit tingkat scene untuk AI agent: gerakan kamera, narasi, "ripple", pemeriksaan, ringkasan. Murni, tanpa I/O. */
+/** Logika edit tingkat scene untuk AI agent: gerakan kamera, narasi, pemeriksaan, ringkasan. Murni, tanpa I/O. */
 import { z } from 'zod';
 import { captionLimit } from '../lib/captions.ts';
 import { normalizeEnglish, normalizeIndonesian, splitSegments } from '../lib/tts-text.ts';
-import { lookText } from './looks.ts';
+import { layerText, lookText } from './looks.ts';
 import { anchorPoint } from '../../shared/layers.ts';
 import { cameraMove } from '../../shared/moves.ts';
 import { newId, type OpInput } from '../../shared/ops.ts';
-import { EASES, Grade, VIEW_PRESETS, type AudioItem, type CameraKeyframe, type CaptionItem, type Clip, type Media, type Overlay, type Project, type TextOverlay, type ViewPreset } from '../../shared/project.ts';
+import { EASES, Grade, VIEW_PRESETS, type AudioItem, type CameraKeyframe, type CaptionItem, type Clip, type Media, type Overlay, type Project, type TextOverlay, type Track, type TrackId, type ViewPreset } from '../../shared/project.ts';
+import { plainFx } from '../../shared/sound.ts';
+import { qrWarnings } from '../../shared/qr.ts';
+import { emptySlots, isEmptySlot } from '../../shared/slot.ts';
+import { clipUnder } from '../../shared/ripple.ts';
+import { routeKm } from '../../shared/route.ts';
 import { clipDuration, layoutClips, projectDuration, sourceAt, type PlacedClip } from '../../shared/timeline.ts';
 
 export class ToolError extends Error {}
@@ -150,50 +155,27 @@ export function captionOps(text: string, voice: Pick<AudioItem, 'id' | 'start' |
 export const captionsOf = (p: Project, v: Pick<AudioItem, 'start' | 'duration'>): CaptionItem[] => p.captions.items.filter((c) => { const mid = (c.start + c.end) / 2; return mid > v.start && mid < v.start + v.duration; });
 export const moveCaption = (c: CaptionItem, by: number): OpInput => ({ op: 'caption.update', id: c.id, patch: { start: Math.max(0, r2(c.start + by)), end: r2(c.end + by), ...(c.wordStarts ? { wordStarts: c.wordStarts.map((t) => Math.max(0, r2(t + by))) } : {}) } });
 
-// --- Ripple: teks, suara, dan sfx ikut bergeser bersama scene-nya ---------------------------------------------------
+// --- Item yang menempel pada scene ----------------------------------------------------------------------------------
 
-const itemsOf = (p: Project) => [...p.captions.items.map((c) => ({ ...c, duration: c.end - c.start, what: 'caption' as const })), ...p.overlays.map((o) => ({ ...o, what: 'overlay' as const })), ...p.audio.filter((a) => a.kind !== 'music').map((a) => ({ ...a, what: 'audio' as const }))];
 /** Scene tempat sebuah item menempel, atau null bila item itu berlaku untuk banyak scene (watermark, dsb.). */
 export function anchorScene(layout: PlacedClip[], it: { start: number; duration: number }): PlacedClip | null {
-  let a: PlacedClip | null = null;
-  for (const c of layout) {
-    if (a && it.start < c.start - 0.02) break;
-    // Saat dua scene bertumpuk karena transisi, item yang selesai bersama scene lama tetap milik scene lama.
-    if (!a || it.start >= a.end - 0.02 || it.start + it.duration > a.end + 0.1) a = c;
-  }
-  if (!a) return null;
-  const next = layout[a.index + 1];
-  return it.start <= a.start + 0.05 && next && it.start + it.duration >= next.end - 0.05 ? null : a;
+  const a = clipUnder(layout, it), next = a && layout[a.index + 1];
+  return a && !(it.start <= a.start + 0.05 && next && it.start + it.duration >= next.end - 0.05) ? a : null;
 }
-export function rippleOps(before: Project, after: Project, media: MediaMap, dropWithScene = false): { ops: OpInput[]; moved: number; removed: number } {
-  const from = layoutClips(before.clips), to = new Map(layoutClips(after.clips).map((c) => [c.clip.id, c]));
-  const now = new Map(itemsOf(after).map((i) => [i.id, i])), ops: OpInput[] = [];
+/** Operasi klip yang ikut menggeser item di atasnya (lihat shared/ripple.ts). keep = item di scene yang dihapus tetap ada. */
+export const withRipple = (ops: readonly OpInput[], keep: boolean): OpInput[] => ops.map((o) => (!o.op.startsWith('clip.') || 'ripple' in o ? o : { ...o, ripple: true, ...(o.op === 'clip.remove' && keep ? { keepAttached: true } : {}) } as OpInput));
+/** Berapa item yang ikut bergeser atau terhapus, untuk dilaporkan ke agent. plain = hasil operasinya sendiri tanpa penggeseran. */
+export function rippled(before: Project, plain: Project, after: Project): { moved: number; removed: number } {
+  const spans = (p: Project) => new Map([...p.captions.items.map((c) => [c.id, c.start, c.end] as const), ...p.overlays.map((o) => [o.id, o.start, o.duration] as const), ...p.audio.map((a) => [a.id, a.start, a.duration] as const), ...p.markers.map((m) => [m.id, m.t, 0] as const)].map(([id, a, b]) => [id, { a, b }]));
+  const old = spans(before), now = spans(after);
   let moved = 0, removed = 0;
-  for (const it of itemsOf(before)) {
-    const cur = now.get(it.id), a = anchorScene(from, it);
-    if (!cur || !a || Math.abs(cur.start - it.start) > 1e-6) continue;
-    const dest = to.get(a.clip.id);
-    if (!dest) { if (dropWithScene) { ops.push({ op: `${it.what}.remove`, id: it.id }); removed++; } continue; }
-    const start = Math.max(0, r2(dest.start + (it.start - a.start)));
-    if (Math.abs(start - it.start) > 0.011) { ops.push(it.what === 'caption' ? moveCaption(it, start - it.start) : { op: `${it.what}.update`, id: it.id, patch: { start } }); moved++; }
+  for (const [id, x] of spans(plain)) {
+    const y = now.get(id);
+    if (!old.has(id)) continue;
+    if (!y) removed++;
+    else if (Math.abs(y.a - x.a) > 0.011 || Math.abs(y.b - x.b) > 0.011) moved++;
   }
-  // Bab dan catatan ikut scene tempatnya berada; tanda ketukan milik musiknya.
-  for (const m of before.markers) {
-    const cur = after.markers.find((x) => x.id === m.id), a = from.findLast((c) => c.start <= m.t + 0.02), dest = a && to.get(a.clip.id);
-    if (m.kind === 'beat' || !cur || !a || cur.t !== m.t) continue;
-    if (!dest) { if (dropWithScene) { ops.push({ op: 'marker.remove', id: m.id }); removed++; } continue; }
-    const t = Math.max(0, r2(dest.start + (m.t - a.start)));
-    if (Math.abs(t - m.t) > 0.011) { ops.push({ op: 'marker.update', id: m.id, patch: { t } }); moved++; }
-  }
-  // Musik yang tadinya sampai akhir video tetap sampai akhir video.
-  const oldEnd = projectDuration(before), newEnd = projectDuration(after);
-  for (const a of before.audio) {
-    const cur = after.audio.find((x) => x.id === a.id);
-    if (a.kind !== 'music' || !before.clips.length || !cur || cur.duration !== a.duration || Math.abs(a.start + a.duration - oldEnd) > 0.1 || newEnd - cur.start < 0.1) continue;
-    const want = newEnd - cur.start, have = cur.loop ? Infinity : (media.get(cur.mediaId)?.duration ?? Infinity) - cur.in, duration = r2(Math.min(want, have));
-    if (Math.abs(duration - cur.duration) > 0.011) { ops.push({ op: 'audio.update', id: cur.id, patch: { duration } }); moved++; }
-  }
-  return { ops, moved, removed };
+  return { moved, removed };
 }
 /** Gerakan dua titik yang mengisi seluruh scene (pan, zoom, putar) ikut memanjang/memendek; keyframe pelacak subjek dibiarkan. */
 export function stretchCamera(c: Clip, from: number, to: number): CameraKeyframe[] | null {
@@ -214,17 +196,21 @@ export function diagnose(p: Project, media: MediaMap): string[] {
   });
   for (const a of p.audio) if (a.kind === 'music' && layout.length && a.start + a.duration < total - 0.5) out.push(`Music ${a.id} stops at ${clock(a.start + a.duration)} but the video runs to ${clock(total)}. Set its duration (and loop) with update_item if that is not intended.`);
   for (const o of p.overlays) {
-    const what = o.type === 'text' ? `Text "${short(o.text, 24)}" (${o.id})` : `${o.type === 'video' ? 'Small video' : 'Image overlay'} ${o.id}`;
+    const what = o.type === 'text' ? `Text "${short(o.text, 24)}" (${o.id})` : `${o.type === 'video' ? 'Small video' : o.type === 'shape' ? `Shape ${o.shape}` : 'Image overlay'} ${o.id}`;
     if (layout.length && o.start >= total - 0.05) out.push(`${what} starts at ${clock(o.start)}, after the end of the video (${clock(total)}).`);
     // Pada video 360 penonton menoleh sendiri, jadi arah mana pun bisa terlihat.
     if (o.anchor && p.output !== '360' && layout.length && ![0.05, 0.25, 0.5, 0.75, 0.95].some((k) => {
       const at = anchorPoint(o, layout, o.start + o.duration * k, (id) => media.get(id), p.canvas.width, p.canvas.height);
       return at?.visible && at.x > 0 && at.x < p.canvas.width && at.y > 0 && at.y < p.canvas.height;
     })) out.push(`${what} is pinned to a direction the camera never shows while it is on, so nobody will see it. Check yaw/pitch, its time, or the camera of its scene.`);
+    if (o.type === 'shape' && o.shape === 'qr') for (const w of qrWarnings(o)) out.push(`${what}: ${w}`);
     if (o.type === 'text' && o.text.length / o.duration > 22) out.push(`${what} is shown ${o.duration.toFixed(1)} s: too short to read ${o.text.length} characters.`);
   }
+  const empty = emptySlots(p).length;
+  if (empty) out.push(`${empty} part(s) are still empty. They are left out of the export together with the texts that lie on them.`);
   const late = p.captions.items.filter((c) => layout.length && c.start >= total - 0.02);
   if (late.length) out.push(`${late.length} caption(s) start after the end of the video (${late.slice(0, 3).map((c) => `${c.id} at ${clock(c.start)}`).join(', ')}).`);
+  if (p.tracks.video?.hidden && layout.length) out.push('The video track is hidden, so only the background and overlays show, also in the export: update_project {"tracks":{"video":{"hidden":false}}}.');
   if (p.captions.items.length && !p.captions.visible) out.push('Captions exist but are hidden; set_captions {"visible":true} shows them.');
   for (const c of layout) {
     const m = media.get(c.clip.mediaId), label = `Scene ${c.index + 1} (${c.clip.id})`;
@@ -244,8 +230,9 @@ const keyText = (k: CameraKeyframe) => `t${r2(k.t)} yaw ${r2(k.yaw)} pitch ${r2(
 const zoomText = (k: CameraKeyframe) => `t${r2(k.t)} zoom ${r2(100 / k.fov)}x at x ${r2(k.yaw)} y ${r2(k.pitch)}${k.roll ? ` tilt ${r2(k.roll)}` : ''} ${k.ease}`;
 const PLAIN = Grade.parse({});
 const extras = (c: Clip) => [
-  c.speedCurve.length ? `speed ramp ${c.speedCurve.slice(0, 8).map((k) => `${r2(k.t)}s:${r2(k.speed)}x`).join(' ')}` : c.speed !== 1 && `speed ${c.speed}`, c.volume !== 1 && `clip volume ${c.volume}`, c.stabilization !== 'lock' && `stabilization ${c.stabilization}`, c.turnFront && 'front turns with the camera yaw in 360 output', c.stepDamping !== 1 && `step damping ${c.stepDamping}`, c.fit !== 'cover' && `fit ${c.fit}`,
-  c.scale !== 1 && `scale ${c.scale}`, (c.x || c.y) && `offset ${c.x},${c.y}`, c.radius && `radius ${c.radius}`,
+  c.speedCurve.length ? `speed ramp ${c.speedCurve.slice(0, 8).map((k) => `${r2(k.t)}s:${r2(k.speed)}x`).join(' ')}` : c.speed !== 1 && `speed ${c.speed}`, c.volume !== 1 && `clip volume ${c.volume}`, c.volumeKeys.length && `${c.volumeKeys.length} volume points`, c.audioCut && `sound changes ${Math.abs(c.audioCut)} s ${c.audioCut < 0 ? 'before' : 'after'} the cut`, c.audioFrom && `sound from ${c.audioFrom.mediaId}`, !plainFx(c.audioFx) && 'sound effects on', c.stabilization !== 'lock' && `stabilization ${c.stabilization}`, c.turnFront && 'front turns with the camera yaw in 360 output', c.stepDamping !== 1 && `step damping ${c.stepDamping}`, c.fit !== 'cover' && `fit ${c.fit}`,
+  c.scale !== 1 && `scale ${c.scale}`, (c.x || c.y) && `offset ${c.x},${c.y}`, c.radius && `radius ${c.radius}`, c.shadow && `shadow ${c.shadow}`,
+  c.steady.mode !== 'off' && `steady ${c.steady.mode}${c.steady.mode === 'smooth' ? ` ${r2(c.steady.amount)}` : ''}`, (c.optics.barrel || c.optics.tiltX || c.optics.tiltY) && `optics barrel ${r2(c.optics.barrel)} tiltX ${r2(c.optics.tiltX)} tiltY ${r2(c.optics.tiltY)}`,
   c.motionBlur && `motion blur ${c.motionBlur}`, c.denoise && `denoise ${c.denoise}`, c.audioEnhance !== 'none' && `sound cleanup ${c.audioEnhance}`,
   Object.entries(c.grade).some(([k, v]) => v !== PLAIN[k as keyof Grade]) && `grade ${JSON.stringify(Object.fromEntries(Object.entries(c.grade).filter(([k, v]) => v !== PLAIN[k as keyof Grade])))}`,
   lookText(c), c.censors.length && `censors ${c.censors.map((x) => `${x.id}${x.name ? ` "${x.name}"` : ''}`).join(', ')}`,
@@ -263,29 +250,36 @@ export function describe(p: Project, media: MediaMap, state: { canUndo?: boolean
     const m = media.get(c.mediaId);
     lines.push(`${index + 1}. ${c.id} "${c.name}" ${clock(start)}-${clock(end)} | ${m ? `${m.name} (${m.id}${m.is360 ? ', 360' : ''})` : c.mediaId} ${r2(c.in)}-${r2(c.out)}${transition ? ` | ${c.transition.type} ${r2(transition)}s in` : ''}${extras(c) ? ` | ${extras(c)}` : ''}`);
     if (c.camera.length) lines.push(`   ${m && !m.is360 ? 'zoom' : 'camera'} (source time): ${c.camera.slice(0, 12).map(m && !m.is360 ? zoomText : keyText).join(' -> ')}${c.camera.length > 12 ? ` ... +${c.camera.length - 12} more` : ''}`);
+    if (isEmptySlot(c)) lines.push(`   EMPTY PART, waiting for footage${c.slot?.hint ? ` (${short(c.slot.hint, 300)})` : ''}: fill it with update_scene {"scene_id":"${c.id}","media_id":...}`);
     if (c.note) lines.push(`   note: ${short(c.note, 300)}`);
   }
   if (!layout.length) lines.push('(empty: use build_scenario)');
   const span = (i: { start: number; duration: number }) => `${clock(i.start)}-${clock(i.start + i.duration)}`, at = (i: Overlay | AudioItem) => { const n = sceneNo(i); return n ? ` [scene ${n}]` : ''; };
-  if (p.overlays.length) lines.push('', 'TEXT, IMAGES & SMALL VIDEOS (timeline time)');
-  for (const o of p.overlays) lines.push(`- ${o.id} ${o.type} ${o.type === 'text' ? `"${short(o.text, 80)}" ${o.font} size ${o.size}` : `${media.get(o.mediaId)?.name ?? o.mediaId} width ${o.width}`} ${span(o)}${at(o)} ${o.anchor ? `pinned to yaw ${r2(o.anchor.keys[0]!.yaw)} pitch ${r2(o.anchor.keys[0]!.pitch)}${o.anchor.keys.length > 1 ? ` and following (${o.anchor.keys.length} points)` : ''}` : `at ${o.x},${o.y}`}${o.keys.length ? `, moving (${o.keys.slice(0, 4).map((k) => `t${r2(k.t)} ${r2(k.x)},${r2(k.y)} x${r2(k.scale)}`).join(' -> ')}${o.keys.length > 4 ? ` ... ${o.keys.length} keys` : ''})` : ''}${o.type === 'video' && o.chroma ? `, green screen ${o.chroma.color}` : ''}`);
+  if (p.overlays.length) lines.push('', 'TEXT, SHAPES, IMAGES & SMALL VIDEOS (timeline time)');
+  for (const o of p.overlays) lines.push(`- ${o.id} ${o.type} ${o.type === 'text' ? `"${short(o.text, 80)}" ${o.font} size ${o.size}` : o.type === 'shape' ? `${o.shape}${o.code ? ` "${short(o.code, 90)}"` : ''} ${r2(o.width)}x${r2(o.height)} of the short side` : `${media.get(o.mediaId)?.name ?? o.mediaId} width ${o.width}`}${o.group ? ` [group ${o.group}${o.groupName ? ` "${short(o.groupName, 30)}"` : ''}]` : ''} ${span(o)}${at(o)} ${o.anchor ? `pinned to yaw ${r2(o.anchor.keys[0]!.yaw)} pitch ${r2(o.anchor.keys[0]!.pitch)}${o.anchor.keys.length > 1 ? ` and following (${o.anchor.keys.length} points)` : ''}` : `at ${o.x},${o.y}`}${o.keys.length ? `, moving (${o.keys.slice(0, 4).map((k) => `t${r2(k.t)} ${r2(k.x)},${r2(k.y)} x${r2(k.scale)}`).join(' -> ')}${o.keys.length > 4 ? ` ... ${o.keys.length} keys` : ''})` : ''}${o.type === 'video' && o.chroma ? `, green screen ${o.chroma.color}` : ''}`);
   const cap = p.captions;
   if (cap.items.length) {
-    lines.push('', `CAPTIONS (timeline time): ${cap.items.length} lines, style ${cap.style}, size ${cap.size}, y ${cap.y}${cap.visible ? '' : ', HIDDEN'}`);
-    if (state.captions) lines.push(...cap.items.slice(0, 150).map((c) => `- ${c.id} ${clock(c.start)}-${clock(c.end)} "${short(c.text, 100)}"`), ...(cap.items.length > 150 ? [`... +${cap.items.length - 150} more`] : []));
+    lines.push('', `CAPTIONS (timeline time): ${cap.items.length} lines, style ${cap.style}, size ${cap.size}, y ${cap.y}${cap.second ? `, translated to ${cap.second} (after =), showing ${cap.show}` : ''}${cap.visible ? '' : ', HIDDEN'}`);
+    if (state.captions) lines.push(...cap.items.slice(0, 150).map((c) => `- ${c.id} ${clock(c.start)}-${clock(c.end)} "${short(c.text, 100)}"${c.translation ? ` = "${short(c.translation, 100)}"` : ''}`), ...(cap.items.length > 150 ? [`... +${cap.items.length - 150} more`] : []));
   }
+  if (p.routes.length) lines.push('', 'GPS ROUTES (maps and numbers that follow one have route.id; change with route.update)', ...p.routes.map((r) => `- ${r.id} "${short(r.name, 60)}" ${routeKm(r).toFixed(1)} km${r.start === null ? ', no time recorded' : `, clock offset ${r.offset} s`}${r.places.length ? `, places: ${r.places.slice(0, 20).map((q) => `${short(q.name, 30)} (${q.km.toFixed(1)} km)`).join(', ')}` : ''}`));
   const beats = p.markers.filter((m) => m.kind === 'beat').length, marks = p.markers.filter((m) => m.kind !== 'beat');
   if (p.markers.length) lines.push('', 'MARKERS (timeline time)', ...marks.slice(0, 60).map((m) => `- ${m.id} ${m.kind} ${clock(m.t)} "${short(m.name, 80)}"`), ...(beats ? [`- ${beats} music beats`] : []));
   if (p.audio.length) lines.push('', 'AUDIO (timeline time)');
   for (const a of p.audio) {
     const m = media.get(a.mediaId);
-    lines.push(`- ${a.id} ${a.kind} "${short(a.name || m?.name || a.mediaId, 50)}" ${span(a)}${a.kind === 'music' ? '' : at(a)} volume ${a.volume}${a.loop ? ' loop' : ''}${a.enhance !== 'none' ? ` cleanup ${a.enhance}` : ''}${m?.transcript ? `\n   says: ${short(m.transcript, 220)}` : ''}`);
+    lines.push(`- ${a.id} ${a.kind} "${short(a.name || m?.name || a.mediaId, 50)}" ${span(a)}${a.kind === 'music' ? '' : at(a)} volume ${a.volume}${a.loop ? ' loop' : ''}${a.enhance !== 'none' ? ` cleanup ${a.enhance}` : ''}${a.volumeKeys.length ? ` ${a.volumeKeys.length} volume points` : ''}${plainFx(a.audioFx) ? '' : ' sound effects on'}${a.clipId ? ` (detached sound of ${a.clipId})` : ''}${m?.transcript ? `\n   says: ${short(m.transcript, 220)}` : ''}`);
   }
+  const set = (Object.entries(p.tracks) as [TrackId, Track][]).map(([id, t]) => [id, (['muted', 'solo', 'hidden', 'locked'] as const).filter((k) => t[k]).join('+')] as const).filter(([, v]) => v);
+  if (set.length) lines.push('', `TRACKS: ${set.map(([id, v]) => `${id} ${v}`).join(', ')} (change with update_project tracks)`);
+  if (layerText(p.master)) lines.push('', `WHOLE-VIDEO COLOUR: ${layerText(p.master)} (change with update_project look)`);
+  if (p.groups.length) lines.push('', `COLOUR GROUPS: ${p.groups.map((g) => `${g.id} "${g.name}" ${layerText(g) || 'no colour yet'} (${p.clips.filter((c) => c.group === g.id).length} scenes)`).join(', ')}`);
+  if (p.range) lines.push('', `MARKED PART (in and out point): ${clock(p.range.from)}-${clock(p.range.to)}`);
   if (warnings.length) lines.push('', 'CHECK THESE', ...warnings.map((w) => `! ${w}`));
   const data = {
     project_id: p.id, name: p.name, rev: p.rev, duration: r2(total), canvas: p.canvas, output: p.output, ducking: p.ducking, captions: cap.items.length, warnings,
-    scenes: layout.map(({ clip: c, index, start, end }) => ({ scene: index + 1, id: c.id, name: c.name, media_id: c.mediaId, start: r2(start), end: r2(end), source_in: r2(c.in), source_out: r2(c.out), speed: c.speed, camera_keyframes: c.camera.length })),
-    overlays: p.overlays.map((o) => ({ id: o.id, type: o.type, start: r2(o.start), end: r2(o.start + o.duration), scene: sceneNo(o), ...(o.type === 'text' ? { text: short(o.text, 80) } : { media_id: o.mediaId }) })),
+    scenes: layout.map(({ clip: c, index, start, end }) => ({ scene: index + 1, id: c.id, name: c.name, media_id: c.mediaId, start: r2(start), end: r2(end), source_in: r2(c.in), source_out: r2(c.out), speed: c.speed, camera_keyframes: c.camera.length, ...(isEmptySlot(c) && { empty: true, hint: c.slot?.hint ?? '' }) })),
+    overlays: p.overlays.map((o) => ({ id: o.id, type: o.type, start: r2(o.start), end: r2(o.start + o.duration), scene: sceneNo(o), ...(o.type === 'text' ? { text: short(o.text, 80) } : o.type === 'shape' ? { shape: o.shape } : { media_id: o.mediaId }), ...(o.group && { group: o.group }) })),
     chapters: marks.filter((m) => m.kind === 'chapter').map((m) => ({ id: m.id, t: r2(m.t), name: m.name })),
     audio: p.audio.map((a) => ({ id: a.id, kind: a.kind, media_id: a.mediaId, start: r2(a.start), end: r2(a.start + a.duration), volume: a.volume })),
   };

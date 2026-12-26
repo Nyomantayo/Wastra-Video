@@ -1,0 +1,37 @@
+.dialog.wide:has(.thumb-maker) { width: min(1120px, 100%); }
+.thumb-maker { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(270px, 1fr); gap: 22px; }
+/* Gambarnya tetap terlihat sewaktu pilihan di sampingnya digulir. */
+.thumb-view { position: sticky; top: -6px; z-index: 2; aspect-ratio: 16 / 9; border-radius: var(--r); background: var(--stage); overflow: hidden; touch-action: none; user-select: none; }
+.thumb-view.look { cursor: grab; }
+.thumb-view.look:active { cursor: grabbing; }
+.thumb-view.move { cursor: move; }
+.thumb-view.erase { cursor: crosshair; }
+.thumb-view canvas, .thumb-view img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.thumb-view .wait { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: var(--r-s); background: rgb(12 14 15 / 80%); font-size: 12px; }
+.thumb-box { position: absolute; border: 1.5px dashed #fff; border-radius: 3px; box-shadow: 0 0 0 1px rgb(0 0 0 / 45%); pointer-events: none; }
+.thumb-hole { position: absolute; border: 2px solid #fff; border-radius: 50%; background: rgb(229 32 43 / 35%); pointer-events: none; }
+.thumb-panel { margin: -6px -12px 0; }
+.thumb-panel .chip-grid button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.thumb-extra { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px; }
+.thumb-extra > :nth-child(n + 3) { grid-column: 1 / -1; }
+.thumb-picks { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.thumb-picks button { position: relative; padding: 0; border: 2px solid transparent; border-radius: var(--r-s); background: none; overflow: hidden; cursor: pointer; }
+.thumb-picks button:hover { border-color: var(--line-strong); }
+.thumb-picks button[aria-pressed='true'] { border-color: var(--accent); }
+.thumb-picks img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+.thumb-picks span { position: absolute; right: 3px; bottom: 3px; padding: 0 4px; border-radius: 3px; background: rgb(0 0 0 / 75%); color: #fff; font-size: 10.5px; }
+.thumb-small { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; padding: 14px; border-radius: var(--r); background: #0f0f0f; color: #f1f1f1; }
+.thumb-small figure { width: 240px; margin: 0; }
+.thumb-small figure > div { position: relative; }
+.thumb-small canvas { display: block; width: 100%; border-radius: 8px; }
+.thumb-small b { position: absolute; right: 5px; bottom: 5px; padding: 1px 4px; border-radius: 4px; background: rgb(0 0 0 / 80%); font: 600 11px/1.3 var(--font); }
+.thumb-small figcaption { display: flex; gap: 9px; margin-top: 8px; font-size: 12.5px; line-height: 1.35; }
+.thumb-small figcaption > i { flex: none; width: 26px; height: 26px; border-radius: 50%; background: #3a3a3a; }
+.thumb-small small { display: block; margin-top: 2px; color: #aaa; font-size: 11px; }
+.thumb-small .side { display: flex; gap: 9px; width: 300px; }
+.thumb-small .side > div { flex: none; width: 140px; align-self: flex-start; }
+.thumb-small .side figcaption { margin: 0; }
+@media (max-width: 860px) {
+  .thumb-maker { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .thumb-maker > .stack { display: contents; }
+}

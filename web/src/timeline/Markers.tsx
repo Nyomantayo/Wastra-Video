@@ -5,10 +5,11 @@ import type { Marker } from '../../../shared/project.ts';
 import { player } from '../engine/player.ts';
 import { removeSelection } from '../lib/actions.ts';
 import { clock } from '../lib/format.ts';
+import { keyText } from '../lib/keymap.ts';
 import { commit, commitDraft, select, setDraft, useEditor } from '../state/editor.ts';
-import { track } from '../ui/drag.ts';
 import { cx } from '../ui/kit.tsx';
 import { openMenu } from '../ui/Menu.tsx';
+import { companions, dragTimeline, groupEdges, press, settlePress } from './drag.ts';
 import { InlineText } from './InlineText.tsx';
 import { clearHints, PAD, snapDelta, snapPoints, type View } from './layout.ts';
 
@@ -39,13 +40,19 @@ export const Markers = memo(function Markers({ markers, zoom, view, onEmpty }: {
 });
 
 function FlagMark({ m, zoom, room }: { m: Marker; zoom: number; room: number }) {
-  const on = useEditor((s) => s.selection?.kind === 'marker' && s.selection.id === m.id), [editing, setEditing] = useState(m.id === fresh);
+  const on = useEditor((s) => s.chosen.has(m.id)), [editing, setEditing] = useState(m.id === fresh);
   const drag = (e: PointerEvent<HTMLElement>) => {
     if (e.button !== 0 || player.keepAlive) return;
     e.stopPropagation();
-    select({ kind: 'marker', id: m.id });
+    if (!press(e, { kind: 'marker', id: m.id })) return;
+    const group = companions(m.id);
+    if (group) {
+      const p = useEditor.getState().project!, near = snapPoints(p, group), { edges, first } = groupEdges(p, group);
+      dragTimeline(e, (dx) => setDraft([{ op: 'items.move', ids: [...group], by: Math.max(-first, snapDelta(near, edges, dx / zoom)) }]), (moved) => { clearHints(); if (moved) commitDraft(); else settlePress({ kind: 'marker', id: m.id }); });
+      return;
+    }
     const points = snapPoints(useEditor.getState().project!, m.id);
-    track(e, (dx) => setDraft([{ op: 'marker.update', id: m.id, patch: { t: Math.round(Math.max(0, m.t + snapDelta(points, [m.t], dx / zoom)) * 1000) / 1000 } }]), (moved) => {
+    dragTimeline(e, (dx) => setDraft([{ op: 'marker.update', id: m.id, patch: { t: Math.round(Math.max(0, m.t + snapDelta(points, [m.t], dx / zoom)) * 1000) / 1000 } }]), (moved) => {
       clearHints();
       if (moved) commitDraft();
       else { player.pause(); player.seek(clamp(m.t, 0, player.duration)); }
@@ -54,12 +61,12 @@ function FlagMark({ m, zoom, room }: { m: Marker; zoom: number; room: number }) 
   const done = (name: string | null) => { fresh = null; setEditing(false); if (name !== null && name !== m.name) commit([{ op: 'marker.update', id: m.id, patch: { name } }]); };
   const title = m.name || (m.kind === 'chapter' ? 'Bab' : 'Catatan');
   return (
-    <div className={cx('flag', `m-${m.kind}`, on && 'on')} style={{ left: m.t * zoom + PAD, maxWidth: Number.isFinite(room) ? Math.max(12, room * zoom - 3) : undefined }} role="button" aria-label={`${m.kind === 'chapter' ? 'Bab' : 'Catatan'} ${m.name} di ${clock(m.t)}`} title={editing ? undefined : `${title} · ${clock(m.t)}`} onPointerDown={editing ? (e) => e.stopPropagation() : drag} onDoubleClick={() => setEditing(true)}
+    <div className={cx('flag', `m-${m.kind}`, on && 'on')} style={{ left: m.t * zoom + PAD, maxWidth: Number.isFinite(room) ? Math.max(12, room * zoom - 3) : undefined }} role="button" data-id={m.id} aria-label={`${m.kind === 'chapter' ? 'Bab' : 'Catatan'} ${m.name} di ${clock(m.t)}`} title={editing ? undefined : `${title} · ${clock(m.t)}`} onPointerDown={editing ? (e) => e.stopPropagation() : drag} onDoubleClick={() => setEditing(true)}
       onContextMenu={(e) => { select({ kind: 'marker', id: m.id }); openMenu(e, [
         { label: 'Ganti nama', icon: Pencil, run: () => setEditing(true) },
         { label: m.kind === 'chapter' ? 'Jadikan catatan' : 'Jadikan bab YouTube', icon: Flag, run: () => void commit([{ op: 'marker.update', id: m.id, patch: { kind: m.kind === 'chapter' ? 'note' : 'chapter' } }]) },
         'line',
-        { label: 'Hapus', icon: Trash2, keys: 'Delete', danger: true, run: removeSelection },
+        { label: 'Hapus', icon: Trash2, keys: keyText('remove'), danger: true, run: removeSelection },
       ]); }}>
       <Flag size={10} fill="currentColor" /><span className="ellipsis">{title}</span>
       {editing && <InlineText label="Nama penanda" value={m.name} max={200} placeholder="Nama penanda" onDone={done} />}

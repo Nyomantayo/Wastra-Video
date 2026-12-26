@@ -1,0 +1,49 @@
+/* Panel Teks & grafis, grup overlay, dan pegangan bentuk di preview. */
+.mini-preview { display: block; width: 100%; height: 100%; }
+.cat-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.cat-chips button { height: 26px; padding: 0 9px; border: 1px solid transparent; border-radius: 99px; background: var(--raised); color: var(--text-2); font-size: 12px; }
+.cat-chips button:hover { background: var(--hover); color: var(--text); }
+.cat-chips button[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.tpl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 8px; margin: 0; padding: 0; list-style: none; }
+.tpl-grid li { position: relative; min-width: 0; }
+.tpl-grid li > button:first-child { display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: var(--r); background: linear-gradient(160deg, #4a5a60, #2c373c); overflow: hidden; }
+.tpl-grid li > button:first-child:hover { box-shadow: 0 0 0 2px var(--accent); }
+.tpl-grid li > span { display: block; padding: 3px 1px 0; color: var(--text-2); font-size: 12px; }
+.tpl-grid .icon-btn { position: absolute; right: 3px; top: 3px; width: 24px; height: 24px; background: rgb(12 14 15 / 70%); opacity: 0; }
+.tpl-grid li:hover .icon-btn, .tpl-grid .icon-btn:focus-visible { opacity: 1; }
+.look-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.look-grid button { height: 58px; padding: 0; border: 0; border-radius: var(--r); background: linear-gradient(160deg, #3d4a50, #262f33); overflow: hidden; }
+.shape-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.shape-grid button { aspect-ratio: 1; padding: 0; border: 0; border-radius: var(--r); background: linear-gradient(160deg, #3d4a50, #262f33); overflow: hidden; }
+.look-grid button:hover, .shape-grid button:hover { box-shadow: 0 0 0 2px var(--accent); }
+.part-of { display: flex; align-items: center; gap: 5px; width: 100%; height: 30px; padding: 0 10px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text-2); font-size: 12px; text-align: left; }
+.part-of:hover { background: var(--raised); color: var(--text); }
+
+.item.group { background-image: repeating-linear-gradient(135deg, rgb(255 255 255 / 7%) 0 6px, transparent 6px 12px); }
+.item.group.part { box-shadow: inset 0 0 0 1.5px var(--accent); }
+
+/* ---- pegangan di preview ---- */
+.select-box.many { border-style: dashed; }
+.select-box.line { border-color: transparent; }
+.select-box .edge { border-radius: 4px; }
+.select-box .edge.n, .select-box .edge.s { left: 50%; width: 20px; height: 7px; margin-left: -10px; cursor: ns-resize; }
+.select-box .edge.e, .select-box .edge.w { top: 50%; width: 7px; height: 20px; margin-top: -10px; cursor: ew-resize; }
+.select-box .edge.n { top: -5px; }
+.select-box .edge.s { bottom: -5px; }
+.select-box .edge.e { right: -5px; }
+.select-box .edge.w { left: -5px; }
+.select-box .p0, .select-box .p1 { top: calc(50% + var(--end, 0px)); width: 14px; height: 14px; margin-top: -8px; border-radius: 50%; cursor: move; }
+.select-box .p0 { left: -8px; }
+.select-box .p1 { right: -8px; }
+.select-box[data-small='1'] .edge { display: none; }
+.inline-text { position: absolute; z-index: 4; transform: translate(-50%, -50%); min-height: 1.6em; padding: 6px 10px; border: 1.5px solid var(--accent); border-radius: var(--r); background: rgb(12 14 15 / 92%); color: #fff; line-height: 1.25; resize: none; overflow: hidden; max-width: 90%; }
+.inline-text:focus { outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* ---- area aman ---- */
+.safe-area { position: absolute; inset: 0; pointer-events: none; }
+.safe-area i { position: absolute; font-style: normal; }
+.safe-area .edge { border: 1px dashed rgb(255 255 255 / 70%); filter: drop-shadow(0 0 1px rgb(0 0 0 / 80%)); }
+.safe-area .cover { background: repeating-linear-gradient(-45deg, rgb(0 0 0 / 38%) 0 5px, rgb(0 0 0 / 22%) 5px 10px); }
+.safe-area span { position: absolute; left: 6px; top: 4px; color: #fff; font-size: 11px; text-shadow: 0 0 3px #000; }
+.safe-area .mid.v { left: 50%; top: 0; bottom: 0; border-left: 1px dashed rgb(255 255 255 / 25%); }
+.safe-area .mid.h { top: 50%; left: 0; right: 0; border-top: 1px dashed rgb(255 255 255 / 25%); }

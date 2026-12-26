@@ -6,6 +6,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { screenToAngles } from '../shared/camera.ts';
 import type { Project } from '../shared/project.ts';
+import { ThumbDesign } from '../shared/thumb.ts';
 import { layoutClips, projectDuration } from '../shared/timeline.ts';
 import { cameraKeys, captionCues, fitClip, unwrapYaw } from '../server/mcp/scenario.ts';
 import { anglesToScreen, plan } from '../server/mcp/sheet.ts';
@@ -36,7 +37,7 @@ const near = (a: number, b: number, eps = 0.02) => assert.ok(Math.abs(a - b) <= 
 
 test('daftar alat, instruksi, prompt, dan resource', async () => {
   const { tools } = await client.listTools();
-  assert.ok(tools.length >= 30 && tools.length <= 36, `${tools.length} alat`);
+  assert.ok(tools.length >= 30 && tools.length <= 45, `${tools.length} alat`);
   for (const t of tools) {
     assert.ok(t.description!.length > 40 && t.annotations?.title, t.name);
     assert.equal(t.inputSchema.additionalProperties, false, t.name);
@@ -227,12 +228,70 @@ test('kamera, musik, pengaturan, operasi mentah', async () => {
   assert.equal(p().audio[0]!.duration, 6); assert.equal(p().audio[0]!.loop, false);
   await ok('add_text', { project_id: id, text: 'Kiri bawah', style: 'lower_third', scene_id: '1' });
   const t = p().overlays[0]!; assert.ok(t.x < 0.5 && t.y > 0.7 && t.y < 0.8);
+  const before = p().overlays.length;
+  await ok('add_text', { project_id: id, design: 'nama-garis', text: 'Ayu Lestari', more_texts: ['Pembuat keramik'], color: '#aa0000', scene_id: '1' });
+  const parts = p().overlays.slice(before), group = parts[0]!.group;
+  assert.ok(group && parts.length >= 3 && parts.every((o) => o.group === group));
+  assert.deepEqual(parts.flatMap((o) => (o.type === 'text' ? [o.text] : [])), ['Ayu Lestari', 'Pembuat keramik']);
+  assert.ok(JSON.stringify(parts).includes('#aa0000'));
+  assert.match((await call('add_text', { project_id: id, design: 'tidak-ada', text: 'x', start: 0 })).text, /no design "tidak-ada".*nama-garis/s);
+  assert.match((await call('add_text', { project_id: id, design: 'nama-garis', text: 'a', more_texts: ['b', 'c', 'd'], start: 0 })).text, /has 2 texts/);
+  await ok('apply_operations', { project_id: id, operations: [{ op: 'overlays.remove', group }] });
+  assert.equal(p().overlays.length, before);
   await ok('update_project', { project_id: id, preset: 'square-1080', background: { type: 'blur' }, ducking: { amount: 0.4 } });
   const w = p().overlays[0]!; assert.ok(w.x < 0.5 && w.x > 0.1);
-  assert.equal(p().canvas.width, 1080); assert.deepEqual(p().ducking, { enabled: true, amount: 0.4 });
+  assert.equal(p().canvas.width, 1080); assert.equal(p().ducking.enabled, true); assert.equal(p().ducking.amount, 0.4);
   await ok('apply_operations', { project_id: id, operations: [{ op: 'clip.update', id: p().clips[0]!.id, patch: { grade: { exposure: 1.3 } } }] });
   assert.equal(p().clips[0]!.grade.exposure, 1.3);
   assert.ok((await call('apply_operations', { project_id: id, operations: [{ op: 'clip.hapus' }] })).error);
+});
+
+test('trek, lapisan, dan ekspor sebagian', async () => {
+  const { id, p } = await fresh([{ media_id: 'med_360', in: 0, out: 6, texts: [{ text: 'A', offset: 1, duration: 3 }, { text: 'B', offset: 1, duration: 3 }] }]);
+  const [a, b] = p().overlays.map((o) => o.id);
+  await ok('update_item', { project_id: id, item_id: a!, changes: { layer: 'front' } });
+  assert.deepEqual(p().overlays.map((o) => o.id), [b, a]);
+  assert.match((await call('update_item', { project_id: id, item_id: a!, changes: { loop: true } })).text, /cannot be set on a text/);
+  const r = await ok('update_project', { project_id: id, tracks: { overlay: { locked: true }, video: { muted: true } }, marked_range: { from: 1, to: 3 } });
+  assert.match(r.text, /TRACKS: overlay locked, video muted/); assert.match(r.text, /MARKED PART.*0:01\.00-0:03\.00/);
+  assert.match((await call('update_item', { project_id: id, item_id: a!, changes: { x: 0.2 } })).text, /terkunci/);
+  await ok('export_project', { project_id: id, part: 'marked', wait_seconds: 0 });
+  assert.equal(fake.log.findLast((x) => x.url.endsWith('/export'))!.body.range, 'marked');
+  await ok('export_project', { project_id: id, part: { from: 0, to: 2 }, wait_seconds: 0 });
+  assert.deepEqual(fake.log.findLast((x) => x.url.endsWith('/export'))!.body.range, { from: 0, to: 2 });
+  await ok('update_project', { project_id: id, marked_range: null });
+  assert.equal(p().range, null);
+});
+
+test('ekspor: format lain, batas ukuran, per bab, hasil pemeriksaan, dan antrean', async () => {
+  const { id } = await fresh([{ media_id: 'med_360', in: 2, out: 4 }]), sent = () => fake.log.findLast((x) => x.url.endsWith('/export'))!.body;
+  await ok('export_project', { project_id: id, max_mb: 16, size: 720, wait_seconds: 0 });
+  assert.deepEqual(sent(), { quality: 'high', scale: 1, size: 720, targetBytes: 16e6 });
+  await ok('export_project', { project_id: id, format: 'mp3', split: 'chapters', wait_seconds: 0 });
+  assert.deepEqual(sent(), { quality: 'high', scale: 1, format: 'mp3', split: 'chapters' });
+  await ok('export_project', { project_id: id, format: 'png', still_at: 0, wait_seconds: 0 });
+  assert.equal(sent().t, 0);
+  assert.match((await call('export_project', { project_id: id, still_at: 1 })).text, /png or jpg/);
+  assert.match((await call('export_project', { project_id: id, format: 'gif', max_mb: 5 })).text, /only works with format mp4/);
+  const file = (n: string) => ({ file: n, path: `C:\\hasil\\${n}`, url: `/api/exports/${n}`, size: 5e6 });
+  fake.jobs.unshift({ id: 'job_bab', type: 'export', title: 'Per bab', status: 'done', progress: 1, message: '', createdAt: '', output: file('1.mp4'), outputs: [file('1.mp4'), file('2.mp4')], result: { loudness: { lufs: -14 }, checks: [{ ok: true, text: 'Durasi sesuai' }, { ok: false, text: 'Gambar hitam 3 detik' }] } } as never);
+  const r = await ok('check_jobs', { id: 'job_bab' });
+  assert.match(r.text, /1\.mp4.*2\.mp4.*-14 LUFS\n! Gambar hitam 3 detik/); assert.equal(r.data.output_paths.length, 2); assert.equal(r.data.checks.length, 2);
+  assert.equal((await ok('cancel_job', { action: 'pause_queue' })).data.queue_paused, true);
+  assert.match((await ok('check_jobs')).text, /queue is PAUSED/);
+  assert.equal((await ok('cancel_job', { action: 'resume_queue' })).data.queue_paused, false);
+  assert.match((await ok('cancel_job', { action: 'do_first', job_id: 'job_x' })).text, /job_x/);
+  assert.match((await call('cancel_job', {})).text, /needs "job_id"/);
+});
+
+test('versi: menyimpan, melihat, dan membuka kembali', async () => {
+  const { id } = await fresh([{ media_id: 'med_360', in: 2, out: 4 }]);
+  assert.match((await call('undo_redo', { project_id: id, action: 'save_version' })).text, /needs "name"/);
+  assert.match((await ok('undo_redo', { project_id: id, action: 'save_version', name: 'sebelum dipotong' })).text, /v1 .*"sebelum dipotong"/);
+  assert.equal((await ok('undo_redo', { project_id: id, action: 'list_versions' })).data.versions.length, 1);
+  const copy = await ok('undo_redo', { project_id: id, action: 'restore_version', version_id: 'v1' });
+  assert.match(copy.text, /new project/); assert.notEqual(copy.data.project_id, id);
+  assert.equal((await ok('undo_redo', { project_id: id, action: 'restore_version', version_id: 'v1', restore_as: 'replace' })).data.project_id, id);
 });
 
 test('ekspor, konversi, dan status pekerjaan', async () => {
@@ -245,6 +304,25 @@ test('ekspor, konversi, dan status pekerjaan', async () => {
   assert.match((await ok('check_jobs')).text, /EXPORTED FILES\n- C:\\hasil\\a\.mp4/);
   const j = await ok('export_project', { project_id: id, wait_seconds: 0 });
   assert.equal((await ok('cancel_job', { job_id: j.data.job_id })).data.status, 'cancelled');
+});
+
+test('gerakan halus: goyangan, lensa, kurva siap pakai, mundur, dan gerak lambat', async () => {
+  const { id, p } = await fresh([{ media_id: 'med_vid', in: 2, out: 8, steady: { mode: 'smooth' } }, { media_id: 'med_360', in: 0, out: 4 }]);
+  assert.deepEqual(p().clips[0]!.steady, { mode: 'smooth', amount: 0.5, crop: null });
+  const r = await ok('update_scene', { project_id: id, scene_id: 1, steady: { mode: 'still' }, optics: { barrel: 0.4 }, speedPreset: 'bullet' });
+  assert.match(r.text, /steady still, optics barrel 0\.4/);
+  assert.deepEqual([p().clips[0]!.steady.amount, p().clips[0]!.speedCurve.length, p().clips[0]!.speedCurve[0]!.t], [0.5, 6, 2]);
+  assert.match((await call('update_scene', { project_id: id, scene_id: 2, steady: { mode: 'smooth' } })).text, /360 footage/);
+  assert.match((await call('update_scene', { project_id: id, scene_id: 1, speedPreset: 'hero', speed: 2 })).text, /not several/);
+  await ok('retime_scene', { project_id: id, scene_id: 1, play: 'smooth' });
+  assert.deepEqual([p().clips[0]!.mediaId, p().clips[0]!.in, p().clips[0]!.out], ['med_smooth', 0, 6]);
+  assert.match((await call('retime_scene', { project_id: id, scene_id: 1, play: 'reverse' })).text, /play "original" first/);
+  await ok('retime_scene', { project_id: id, scene_id: 1, play: 'original' });
+  await ok('update_scene', { project_id: id, scene_id: 1, speed: 1 });
+  assert.match((await call('retime_scene', { project_id: id, scene_id: 1, play: 'smooth' })).text, /Slow it down first/);
+  assert.match((await call('retime_scene', { project_id: id, scene_id: 2, play: 'smooth' })).text, /not available for 360/);
+  await ok('retime_scene', { project_id: id, scene_id: 1, play: 'reverse' });
+  assert.deepEqual([p().clips[0]!.mediaId, p().clips[0]!.in, p().clips[0]!.out], ['med_reverse', 0, 6]);
 });
 
 test('kurva kecepatan, filter, dan gerakan siap pakai', async () => {
@@ -298,6 +376,32 @@ test('mengikuti objek: kamera, sensor, dan tempelan', async () => {
   assert.equal(p().clips[0]!.censors.length, 4);
   await ok('censor', { project_id: id, scene_id: 1, action: 'remove', censor_ids: [p().clips[0]!.censors[0]!.id] }); assert.equal(p().clips[0]!.censors.length, 3);
   await ok('censor', { project_id: id, scene_id: 1, action: 'remove' }); assert.equal(p().clips[0]!.censors.length, 0);
+  // latar dihapus hanya pada video biasa, dan bisa dikembalikan
+  assert.match((await call('remove_background', { project_id: id, scene_id: 1 })).text, /360 footage; only normal video/);
+  await ok('remove_background', { project_id: id, scene_id: 2, method: 'precise', background: { type: 'color', color: '#112233' } });
+  assert.deepEqual([p().clips[1]!.matte?.model, p().clips[1]!.matte?.background, p().clips[1]!.matte?.edge], ['teliti', { type: 'color', color: '#112233' }, 0.15]);
+  await ok('remove_background', { project_id: id, scene_id: 2, action: 'restore' }); assert.equal(p().clips[1]!.matte, null);
+});
+
+test('warna sebagian, menyamakan klip, dan warna seluruh video', async () => {
+  const { id, p } = await fresh([{ media_id: 'med_360', in: 2, out: 12 }, { media_id: 'med_vid', in: 0, out: 4 }]), at = (i: number) => p().clips[i]!;
+  const sky = await ok('color_area', { project_id: id, scene_id: 1, action: 'add', shape: 'line', pitch: 8, height: 20, only_color: '#6fa8dc', color_range: 30, grade: { exposure: 0.85, saturation: 1.2 } });
+  assert.equal(sky.images.length, 1); const m = at(0).masks[0]!;
+  assert.deepEqual([m.shape, m.keys[0]!.pitch, m.height, m.pick!.range, m.grade.exposure, m.grade.contrast], ['line', 8, 20, 30, 0.85, 1]); near(m.pick!.hue, 209, 2);
+  await ok('color_area', { project_id: id, scene_id: 1, action: 'update', area_id: m.id, pitch: 12, only_color: null, grade: { temperature: -0.2 } });
+  assert.deepEqual([at(0).masks[0]!.keys[0]!.pitch, at(0).masks[0]!.pick, at(0).masks[0]!.grade.exposure, at(0).masks[0]!.grade.temperature], [12, null, 0.85, -0.2]);
+  await ok('color_area', { project_id: id, scene_id: 1, action: 'add', shape: 'ellipse', yaw: 160, pitch: -5, width: 10, height: 10, grade: { exposure: 1.3 }, follow: true, t: 5 });
+  assert.ok(at(0).masks[1]!.keys.length > 1); assert.match((await ok('get_project', { project_id: id })).text, /colour areas area_\S+ line; area_\S+ ellipse following/);
+  assert.match((await call('color_area', { project_id: id, scene_id: 1, action: 'update', area_id: 'x' })).text, /has no colour area "x"/); assert.match((await call('color_area', { project_id: id, scene_id: 1, action: 'add', shape: 'box' })).text, /needs grade or hue/);
+  await ok('color_area', { project_id: id, scene_id: 1, action: 'remove', area_id: m.id }); assert.equal(at(0).masks.length, 1);
+  await ok('match_colors', { project_id: id, like_scene: at(0).id, strength: 0.5 }); near(at(1).grade.saturation, 0.9, 0.001); near(at(1).color.wheels.mids.amount, 0.1, 0.001); assert.equal(at(0).grade.saturation, 1);
+  await ok('update_scene', { project_id: id, scene_id: 1, grade: { contrast: 1.2 } }); await ok('match_colors', { project_id: id, like_scene: at(0).id, copy: true }); assert.equal(at(1).grade.contrast, 1.2);
+  assert.match((await call('match_colors', { project_id: id })).text, /either like_scene or like_media/);
+  const look = await ok('update_project', { project_id: id, look: { filter: 'hangat', strength: 0.6 } }); assert.match(look.text, /WHOLE-VIDEO COLOUR: Hangat at 60%/);
+  assert.deepEqual([p().master.amount, p().master.small, at(1).grade.contrast], [0.6, true, 1.2]);
+  await ok('update_project', { project_id: id, look: { filter: 'asli' } }); assert.equal(p().master.grade.temperature, 0);
+  assert.match((await ok('update_scene', { project_id: id, scene_id: 2, footage: 'slog3' })).text, /S-Log3/); assert.equal(fake.media.get('med_vid')!.log, 'slog3'); await ok('update_scene', { project_id: id, scene_id: 2, footage: 'normal' }); assert.equal(fake.media.get('med_vid')!.log, undefined);
+  fake.log.length = 0; await ok('export_project', { project_id: id, ten_bit: true, wait_seconds: 0 }); assert.equal((fake.log.find((x) => x.url.endsWith('/export'))!.body as { depth: number }).depth, 10);
 });
 
 test('warna lanjutan, efek, zoom, gerakan, dan layar hijau', async () => {
@@ -372,6 +476,8 @@ test('teks otomatis, bab, dan ketukan ikut saat scene bergeser', async () => {
   assert.deepEqual(p().captions.items.map((c) => c.text), ['Halo semuanya']);
   assert.ok((await call('set_captions', { project_id: id })).error);
   await ok('set_captions', { project_id: id, action: 'srt', srt: '1\n00:00:01,000 --> 00:00:02,000\nSatu\n\n2\n00:00:06,000 --> 00:00:07,500\nDua\n' });
+  assert.match((await ok('set_captions', { project_id: id, action: 'translate', show: 'both' })).text, /2 captions translated \(en\).*"Satu" = "EN Satu"/s); assert.equal(p().captions.show, 'both');
+  await ok('set_captions', { project_id: id, action: 'edit', edits: [{ id: p().captions.items[0]!.id, translation: 'One' }] }); assert.deepEqual(p().captions.items.map((c) => [c.start, c.text, c.translation]), [[1, 'Satu', 'One'], [6, 'Dua', 'EN Dua']]);
   assert.match((await ok('set_markers', { project_id: id, items: [{ name: 'Awal', scene_id: 1 }, { name: 'Dapur', scene_id: 2 }] })).text, /at least 3/);
   await ok('update_scene', { project_id: id, scene_id: 1, out: 4 });
   assert.deepEqual(p().captions.items.map((c) => [c.start, c.end]), [[1, 2], [5, 6.5]]);
@@ -391,10 +497,18 @@ test('video 360, sampul, paket YouTube, foto, efek, dan edit otomatis', async ()
   await ok('export_project', { project_id: id, width: 5760, wait_seconds: 0 });
   assert.deepEqual(fake.log.findLast((l) => l.url.endsWith('/export'))!.body, { quality: 'high', scale: 1, width: 5760 });
   assert.equal((await ok('make_thumbnail', { project_id: id, t: 2, title: 'PARKIRAN' })).images.length, 1);
-  assert.match((await ok('youtube_package', { project_id: id, title: 'Tur' })).text, /TITLE\nTur.*!! Cek musik.*a\.srt/s);
+  assert.equal((await ok('make_thumbnail', { project_id: id })).images.length, 2, 'tanpa t: pilihan gambar terbaik');
+  await ok('make_thumbnail', { project_id: id, t: 2, title: 'BALI', style: 'raksasa', yaw: 30, cut_out: { background: '#102030', over_text: true }, marks: [{ kind: 'arrow', x: 0.4, y: 0.5 }] });
+  const cover = ThumbDesign.parse(fake.log.findLast((l) => l.url.endsWith('/thumbnail'))!.body.design);
+  assert.deepEqual([cover.preset, cover.view, cover.subject!.front, cover.back, cover.backColor, cover.extras[0]!.kind], ['raksasa', { yaw: 30 }, true, 'warna', '#102030', 'panah']);
+  assert.match((await ok('youtube_package', { project_id: id, title: 'Tur' })).text, /TITLE\nTur.*!! Cek musik.*a\.id\.srt.*a\.en\.srt/s);
   assert.match((await ok('save_photo', { media_id: 'med_360', t: 3, view: { yaw: 20 }, aspect: '9:16' })).text, /foto\.jpg/);
   const shot = fake.log.findLast((l) => l.url.endsWith('/photo'))!.body; assert.deepEqual([shot.w, shot.h, shot.yaw], [2160, 3840, 20]);
   assert.equal((await ok('save_photo', { media_id: 'med_360', t: 3, as: 'scene_photo' })).data.is_360, true);
+  assert.match((await ok('save_photo', { media_id: 'med_360', t: 3, as: 'street_view', project_id: id, view: { yaw: 40 }, place: '-8.4, 115.3' })).text, /sv\.jpg.*ok Ukuran.*!! Arah.*Nothing is uploaded/s);
+  const sv = fake.log.findLast((l) => l.url.endsWith('/streetview/photo'))!.body; assert.deepEqual([sv.yaw, sv.place, 'heading' in sv], [40, '-8.4, 115.3', false], 'arah yang tidak diketahui tidak ditebak');
+  assert.match((await call('save_photo', { media_id: 'med_360', t: 3, as: 'street_view' })).text, /needs project_id/);
+  assert.match((await ok('convert_media', { media_id: 'med_360', format: 'street-view', project_id: id, from: 1, to: 20, wait_seconds: 5 })).text, /!! Panjangnya 25 detik.*\.gpx/s);
   await ok('add_audio', { project_id: id, sfx: 'whoosh', scene_id: 1, offset: 1 });
   const a = project(id).audio[0]!; assert.deepEqual([a.kind, a.start, a.duration, a.volume], ['sfx', 1, 0.6, 1]);
   assert.match((await call('add_audio', { project_id: id })).text, /either media_id/);
@@ -417,4 +531,66 @@ test('stdio: jalan dengan editor hidup, dan pesan jelas saat editor mati', async
   assert.match((await run(fake.url)).content[0]!.text!, /Editor ready/);
   const dead = await run('http://127.0.0.1:9');
   assert.ok(dead.isError); assert.match(dead.content[0]!.text!, /start\.bat/);
+});
+
+test('suara: preset, titik volume, J-cut, dan memisahkan suara', async () => {
+  const { id, p } = await fresh([{ media_id: 'med_vid', in: 1, out: 6, sound_preset: 'podcast' }, { media_id: 'med_vid', in: 8, out: 14 }]);
+  assert.ok(p().clips[0]!.audioFx.compress > 0);
+  await ok('update_scene', { project_id: id, scene_id: 2, audioCut: -0.8, volumeKeys: [{ t: 8, v: 1 }, { t: 12, v: 0.2 }], sound_preset: 'telepon' });
+  const c = p().clips[1]!;
+  assert.deepEqual([c.audioCut, c.volumeKeys.length, c.audioFx.highCut > 0], [-0.8, 2, true]);
+  await ok('update_scene', { project_id: id, scene_id: 2, sound_preset: 'asli' });
+  assert.equal(p().clips[1]!.audioFx.highCut, 0);
+  await ok('fix_sound', { project_id: id, action: 'detach', scene_id: 2 });
+  assert.equal(p().audio.find((a) => a.kind === 'clip')!.clipId, c.id);
+  assert.match((await ok('get_project', { project_id: id })).text, /detached sound of/);
+  await ok('fix_sound', { project_id: id, action: 'attach', scene_id: 2 });
+  assert.deepEqual([p().audio.length, p().clips[1]!.volume], [0, 1]);
+  assert.match((await call('fix_sound', { project_id: id, action: 'use_microphone', scene_id: 1 })).text, /needs media_id/);
+});
+
+test('rekaman: daftar, masuk ke proyek, dan naskah; agent tidak bisa mulai merekam', async () => {
+  const l = await ok('recordings');
+  assert.match(l.text, /rec_uji "Rekaman uji" .*ready.*screen med_vid.*marked at 3 s/);
+  const r = await ok('recordings', { action: 'add', recording_id: 'rec_uji' });
+  assert.match(r.text, /placed at 0 s[\s\S]*shadow 0\.7/);
+  assert.match((await ok('recordings', { action: 'save_script', name: 'Pembuka', text: 'Halo semua' })).text, /Pembuka/);
+  assert.match((await client.listTools()).tools.find((t) => t.name === 'recordings')!.description!, /cannot start a recording/);
+});
+
+test('contoh proyek: bagian kosong terlihat beserta petunjuknya, lalu diisi dengan update_scene', async () => {
+  const made = await ok('create_project', { name: 'Desa', example: 'desa-wisata', preset: 'portrait-1080', fields: { nama: 'Desa Sukamaju' } }), id = made.data.project_id as string;
+  assert.equal(project(id).canvas.height, 1920);
+  assert.ok(made.data.scenes.every((s: { empty?: boolean; hint?: string }) => s.empty && s.hint));
+  assert.match(made.text, /EMPTY PART, waiting for footage \(Pemandangan terbaik desa/); assert.match(made.text, /9 part\(s\) are still empty/); assert.match(made.text, /Desa Sukamaju/);
+  const first = project(id).clips[0]!;
+  const r = await ok('update_scene', { project_id: id, scene_id: 1, media_id: 'med_vid' });
+  assert.match(r.text, /8 part\(s\) are still empty/); assert.equal(r.data.scenes[0].empty, undefined);
+  assert.deepEqual([project(id).clips[0]!.mediaId, project(id).clips[0]!.in, project(id).clips[0]!.out - project(id).clips[0]!.in], ['med_vid', 1, first.out]);
+  await ok('update_scene', { project_id: id, scene_id: 2, media_id: 'med_360', in: 3, out: 7 });
+  assert.deepEqual([project(id).clips[1]!.in, project(id).clips[1]!.out], [3, 7]);
+  assert.match((await call('update_scene', { project_id: id, scene_id: 2, media_id: 'med_vid', volume: 0 })).text, /volume/);
+  assert.equal((await call('update_scene', { project_id: id, scene_id: 2, media_id: 'med_lagu' })).error, true);
+  const o = await ok('get_overview');
+  assert.ok(!o.data.media.some((m: { id: string }) => m.id === 'med_kosong')); assert.match(o.text, /kit_toko "Punya toko"/);
+});
+
+test('peta rute dari GPX: yang tidak tercatat dilewati dan dijelaskan', async () => {
+  const { id, p } = await fresh([{ media_id: 'med_vid', in: 0, out: 10 }]);
+  const r = await ok('add_image', { project_id: id, route: { path: 'C:/jejak/desa.gpx', show: ['map', 'kecepatan', 'jarak'], places: [{ name: 'Curug', km: 0.6 }] } });
+  assert.match(r.text, /added map, jarak .*Left out, not recorded in this track: kecepatan.*no clock to match/);
+  assert.deepEqual(p().overlays.map((o) => [o.type, 'route' in o && o.route?.id, o.start, o.duration]), [['shape', 'rute_uji', 0, 10], ['text', 'rute_uji', 0, 10]]);
+  assert.match((await ok('get_project', { project_id: id })).text, /GPS ROUTES[\s\S]*rute_uji "Keliling desa" 1\.1 km, no time recorded, places: Curug \(0\.6 km\)/);
+  await ok('add_image', { project_id: id, route: { route_id: 'rute_uji', by: 'even', show: ['map'] }, start: 2 }); assert.deepEqual([p().overlays.at(-1)!.start, p().overlays.at(-1)!.duration], [2, 8]);
+  assert.match((await call('add_image', { project_id: id, route: { show: ['map'] } })).text, /one of path, route_id or media_id/);
+});
+
+test('kode QR: isi, ukuran aman, dan peringatannya', async () => {
+  const { id, p } = await fresh([{ media_id: 'med_vid', in: 0, out: 10 }]);
+  const r = await ok('add_image', { project_id: id, qr: { kind: 'wa', main: '0812 3456 7890', extra: 'Halo, saya mau pesan kamar untuk dua orang' }, scene_id: 1, width: 0.1, x: 0.8, y: 0.7 }), o = p().overlays[0]!;
+  assert.ok(o.type === 'shape' && o.shape === 'qr' && o.code.startsWith('https://wa.me/6281234567890?text=Halo') && o.width === o.height && o.width > 0.2);
+  assert.doesNotMatch(r.text, /Terlalu kecil/);
+  await ok('update_item', { project_id: id, item_id: o.id, changes: { width: 0.1, height: 0.1 } });
+  assert.match((await ok('get_project', { project_id: id })).text, /Terlalu kecil untuk dipindai/);
+  assert.equal((await call('add_image', { project_id: id })).error, true);
 });

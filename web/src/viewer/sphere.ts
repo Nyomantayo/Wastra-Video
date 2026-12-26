@@ -19,6 +19,18 @@ export const FRONT: Look = { yaw: 0, pitch: 0, fov: 90 };
 /** Menyeret gambar ke kanan = menoleh ke kiri, sama seperti di YouTube. fov = lebar pandangan mendatar. */
 export const turn = (l: Look, dx: number, dy: number, width: number): Look => ({ ...l, yaw: wrapDeg(l.yaw - (dx * l.fov) / width), pitch: clamp(l.pitch + (dy * l.fov) / width, -90, 90) });
 export const zoom = (l: Look, delta: number): Look => ({ ...l, fov: clamp(l.fov * Math.exp(clamp(delta, -120, 120) * 0.0012), 35, 110) });
+/** Di layar tegak lebar pandangan dihitung dari sisi panjangnya, supaya langit dan tanah tidak melar. */
+export const across = (l: Look, w: number, h: number): Look => (w >= h ? l : { ...l, fov: (2 * Math.atan((Math.tan((l.fov / 2) * DEG) * w) / h)) / DEG });
+/** Letak sebuah arah di layar, piksel; null = di belakang. Kebalikan dari `aim`. */
+export function onScreen(l: Look, yaw: number, pitch: number, w: number, h: number): { x: number; y: number } | null {
+  const a = (yaw - l.yaw) * DEG, x = Math.sin(a) * Math.cos(pitch * DEG), y1 = Math.sin(pitch * DEG), z1 = Math.cos(a) * Math.cos(pitch * DEG), cp = Math.cos(l.pitch * DEG), sp = Math.sin(l.pitch * DEG), y = y1 * cp - z1 * sp, z = z1 * cp + y1 * sp, f = w / 2 / Math.tan((l.fov / 2) * DEG);
+  return z > 0.02 ? { x: w / 2 + (x / z) * f, y: h / 2 - (y / z) * f } : null;
+}
+/** Arah yang berada di bawah satu titik layar. */
+export function aim(l: Look, x: number, y: number, w: number, h: number): { yaw: number; pitch: number } {
+  const f = w / 2 / Math.tan((l.fov / 2) * DEG), dx = (x - w / 2) / f, dy = (h / 2 - y) / f, cp = Math.cos(l.pitch * DEG), sp = Math.sin(l.pitch * DEG), up = dy * cp + sp, ahead = cp - dy * sp;
+  return { yaw: wrapDeg(l.yaw + Math.atan2(dx, ahead) / DEG), pitch: Math.atan2(up, Math.hypot(dx, ahead)) / DEG };
+}
 /** Arah pandangan dalam kata-kata. */
 export function describe({ yaw, pitch }: Look): string {
   if (pitch < -60) return 'Melihat ke bawah';
@@ -38,7 +50,9 @@ export class Sphere {
     this.program = new Program(gl, VS, FS);
     this.texture = createTexture(gl, true);
   }
-  set(image: ImageBitmap) {
+  /** Lebar gambar terbesar yang diterima kartu grafis ini. */
+  get max(): number { return this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number; }
+  set(image: TexImageSource) {
     const { gl } = this;
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);

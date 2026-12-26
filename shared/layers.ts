@@ -3,8 +3,9 @@ import { anglesToScreen, cameraAt, type CameraState } from './camera.ts';
 import { apply, clamp, DEG, transpose, type Mat3, type Vec3 } from './math.ts';
 import type { CaptionItem, Captions, Censor, Clip, Media, Overlay } from './project.ts';
 import { clipsAt, pointAt, toSourceTime, type PlacedClip } from './timeline.ts';
+import { bend, unbend, warpOf, type Warp } from './warp.ts';
 
-type Size = Pick<Media, 'is360' | 'width' | 'height'>;
+type Size = Pick<Media, 'is360' | 'width' | 'height'> & Partial<Pick<Media, 'id' | 'fps' | 'kind'>>;
 
 /** Ukuran bingkai klip (piksel) dan bagian gambar sumber yang dipakai (1 = seluruhnya) pada kanvas W x H. */
 export function clipBox(clip: Pick<Clip, 'scale' | 'fit'>, m: Size, W: number, H: number): { width: number; height: number; crop: [number, number] } {
@@ -17,26 +18,38 @@ export function clipBox(clip: Pick<Clip, 'scale' | 'fit'>, m: Size, W: number, H
   return { width, height, crop };
 }
 
-/** Bagian gambar biasa yang tampil di bingkai; semua satuan pecahan lebar gambar, x,y = geseran pusat dari tengah (y ke bawah). */
-export interface FlatView { w: number; h: number; x: number; y: number; cos: number; sin: number }
+/**
+ * Bagian gambar biasa yang tampil di bingkai; semua satuan pecahan lebar gambar, x,y = geseran pusat dari tengah (y ke bawah).
+ * `warp` = goyangan, lensa, dan perspektif yang dibetulkan; jendelanya berada di gambar yang sudah rapi, jadi zoom dan geser pemakai tetap berlaku.
+ */
+export interface FlatView { w: number; h: number; x: number; y: number; cos: number; sin: number; warp?: Warp }
 /** Zoom, geser, dan miring untuk media biasa. Jendela dijaga tetap di dalam gambar, jadi tepi kosong tidak pernah terlihat. */
-export function flatView(cam: Pick<CameraState, 'yaw' | 'pitch' | 'roll' | 'fov'>, crop: readonly [number, number], m: Pick<Media, 'width' | 'height'>): FlatView {
+export function flatView(cam: Pick<CameraState, 'yaw' | 'pitch' | 'roll' | 'fov'>, crop: readonly [number, number], m: Pick<Media, 'width' | 'height'>, warp?: Warp): FlatView {
   const tall = m.height / m.width, z = clamp(cam.fov, 5, 100) / 100, cos = Math.cos(cam.roll * DEG), sin = Math.sin(cam.roll * DEG);
   let w = crop[0] * z, h = crop[1] * tall * z, bw = w * Math.abs(cos) + h * Math.abs(sin), bh = w * Math.abs(sin) + h * Math.abs(cos);
   const k = Math.min(1, 1 / bw, tall / bh);
   w *= k; h *= k; bw *= k; bh *= k;
   const rx = Math.max(0, (1 - bw) / 2), ry = Math.max(0, (tall - bh) / 2);
-  return { w, h, x: clamp(cam.yaw / 100, -rx, rx), y: clamp((-cam.pitch / 100) * tall, -ry, ry), cos, sin };
+  return { w, h, x: clamp(cam.yaw / 100, -rx, rx), y: clamp((-cam.pitch / 100) * tall, -ry, ry), cos, sin, ...(warp && { warp }) };
+}
+/** Pandangan klip biasa di detik `t` rekaman; `shown` = detik frame sumber yang benar-benar tampil (goyangan tiap frame berbeda). */
+export const flatLook = (c: Pick<Clip, 'camera'> & Partial<Pick<Clip, 'steady' | 'optics'>>, crop: readonly [number, number], m: Size, t: number, shown = t): FlatView => flatView(cameraAt(c.camera, t), crop, m, warpOf(c, m, shown));
+/** Titik pada gambar asli -> titik pada gambar yang sudah rapi (persen dari tengah), tempat zoom dan geser bekerja. */
+export function calmPoint(c: Partial<Pick<Clip, 'steady' | 'optics'>>, m: Size, t: number, p: { yaw: number; pitch: number }): { yaw: number; pitch: number } {
+  const w = warpOf(c, m, t), tall = m.height / m.width;
+  if (!w) return p;
+  const [x, y] = unbend(w, p.yaw / 100, (-p.pitch / 100) * tall);
+  return { yaw: x * 100, pitch: (-y / tall) * 100 };
 }
 /** Titik pada gambar biasa (persen dari tengah) -> letak di dalam bingkai, -0.5..0.5 dari tengah bingkai. */
 export function flatToFrame(v: FlatView, m: Pick<Media, 'width' | 'height'>, yaw: number, pitch: number): { x: number; y: number } {
-  const dx = yaw / 100 - v.x, dy = (-pitch / 100) * (m.height / m.width) - v.y;
+  const raw = [yaw / 100, (-pitch / 100) * (m.height / m.width)] as const, [px, py] = v.warp ? unbend(v.warp, ...raw) : raw, dx = px - v.x, dy = py - v.y;
   return { x: (v.cos * dx + v.sin * dy) / v.w, y: (v.cos * dy - v.sin * dx) / v.h };
 }
 /** Kebalikan flatToFrame. */
 export function frameToFlat(v: FlatView, m: Pick<Media, 'width' | 'height'>, x: number, y: number): { yaw: number; pitch: number } {
-  const qx = x * v.w, qy = y * v.h;
-  return { yaw: (v.cos * qx - v.sin * qy + v.x) * 100, pitch: (-(v.sin * qx + v.cos * qy + v.y) / (m.height / m.width)) * 100 };
+  const qx = x * v.w, qy = y * v.h, at = [v.cos * qx - v.sin * qy + v.x, v.sin * qx + v.cos * qy + v.y] as const, [px, py] = v.warp ? bend(v.warp, ...at) : at;
+  return { yaw: px * 100, pitch: (-py / (m.height / m.width)) * 100 };
 }
 
 /** Arah jangkar pada waktu timeline t; null bila rekaman yang ditempeli sedang tidak tampil. */
@@ -58,7 +71,7 @@ export function anchorPoint(o: Pick<Overlay, 'anchor'>, layout: readonly PlacedC
   if (!at || !m) return hidden;
   const c = at.clip, src = at.src, box = clipBox(c, m, W, H);
   const cx = W * (0.5 + c.x), cy = H * (0.5 + c.y);
-  if (!m.is360) { const p = flatToFrame(flatView(cameraAt(c.camera, src), box.crop, m), m, at.yaw, at.pitch); return { x: cx + p.x * box.width, y: cy + p.y * box.height, visible: Math.abs(p.x) < 0.75 && Math.abs(p.y) < 0.75 }; }
+  if (!m.is360) { const p = flatToFrame(flatLook(c, box.crop, m, src), m, at.yaw, at.pitch); return { x: cx + p.x * box.width, y: cy + p.y * box.height, visible: Math.abs(p.x) < 0.75 && Math.abs(p.y) < 0.75 }; }
   const s = anglesToScreen(at.yaw, at.pitch, cameraAt(c.camera, src)), half = Math.max(box.width, box.height) / 2;
   return { x: cx + s.x * half, y: cy + s.y * half, visible: s.visible };
 }
@@ -101,9 +114,18 @@ export function wordTimes(c: CaptionItem): number[] {
   let sum = 0;
   return w.map((x) => { const t = c.start + ((c.end - c.start) * sum) / total; sum += x.length + 1.5; return t; });
 }
+/** Tulisan yang benar-benar tampil: aslinya, terjemahannya, atau keduanya. Yang belum diterjemahkan memakai tulisan aslinya. */
+export function captionShown(c: Pick<Captions, 'show'>, item: CaptionItem): { item: CaptionItem; below: string } {
+  const tr = c.show === 'main' ? '' : item.translation?.trim() ?? '';
+  if (!tr) return { item, below: '' };
+  // Waktu tiap kata hanya diketahui untuk bahasa aslinya; pada terjemahan dibagi rata menurut panjang kata.
+  return c.show === 'both' ? { item, below: tr } : { item: { ...item, text: tr, wordStarts: undefined }, below: '' };
+}
 /** Teks yang tampil pada waktu t beserta nomor kata yang sedang diucapkan. */
-export function captionAt(c: Captions, t: number): { item: CaptionItem; word: number } | null {
+export function captionAt(c: Captions, t: number): { item: CaptionItem; word: number; below: string; now: { t: number; times: number[]; end: number } } | null {
   if (!c.visible) return null;
-  const item = c.items.findLast((x) => t >= x.start && t < x.end);
-  return item ? { item, word: Math.max(0, wordTimes(item).findLastIndex((x) => x <= t)) } : null;
+  const said = c.items.findLast((x) => t >= x.start && t < x.end);
+  if (!said) return null;
+  const { item, below } = captionShown(c, said), times = wordTimes(item);
+  return { item, below, word: Math.max(0, times.findLastIndex((x) => x <= t)), now: { t, times, end: item.end } };
 }

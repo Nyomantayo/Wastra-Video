@@ -5,6 +5,7 @@
  * di ujung file yang berisi kalibrasi lensa pabrik, data gyro/accelerometer, dan waktu tiap frame.
  */
 import { open } from 'node:fs/promises';
+import type { Fix } from '../../shared/gpx.ts';
 
 const MAGIC = '8db42d694ccc418790edff439fe026bf';
 
@@ -75,6 +76,57 @@ function parseMeiOffset(s: string): { lenses: [LensCalibration, LensCalibration]
   return { lenses: [lens(1, 0), lens(20, height)], size: height };
 }
 
+type Read = (pos: number, len: number) => Promise<Buffer>;
+/** Kumpulkan record trailer: format baru punya tabel indeks (record id 0); format lama ditelusuri mundur. */
+async function recordsOf(read: Read, tail: Buffer, start: number, size: number): Promise<Map<number, { off: number; len: number }>> {
+  const records = new Map<number, { off: number; len: number }>();
+  let end = size - 78;
+  let id = tail.readUInt16LE(0), len = tail.readUInt32LE(2);
+  if (id === 0) {
+    const table = await read(end - len, len);
+    for (let i = 0; i + 10 <= len; i += 10) {
+      const l = table.readUInt32LE(i + 2);
+      if (l) records.set(table[i]!, { off: start + table.readUInt32LE(i + 6), len: l });
+    }
+  } else {
+    for (;;) {
+      end -= len;
+      if (end < start) break;
+      records.set(id >> 8, { off: end, len });
+      end -= 6;
+      if (end < start) break;
+      const h = await read(end, 6);
+      id = h.readUInt16LE(0); len = h.readUInt32LE(2);
+    }
+  }
+  return records;
+}
+/**
+ * Jejak GPS di trailer (record 7), 53 byte per catatan: detik unix, 4 byte kosong, milidetik, status, lintang, U/S, bujur, T/B, laju m/s, arah, tinggi.
+ * Hanya terisi bila kamera menerima lokasi (GPS Action Remote atau ponsel); rekaman X5 biasa tidak punya record ini.
+ */
+export function readGps(raw: Buffer): Fix[] {
+  const out: Fix[] = [];
+  for (let o = 0; o + 53 <= raw.length; o += 53) {
+    const ns = String.fromCharCode(raw[o + 19]!), ew = String.fromCharCode(raw[o + 28]!), lat = raw.readDoubleLE(o + 11), lon = raw.readDoubleLE(o + 20), ele = raw.readDoubleLE(o + 45), t = raw.readUInt32LE(o) + raw.readUInt16LE(o + 8) / 1000;
+    if (raw[o + 10] !== 0x41 || !'NS'.includes(ns) || !'EWO'.includes(ew) || !(Math.abs(lat) <= 90 && Math.abs(lon) <= 180) || (!lat && !lon)) continue;
+    out.push({ lat: ns === 'S' ? -Math.abs(lat) : lat, lon: ew === 'E' ? lon : -Math.abs(lon), ele: Number.isFinite(ele) && Math.abs(ele) < 20000 ? ele : null, t: t > 1e9 ? t : null });
+  }
+  return out;
+}
+export async function insvGps(path: string): Promise<Fix[]> {
+  const f = await open(path, 'r');
+  try {
+    const { size } = await f.stat();
+    if (size < 78) return [];
+    const read: Read = async (pos, len) => { const b = Buffer.alloc(len), { bytesRead } = await f.read(b, 0, len, pos); if (bytesRead !== len) throw new Error('trailer .insv terpotong'); return b; };
+    const tail = await read(size - 78, 78), start = size - tail.readUInt32LE(38);
+    if (tail.toString('latin1', 46) !== MAGIC || start < 0) return [];
+    const gps = (await recordsOf(read, tail, start, size)).get(7);
+    return gps ? readGps(await read(gps.off, gps.len)) : [];
+  } finally { await f.close(); }
+}
+
 export async function readInsv(path: string): Promise<InsvInfo | null> {
   const f = await open(path, 'r');
   try {
@@ -92,28 +144,7 @@ export async function readInsv(path: string): Promise<InsvInfo | null> {
     const start = size - trailerLen;
     if (start < 0) return null;
 
-    // Kumpulkan record: format baru punya tabel indeks (record id 0); format lama ditelusuri mundur.
-    const records = new Map<number, { off: number; len: number }>();
-    let end = size - 78;
-    let id = tail.readUInt16LE(0), len = tail.readUInt32LE(2);
-    if (id === 0) {
-      const table = await read(end - len, len);
-      for (let i = 0; i + 10 <= len; i += 10) {
-        const l = table.readUInt32LE(i + 2);
-        if (l) records.set(table[i]!, { off: start + table.readUInt32LE(i + 6), len: l });
-      }
-    } else {
-      for (;;) {
-        end -= len;
-        if (end < start) break;
-        records.set(id >> 8, { off: end, len });
-        end -= 6;
-        if (end < start) break;
-        const h = await read(end, 6);
-        id = h.readUInt16LE(0); len = h.readUInt32LE(2);
-      }
-    }
-
+    const records = await recordsOf(read, tail, start, size);
     const metaRec = records.get(1);
     if (!metaRec) return null;
     const pb = parseProtobuf(await read(metaRec.off, metaRec.len));

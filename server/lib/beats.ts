@@ -1,6 +1,6 @@
 /** Menemukan ketukan musik: kekuatan hentakan -> tempo -> urutan ketukan paling konsisten (pemrograman dinamis, Ellis 2007). */
 import { setImmediate as breathe } from 'node:timers/promises';
-import { fft } from './denoise.ts';
+import { fft } from '../../shared/denoise.ts';
 
 export const BEAT_RATE = 22050;
 const N = 2048, HOP = 256, FPS = BEAT_RATE / HOP, BANDS = 40;

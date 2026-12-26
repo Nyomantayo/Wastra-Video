@@ -1,7 +1,9 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
 import { loadUiFont } from './lib/fonts.ts';
+import { watchExports } from './features/export/state.ts';
 import { startSync } from './state/app.ts';
+import { Crash } from './ui/Crash.tsx';
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/ui.css';
@@ -9,8 +11,17 @@ import './styles/home.css';
 import './styles/editor.css';
 import './styles/timeline.css';
 import './styles/color.css';
+import './styles/titles.css';
 import './features/features.css';
+import './features/setup/setup.css';
+import './features/audio/audio.css';
+import './features/media/media.css';
+import './features/export/export.css';
+import './features/versions/versions.css';
+import './features/contoh/contoh.css';
+import './styles/narrow.css';
 
 loadUiFont();
+watchExports();
 startSync();
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(<Crash><App /></Crash>);

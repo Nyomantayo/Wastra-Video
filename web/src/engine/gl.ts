@@ -80,9 +80,12 @@ export class Target {
   height = 0;
   private gl: WebGL2RenderingContext;
   private fbo: WebGLFramebuffer;
+  /** 10 bit per warna untuk gambar perantara, dengan memori yang sama; hanya untuk gambar tanpa bagian tembus pandang */
+  private deep: boolean;
 
-  constructor(gl: WebGL2RenderingContext) {
+  constructor(gl: WebGL2RenderingContext, deep = false) {
     this.gl = gl;
+    this.deep = deep;
     this.tex = createTexture(gl);
     this.fbo = gl.createFramebuffer();
   }
@@ -90,7 +93,8 @@ export class Target {
     const { gl } = this;
     if (width !== this.width || height !== this.height) {
       gl.bindTexture(gl.TEXTURE_2D, this.tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      if (this.deep) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB10_A2, width, height, 0, gl.RGBA, gl.UNSIGNED_INT_2_10_10_10_REV, null);
+      else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.tex, 0);
       this.width = width;

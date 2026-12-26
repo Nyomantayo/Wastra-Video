@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.webp" alt="Wastra Video, a 360 and flat video editor that runs on your own PC" width="100%">
+  <img src="docs/images/banner.webp" alt="Wastra Video, a video editor for flat and 360 footage that runs on your own PC" width="100%">
 </p>
 
 <p align="center">
@@ -18,7 +18,9 @@
   <a href="#terms-of-use">Terms</a>
 </p>
 
-Open `.insv` files straight from an Insta360 camera, then cut, add titles, music, and voice-over. Export a 360° video for YouTube, or reframe it into a flat video for YouTube, Reels, and TikTok. Everything is processed on your own PC, with no account and no uploads.
+A free video editor for YouTube, Reels, and TikTok that also understands 360° footage. Cut on a multi-track timeline, grade colors, add animated titles, captions, music, and voice-over, then export in the format you need. Open `.insv` files straight from an Insta360 camera and turn them into a 360° video or reframe them into a flat one.
+
+Everything is processed on your own PC, with no account, no watermark, and no uploads.
 
 > **Language:** the interface and the [illustrated user guide](docs/Panduan-Wastra-Video.pdf) are currently in Indonesian.
 
@@ -27,6 +29,38 @@ Open `.insv` files straight from an Insta360 camera, then cut, add titles, music
 </p>
 
 ## What you can make
+
+### Titles that are ready to use
+
+Pick from 74 animated titles, lower thirds, stickers, and end screens, or start from one of eight sample projects such as a village promotion, a travel vlog, or a recipe. Eight motifs come from Indonesian textiles, including *kawung*, *parang*, and *songket*. Every word, color, and font can be changed.
+
+<p align="center">
+  <img src="docs/images/titles.webp" alt="Six titles on forest footage: a bold opener, stacked color blocks, a sunset, a bar chart, a band with a cloud motif from Cirebon, and an invitation with a songket pattern" width="100%">
+</p>
+
+### Thumbnails without another app
+
+The app suggests the sharpest moments of your video. Add a title, cut a person or object out so it stands in front of the text, and check how it looks on a phone before saving.
+
+<p align="center">
+  <img src="docs/images/thumbnail.webp" alt="The thumbnail window with a large title and a preview at phone size" width="100%">
+</p>
+
+### One look across every clip
+
+Pick a ready-made look, or build your own with color wheels, curves, masks, and LUT files. Match one clip to another, or grade a group of clips at once.
+
+<p align="center">
+  <img src="docs/images/colors.webp" alt="Six looks: Original, Tropical, Cinematic, Old film, Teal and Orange, Dusk" width="100%">
+</p>
+
+### Cut video by deleting words
+
+Speech is transcribed word by word. Delete a word and the video is cut with it. Pauses and filler words such as "um" or the Indonesian "anu" can be removed in one go.
+
+<p align="center">
+  <img src="docs/images/edit-by-text.webp" alt="A transcript with pauses, a filler word, and a phrase marked for removal" width="100%">
+</p>
 
 ### A channel logo that stays put
 
@@ -42,22 +76,6 @@ Record once and choose the camera angle later. Set a direction at a few points i
 
 <p align="center">
   <img src="docs/images/reframe.webp" alt="One recording seen from above, then toward a car, then toward a gate" width="100%">
-</p>
-
-### Cut video by deleting words
-
-Speech is transcribed word by word. Delete a word and the video is cut with it. Pauses and filler words such as "um" or the Indonesian "anu" can be removed in one go.
-
-<p align="center">
-  <img src="docs/images/edit-by-text.webp" alt="A transcript with pauses, a filler word, and a phrase marked for removal" width="100%">
-</p>
-
-### One look across every clip
-
-Pick a ready-made look, or build your own with color wheels, curves, and LUT files.
-
-<p align="center">
-  <img src="docs/images/colors.webp" alt="Six looks: Original, Tropical, Cinematic, Old film, Teal and Orange, Dusk" width="100%">
 </p>
 
 ## Getting started
@@ -81,15 +99,18 @@ Keep the black console window open while you edit. It runs the app.
 
 ### Optional features
 
-The editor works without these. Install the ones you need from a terminal in the app folder. Each command only has to be run once:
+The editor works without these. Open **Komputer & fitur** ("Computer and features") on the home page and press **Pasang** next to the ones you need. The same page checks your FFmpeg and graphics card. Everything is installed inside the app folder.
 
-| For | Command | Download |
+| For | Download | Command instead of the button |
 |---|---|---|
-| Automatic captions and cutting by text | `npm run setup-whisper` | 635 MB |
-| AI voice-over from a script | `npm run setup-tts` | about 200 MB |
-| Object tracking, face blurring, and auto edit | `npm run setup-vision` | about 200 MB |
-
-The last two also need 64-bit [Python](https://www.python.org/downloads/) 3.10 or newer.
+| Automatic captions and cutting by text | 650 MB | `npm run setup-whisper` |
+| AI voice-over in Indonesian and English, 10 voices | 430 MB | `npm run setup-voices` |
+| Background removal without a green screen | 270 MB | `npm run setup-matte` |
+| Caption translation between Indonesian and English | 1.4 GB | `npm run setup-translate` |
+| Object tracking and face blurring | 190 MB | `npm run setup-vision` |
+| Smoother slow motion | 12 MB | `npm run setup-slowmo` |
+| Exporting without a usable graphics card | 120 MB | `npm run setup-opencl` |
+| FFmpeg, if you skipped step 1 | 110 MB | `npm run setup-ffmpeg` |
 
 ## System requirements
 
@@ -112,10 +133,10 @@ Only the **test machine** has actually been tested. The other two columns are es
 
 RAM figures do not include Windows or the editor window.
 
-- **Without an NVIDIA card**, the processor encodes the final video, so exports take longer. AMD and Intel graphics have not been tested.
-- **Without OpenCL**, videos cannot be exported. Updating the graphics driver usually fixes this.
+- **Without an NVIDIA card**, the app tries the AMD or Intel encoder and falls back to the processor. AMD and Intel graphics have not been tested.
+- **Without OpenCL**, update the graphics driver first. If that does not help, install the optional processor version. The result is the same, but exports take much longer.
 - **Disk space fills up quickly.** One minute of 8K footage from an X5 is about 1.2 GB, and the 8K export is roughly the same size. The app always keeps 5 GB free. If your system drive is small, click the free-space figure at the top right of the home page to move everything to another drive.
-- **With every optional feature installed**, the app itself takes about 1.5 GB.
+- **With every optional feature installed**, the app itself takes about 5 GB.
 
 ### Supported files
 
@@ -123,28 +144,57 @@ RAM figures do not include Windows or the editor window.
 |---|---|
 | 360° video | `.insv` |
 | Video | `.mp4` `.mov` `.mkv` `.webm` `.avi` `.m4v` |
-| Images | `.jpg` `.png` `.webp` `.bmp` |
+| Images | `.jpg` `.png` `.webp` `.bmp`, and animated `.gif` `.webp` `.apng` |
 | Audio | `.mp3` `.wav` `.m4a` `.aac` `.ogg` `.opus` `.flac` |
+| Color, captions, and routes | `.cube`, `.srt`, `.gpx`, `.kml` |
+| Projects from other editors | `.fcpxml`, `.edl` |
 
 `.insv` support has been tested with the Insta360 X5 at 8K 30 fps. Other Insta360 cameras have not been tested.
 
 ## Features
 
+**Editing**
+
 | | |
 |---|---|
-| **360° camera** | Automatic horizon leveling and shake removal from the camera's own sensors (rotation, rolling shutter, walking sway), keyframes, ready-made moves, tiny planet |
+| **Timeline** | Seven tracks, multi-select, ripple edits, J and L cuts, markers, copy and paste of settings, and a choice between Premiere-style and simple shortcuts |
 | **Edit by text** | Cut pauses, filler words, or whole sentences by deleting their text |
-| **Smart tools** | Object tracking, face blurring, color correction, and auto edit |
-| **Text** | 52 font families, animated titles, text pinned to a spot in 360°, automatic captions in 5 styles, SRT files |
-| **Audio** | Voice recording, AI voice-over, music that dips under speech, 22 sound effects, noise reduction, YouTube-standard loudness |
-| **Color** | Ready-made looks, single-color adjustment, color wheels, curves, `.cube` LUTs, scopes |
-| **Effects and transitions** | Six effects and 16 transitions, with no visible seam in 360° exports |
-| **Motion** | Move, scale, and rotate text, images, and picture-in-picture clips |
-| **Green screen** | Remove a green or blue background from overlaid clips |
-| **Nadir patch** | Hide your hand, selfie stick, or tripod with your logo |
-| **YouTube** | Thumbnail, title, description, chapters, and a checklist before exporting |
-| **Storage** | Keep projects, media, and exports on any drive, and move them later from inside the app |
+| **Titles and shapes** | 74 templates, 46 shapes, 52 font families, letter-by-letter animation, keyframes, blend modes, animated GIF and WebP pictures |
+| **Captions** | Made automatically from speech, 11 styles with word highlighting, translation, SRT in and out |
+| **Transitions** | 32 types, without a visible seam in 360° exports |
+| **Speed** | Speed curves, reverse, freeze frames, and smooth slow motion |
+| **Stabilizer** | Smooths or locks flat footage, corrects lens curvature and perspective |
+| **Backgrounds** | Green screen, or remove the background without one; put text behind a person |
+
+**Color and sound**
+
+| | |
+|---|---|
+| **Color** | Ready-made looks, color wheels, curves, single-color adjustment, masks that follow a subject, clip matching, `.cube` LUTs, scopes, and 10-bit export |
+| **Camera log** | S-Log3, C-Log3, V-Log, Apple Log, D-Log, and an approximation for Insta360 I-Log |
+| **Audio** | Waveforms, volume points, equalizer, compressor, noise reduction, pitch, music that dips under speech, sync with an external recorder, and YouTube-standard loudness |
+| **Voice** | Record in the app, or have a script read by an AI voice |
+
+**360° footage**
+
+| | |
+|---|---|
+| **Camera** | Automatic horizon leveling and shake removal from the camera's own sensors, keyframes, ready-made moves, tiny planet |
+| **Pinned items** | Text and logos that stay at one spot in the scene, and a nadir patch to hide the tripod |
+| **Virtual tours** | Link 360° photos with arrows and information points, then put the result on any website or open it without internet |
+| **Google Street View** | 360° photos and videos with the position data that Google Maps needs |
 | **Quick convert** | `.insv` to 360° MP4, 360° ProRes, or flat MP4 for other apps |
+
+**From recording to upload**
+
+| | |
+|---|---|
+| **Recorder** | Screen, window, webcam, and microphone, with a teleprompter and automatic zoom on clicks |
+| **Travel tools** | Animated route maps, speed, and height from a GPX track, and QR codes for links, places, and Wi-Fi |
+| **Export** | H.264, H.265, AV1, ProRes, GIF, WebP, audio, or stills; to a chosen file size; one file per chapter; and a queue that can be paused |
+| **YouTube** | Thumbnail, title, description, chapters, and a checklist before exporting; turn a video into Shorts |
+| **Safety net** | Automatic versions, undo, finding moved files, and packing a project with its footage into one file |
+| **Storage** | Keep projects, media, and exports on any drive, and move them later from inside the app |
 | **AI agents** | Claude and other agents can edit the same project through [MCP](docs/AI-AGENT.md) |
 
 ## The name and the logo
@@ -160,7 +210,7 @@ RAM figures do not include Windows or the editor window.
 
 ## Privacy and security
 
-- Footage, speech recognition, AI voices, and object tracking are processed on your PC. The internet is only used during installation.
+- Footage, speech recognition, translation, AI voices, background removal, and object tracking are processed on your PC. The internet is used to install features and, at most once a day, to ask GitHub whether there is a newer version. That request contains no information about you or your videos, and you can turn it off under **Komputer & fitur**.
 - Original footage is never changed or deleted. Deleted projects move to the `trash` folder in your storage location, which is `workspace/` by default.
 - If you ask an **AI agent** to edit, it looks at some frames of your video. Those frames are sent to the AI service you use.
 - The editor can only be opened from the PC it runs on. It has no password, so do not expose it to a network or the internet.
@@ -169,13 +219,13 @@ RAM figures do not include Windows or the editor window.
 
 **Code.** Released under the [MIT License](LICENSE). You may use, change, and share it, including commercially, as long as you include the license text. The software is provided as is, without warranty. Keep a backup of important footage.
 
-**The Indonesian AI voice is for non-commercial use only.** It is licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). For ads or monetized videos, record your own voice.
+**AI voices.** The ten standard voices may be used in monetized videos, but you must tell viewers that the voice is made by AI, and the [license](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE) rules out some uses, such as imitating a real person without permission. The optional Piper voice for Indonesian is for **non-commercial use only** ([CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)).
 
 **People in your videos.** Ask for permission before publishing footage that shows other people. Automatic face blurring can miss faces that are small, far away, or turned sideways, so always check the result.
 
-**Music, fonts, and LUTs you add** keep their own licenses. The built-in fonts and sound effects can be used in any video, including monetized ones.
+**Music, fonts, and LUTs you add** keep their own licenses. The built-in fonts, titles, stickers, and sound effects can be used in any video, including monetized ones.
 
-**Trademarks.** Insta360, YouTube, TikTok, Instagram, CapCut, DaVinci Resolve, and Claude belong to their respective owners. Wastra Video is an independent project. It is not made, sponsored, or endorsed by any of them.
+**Trademarks.** Insta360, YouTube, TikTok, Instagram, Google Maps, Premiere, CapCut, DaVinci Resolve, and Claude belong to their respective owners. Wastra Video is an independent project. It is not made, sponsored, or endorsed by any of them.
 
 See [docs/THIRD-PARTY-LICENSES.md](docs/THIRD-PARTY-LICENSES.md) for every component and its license.
 

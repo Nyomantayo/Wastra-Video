@@ -2,6 +2,7 @@ import { ArrowUpToLine, LocateFixed, MapPin } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { wrapDeg } from '../../../shared/math.ts';
 import type { Overlay, Project } from '../../../shared/project.ts';
+import { SHAPE_LABELS } from '../../../shared/shapes.ts';
 import { clipsAt, frontAt, fronts, layoutClips, projectDuration, toSourceTime } from '../../../shared/timeline.ts';
 import { player } from '../engine/player.ts';
 import { clock } from '../lib/format.ts';
@@ -13,7 +14,7 @@ import { Dialog } from '../ui/Dialog.tsx';
 import { Button, Spinner } from '../ui/kit.tsx';
 import { describe, FRONT, Sphere, turn, zoom, type Look } from './sphere.ts';
 
-const label = (o: Overlay) => (o.type === 'text' ? `“${o.text.length > 18 ? `${o.text.slice(0, 17)}…` : o.text}”` : getMedia(o.mediaId)?.name ?? (o.type === 'image' ? 'Gambar' : 'Video kecil'));
+const label = (o: Overlay) => (o.type === 'text' ? `“${o.text.length > 18 ? `${o.text.slice(0, 17)}…` : o.text}”` : o.type === 'shape' ? SHAPE_LABELS[o.shape] : getMedia(o.mediaId)?.name ?? (o.type === 'image' ? 'Gambar' : 'Video kecil'));
 
 const at = (p: Project, t: number) => p.overlays.filter((o) => t >= o.start && t < o.start + o.duration);
 /** Mulai dari posisi putar; bila logo atau teksnya baru masuk (masih tembus pandang), langsung ke saat sudah terlihat penuh. */

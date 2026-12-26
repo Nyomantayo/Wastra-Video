@@ -24,6 +24,35 @@ Rekaman lama dihitung ulang otomatis saat editor dinyalakan. Bila file aslinya t
 ## Ekspor
 Timeline dipotong menjadi badan klip dan transisi. Klip panjang dibagi lagi per 20 detik. Tiap potongan dirender terpisah, di-cache menurut isinya, lalu disambung tanpa encode ulang. RAM tetap datar berapa pun panjang videonya, dan mengganti satu teks hanya merender ulang potongan yang terkena.
 
+## Rekaman
+1. Browser memberi gambar dan suara mentah. `web/src/features/rekam/worker.ts` menyandikannya dengan WebCodecs (kartu grafis lebih dulu) dan menulis satu berkas Matroska per trek. Semuanya berjalan di worker, karena halaman yang tertutup jendela lain diperlambat browser.
+2. Tiap trek dipasang menurut saat terekamnya, bukan saat sampainya. Gambar memakai jam sejak komputer menyala dan suara memakai jam halaman; `clock.ts` menyamakannya, menjaga laju frame tetap, dan membayar selisih jam mikrofon satu sampel demi satu sampel.
+3. Kira-kira tiap detik satu gugus dikirim dan langsung ditulis ke `recordings/<id>/` di tempat penyimpanan. Tiap gugus lengkap sendiri, jadi rekaman yang terputus tetap terbaca sampai gugus terakhir. Server yang dimulai ulang di tengah jalan cukup melanjutkan dari letak byte terakhir.
+4. Setelah selesai, gambarnya disalin ke MP4 tanpa disandikan ulang dan suaranya menjadi AAC. Potongan mentah baru dibuang setelah hasilnya terbukti lengkap. Mikrofon menjadi suara video utamanya supaya teks otomatis dan potong jeda langsung bisa dipakai; suara komputer menjadi berkas sendiri.
+
+**Pencatatan klik mouse untuk zoom otomatis** mati sejak awal dan hanya menyala bila pemakai menyalakannya. Browser tidak bisa membaca klik di jendela lain, jadi `server/lib/cursor.ts` menjalankan skrip PowerShell kecil selama merekam. Yang dibaca hanya letak kursor, tombol kiri mouse, dan bingkai jendela yang direkam; keyboard tidak pernah dibaca. Skripnya dikirim apa adanya lewat stdin, tanpa disandikan dan tanpa melonggarkan aturan PowerShell. Catatannya dipakai sekali untuk mencari letak klik lalu dihapus, dan tidak keluar dari komputer. Bila antivirus memblokirnya, rekaman tetap jalan dan zoom bisa dipasang dengan tangan.
+
+Terukur dengan tab uji serta kamera dan mikrofon palsu Chrome: selisih layar dan kamera -6 sampai 4 ms (median), layar dan mikrofon sekitar -11 ms, tanpa frame hilang pada 1440p60 dan 4K60 (RTX 5060 Ti).
+
+## Komputer tanpa NVIDIA
+- **Encoder**: `server/lib/gpu.ts` mencoba NVENC, AMF, lalu QSV dengan ukuran dan pilihan yang persis akan dipakai. Yang gagal dilewati, dan x264/x265 di prosesor selalu menjadi cadangan terakhir.
+- **Kartu ganda**: perangkat OpenCL disebut nomornya, karena FFmpeg menolak komputer yang punya lebih dari satu. Kartu grafis terpisah didahulukan.
+- **Tanpa OpenCL**: kernel yang sama dijalankan prosesor lewat Intel CPU Runtime (fitur pilihan `opencl-cpu`, juga jalan di prosesor AMD). Di Ryzen 5 7500F, 10 detik Full HD butuh 56 detik; RTX 5060 Ti butuh 4 detik. Pengolahan berkelompok (vectorizer) runtime itu dimatikan karena versi 2026.3 salah menghitung area warna.
+
+## Paket siap pakai
+`npm run build` lalu `npm run package` membuat `dist/Wastra-Video-<versi>-windows-x64.zip`; `scripts/installer/wastra-video.iss` membungkus isi yang sama menjadi pemasang.
+
+```
+Wastra Video/
+  Wastra Video.bat      membuka aplikasi
+  app/<versi>/          kode, tampilan, paket npm, dan Node.js; diganti utuh saat memperbarui
+  tools/                FFmpeg, Python, dan model yang diunduh dari dalam aplikasi; tidak ikut diganti
+```
+
+Proyek ada di `Videos/Wastra Video` dan pengaturan di `%LOCALAPPDATA%\Wastra Video`, jadi menghapus atau mengganti folder aplikasi tidak menyentuh keduanya. FFmpeg tidak ikut di paket karena lisensinya GPL; versinya dikunci di `server/lib/ffmpeg-check.ts` beserta sidik jarinya. FFmpeg 8 dan 9 yang sudah ada di komputer tetap bisa dipakai.
+
+`scripts/check-package.ts` mencoba paket itu dari folder kosong tanpa Node.js dan FFmpeg di PATH. Saat pemilik repo mengirim tag `v*`, `.github/workflows/release.yml` menjalankan semua tes, membuat paket dan pemasang, mencobanya, lalu menyiapkan rilis **draf**.
+
 ## Fakta terukur (Insta360 X5, mode 8K30)
 - Sumbu y gambar kalibrasi terbalik terhadap gambar tersimpan; roll dihitung dari 90 derajat; panjang fokus dikali (5376/5312)^2.
 - Sumbu IMU ke badan kamera: x = imuZ, y = imuX, z = imuY. Diuji terhadap 48 kemungkinan pada dua klip.

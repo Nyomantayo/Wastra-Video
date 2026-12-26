@@ -1,10 +1,17 @@
-import { ArrowLeft, ArrowRight, Copy, PictureInPicture2, Scissors, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Copy, PictureInPicture2, Replace, Scissors, Trash2 } from 'lucide-react';
 import { DEFAULT_CAMERA, maxFov, type CameraState } from '../../../shared/camera.ts';
 import { clipBox, flatView } from '../../../shared/layers.ts';
 import { Fx, TRANSITIONS, VIEW_PRESETS, type Clip, type Media, type ViewPreset } from '../../../shared/project.ts';
 import { layoutClips } from '../../../shared/timeline.ts';
 import { player } from '../engine/player.ts';
+import { isEmptySlot } from '../../../shared/slot.ts';
+import { SlotInspector } from '../features/contoh/Slots.tsx';
+import { openMediaDialog } from '../features/media/state.ts';
+import { ClipSound } from '../features/audio/ClipSound.tsx';
+import { MatteSection } from '../features/matte/MatteSection.tsx';
+import { OpticsSection, SteadySection } from '../features/motion/SteadySection.tsx';
 import { addVideoOverlay, duplicateSelection, removeSelection, splitAtPlayhead, useCurrentClip } from '../lib/actions.ts';
+import { keyText } from '../lib/keymap.ts';
 import { cameraMode, keyNear, setCameraOps } from '../lib/camera-edit.ts';
 import { clock } from '../lib/format.ts';
 import { useMedia } from '../state/app.ts';
@@ -12,6 +19,7 @@ import { commit, setDraft, useEditor, type Selection } from '../state/editor.ts'
 import { useUi } from '../state/ui.ts';
 import { viewAt } from '../preview/look.ts';
 import { IconButton, Section, Segmented, Slider, TextField } from '../ui/kit.tsx';
+import { MaskSection } from '../features/color/MaskSection.tsx';
 import { CensorSection } from './CensorSection.tsx';
 import { changeClip } from './change.ts';
 import { ApplyAll, ColorSection } from './ColorSection.tsx';
@@ -22,22 +30,29 @@ import { SpeedSection } from './SpeedSection.tsx';
 export function ClipInspector({ clip, focus }: { clip: Clip; focus: NonNullable<Selection>['kind'] }) {
   const media = useMedia(clip.mediaId), project = useEditor((s) => s.project!), placed = layoutClips(project.clips).find((p) => p.clip.id === clip.id), set = changeClip(clip.id);
   if (!placed) return null;
+  if (isEmptySlot(clip)) return <><SlotInspector clip={clip} index={placed.index} />{placed.index > 0 && <TransitionSection clip={clip} closed={focus !== 'transition'} />}</>;
   const image = media?.kind === 'image';
   return (
     <>
       <div className="inspector-head">
         <b className="grow ellipsis">{clip.name || `Scene ${placed.index + 1}`}</b>
         {media?.is360 && !image && <IconButton icon={PictureInPicture2} tip="Tampilkan sudut lain sebagai video kecil" onClick={() => addVideoOverlay(media)} />}
-        <IconButton icon={Scissors} tip="Potong di playhead" keys="S" onClick={splitAtPlayhead} />
-        <IconButton icon={Copy} tip="Duplikat" keys="Ctrl D" onClick={duplicateSelection} />
-        <IconButton icon={Trash2} tip="Hapus" keys="Delete" onClick={removeSelection} />
+        <IconButton icon={Replace} tip="Ganti rekaman. Panjang, judul, dan warnanya tetap." onClick={() => openMediaDialog({ kind: 'replace', id: clip.mediaId, clipId: clip.id })} />
+        <IconButton icon={Scissors} tip="Potong di playhead" keys={keyText('split')} onClick={splitAtPlayhead} />
+        <IconButton icon={Copy} tip="Duplikat" keys={keyText('duplicate')} onClick={duplicateSelection} />
+        <IconButton icon={Trash2} tip="Hapus" keys={keyText('remove')} onClick={removeSelection} />
       </div>
       {focus === 'transition' && placed.index > 0 && <TransitionSection clip={clip} />}
       {media?.is360 ? <CameraSections clip={clip} hasMotion={media.hasMotion} /> : media && <ZoomSections clip={clip} media={media} />}
       {image
         ? <Section title="Durasi" aside={clock(placed.duration)}><Slider label="Tampil selama" value={clip.out - clip.in} min={0.5} max={30} step={0.1} digits={1} unit=" dtk" onChange={(v, final) => set({ out: clip.in + v, speed: 1, speedCurve: [] }, final)} /></Section>
         : <SpeedSection p={placed} media={media} />}
-      <ColorSection clip={clip} />
+      {!image && <ClipSound p={placed} media={media} />}
+      {media && !media.is360 && !image && <SteadySection clip={clip} media={media} />}
+      {media && !media.is360 && <OpticsSection clip={clip} />}
+      {media && !media.is360 && !image && <MatteSection clip={clip} media={media} />}
+      <ColorSection clip={clip} media={media} />
+      <MaskSection p={placed} />
       <ColorPlusSection clip={clip} />
       <FxSection clip={clip} />
       <CensorSection p={placed} is360={!!media?.is360} />
@@ -149,6 +164,7 @@ function FrameSection({ clip, is360 }: { clip: Clip; is360: boolean }) {
       {!is360 && <Segmented label="Cara mengisi layar" value={clip.fit} onChange={(fit) => set({ fit })} options={[{ value: 'cover', label: 'Penuhi layar', tip: 'Tepi yang lebih akan terpotong' }, { value: 'contain', label: 'Tampil utuh', tip: 'Sisanya diisi latar' }]} />}
       <Slider label="Ukuran" value={clip.scale} min={0.1} max={1} mul={100} unit="%" onChange={(scale, f) => set({ scale }, f)} />
       <Slider label="Sudut membulat" value={clip.radius} min={0} max={0.5} step={0.005} mul={200} unit="%" onChange={(radius, f) => set({ radius }, f)} />
+      {small && <Slider label="Bayangan" value={clip.shadow} min={0} max={1} step={0.05} origin={0} mul={100} unit="%" onChange={(shadow, f) => set({ shadow }, f)} />}
       <Slider label="Geser mendatar" value={clip.x} min={-0.5} max={0.5} step={0.005} mul={100} unit="%" origin={0} onChange={(x, f) => set({ x }, f)} />
       <Slider label="Geser tegak" value={clip.y} min={-0.5} max={0.5} step={0.005} mul={100} unit="%" origin={0} onChange={(y, f) => set({ y }, f)} />
       <p className="hint">Ruang di sekeliling bingkai diisi latar. Atur di panel Latar.</p>
@@ -157,7 +173,16 @@ function FrameSection({ clip, is360 }: { clip: Clip; is360: boolean }) {
 }
 
 // ---------- transisi ----------
-const TRANSITION_LABELS: Record<(typeof TRANSITIONS)[number], string> = { none: 'Potong', dissolve: 'Larut', fadeblack: 'Lewat hitam', fadewhite: 'Lewat putih', wipeleft: 'Sapu kiri', wiperight: 'Sapu kanan', slideleft: 'Geser kiri', slideright: 'Geser kanan', circleopen: 'Lingkaran', zoomin: 'Zoom', blur: 'Buram', whipleft: 'Sentak kiri', whipright: 'Sentak kanan', spin: 'Putar', zoomblur: 'Zoom kilat', glitch: 'Glitch', lightleak: 'Cahaya' };
+export const TRANSITION_LABELS: Record<(typeof TRANSITIONS)[number], string> = { none: 'Potong', dissolve: 'Larut', fadeblack: 'Lewat hitam', fadewhite: 'Lewat putih', wipeleft: 'Sapu kiri', wiperight: 'Sapu kanan', slideleft: 'Geser kiri', slideright: 'Geser kanan', circleopen: 'Lingkaran', zoomin: 'Zoom', blur: 'Buram', whipleft: 'Sentak kiri', whipright: 'Sentak kanan', spin: 'Putar', zoomblur: 'Zoom kilat', glitch: 'Glitch', lightleak: 'Cahaya',
+  pushleft: 'Dorong kiri', pushright: 'Dorong kanan', pushup: 'Dorong ke atas', pushdown: 'Dorong ke bawah', swirl: 'Pusaran', flash: 'Kilat', page: 'Balik halaman', blocks: 'Kotak-kotak', diagonal: 'Garis miring', ink: 'Tinta', ripple: 'Riak air', burn: 'Terbakar', blinds: 'Kerai', pixelate: 'Mozaik', weave: 'Tenun', star: 'Bintang' };
+/** Kelompok supaya puluhan transisi mudah dicari; yang paling sering dipakai di atas. */
+const TRANSITION_GROUPS: [string, (typeof TRANSITIONS)[number][]][] = [
+  ['Dasar', ['none', 'dissolve', 'fadeblack', 'fadewhite', 'blur', 'flash']],
+  ['Bergeser', ['pushleft', 'pushright', 'pushup', 'pushdown', 'slideleft', 'slideright', 'wipeleft', 'wiperight', 'page']],
+  ['Kamera cepat', ['whipleft', 'whipright', 'zoomin', 'zoomblur', 'spin', 'swirl', 'glitch']],
+  ['Bentuk', ['circleopen', 'star', 'diagonal', 'blinds', 'blocks', 'pixelate', 'weave']],
+  ['Cahaya dan alam', ['lightleak', 'burn', 'ink', 'ripple']],
+];
 function TransitionSection({ clip, closed }: { clip: Clip; closed?: boolean }) {
   const set = changeClip(clip.id), t = clip.transition;
   const play = () => {
@@ -170,9 +195,12 @@ function TransitionSection({ clip, closed }: { clip: Clip; closed?: boolean }) {
   };
   return (
     <Section title="Transisi masuk" aside={TRANSITION_LABELS[t.type]} open={!closed}>
-      <div className="chip-grid">
-        {TRANSITIONS.map((type) => <button key={type} type="button" aria-pressed={t.type === type} onClick={() => { set({ transition: { type } }); if (type !== 'none') play(); }}>{type === 'wipeleft' || type === 'slideleft' || type === 'whipleft' ? <ArrowLeft size={12} /> : type === 'wiperight' || type === 'slideright' || type === 'whipright' ? <ArrowRight size={12} /> : null}{TRANSITION_LABELS[type].replace(/ (kiri|kanan)$/, '')}</button>)}
-      </div>
+      {TRANSITION_GROUPS.map(([name, types]) => (
+        <div key={name} className="stack" style={{ gap: 5 }}>
+          <span className="label">{name}</span>
+          <div className="chip-grid">{types.map((type) => <button key={type} type="button" aria-pressed={t.type === type} onClick={() => { set({ transition: { type } }); if (type !== 'none') play(); }}>{type.endsWith('left') ? <ArrowLeft size={12} /> : type.endsWith('right') ? <ArrowRight size={12} /> : null}{TRANSITION_LABELS[type].replace(/ (kiri|kanan)$/, '')}</button>)}</div>
+        </div>
+      ))}
       {t.type !== 'none' && <Slider label="Lama" value={t.duration} min={0.1} max={3} step={0.05} digits={2} unit=" dtk" onChange={(duration, f) => set({ transition: { duration } }, f)} />}
       <p className="hint">Perpindahan dari klip sebelumnya ke klip ini.</p>
     </Section>

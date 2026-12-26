@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, ChevronLeft, Download, HardDrive, Keyboard, Redo2, Undo2 } from 'lucide-react';
+import { Bot, ChevronDown, ChevronLeft, Download, HardDrive, History, Keyboard, ListOrdered, Redo2, Undo2 } from 'lucide-react';
 import { useState } from 'react';
 import { FeatureBar } from '../features/index.tsx';
 import { go } from '../lib/route.ts';
@@ -11,7 +11,8 @@ import { Button, IconButton, Spinner } from '../ui/kit.tsx';
 export function EditorBar() {
   const name = useEditor((s) => s.project!.name);
   const canUndo = useEditor((s) => s.canUndo), canRedo = useEditor((s) => s.canRedo), empty = useEditor((s) => !s.project!.clips.length);
-  const job = useApp((s) => s.jobs.find((j) => (j.type === 'export' || j.type === 'convert') && (j.status === 'running' || j.status === 'queued')));
+  const jobs = useApp((s) => s.jobs), busy = jobs.filter((j) => (j.type === 'export' || j.type === 'convert') && (j.status === 'running' || j.status === 'queued')), job = busy.find((j) => j.status === 'running'), waiting = busy.length - 1;
+  const id = useEditor((s) => s.project!.id), mine = busy.some((j) => j.projectId === id);
   return (
     <header className="editor-bar">
       <IconButton icon={ChevronLeft} tip="Kembali ke beranda" size={18} onClick={go.home} />
@@ -19,15 +20,16 @@ export function EditorBar() {
       <span className="sep" />
       <IconButton icon={Undo2} tip="Urungkan" keys="Ctrl Z" disabled={!canUndo} onClick={undo} />
       <IconButton icon={Redo2} tip="Ulangi" keys="Ctrl Shift Z" disabled={!canRedo} onClick={redo} />
+      <IconButton icon={History} tip="Versi proyek: riwayat otomatis dan versi yang kamu simpan" onClick={() => setUi({ dialog: 'versions' })} />
       <span className="grow" />
       <IconButton icon={Keyboard} tip="Pintasan keyboard" keys="?" onClick={() => setUi({ dialog: 'shortcuts' })} />
       <IconButton icon={HardDrive} tip="Penyimpanan" onClick={() => setUi({ dialog: 'storage' })} />
       <Button tone="ghost" icon={Bot} onClick={() => setUi({ dialog: 'agent' })}>AI agent</Button>
       <GoalPicker />
       <FeatureBar />
-      {job
-        ? <button type="button" className="btn job-chip" onClick={() => setUi({ dialog: 'export' })}><Spinner /><span className="num">{job.type === 'export' ? 'Mengekspor' : 'Mengonversi'} {Math.round(job.progress * 100)}%</span><i style={{ width: `${job.progress * 100}%` }} /></button>
-        : <Button tone="primary" icon={Download} disabled={empty} onClick={() => setUi({ dialog: 'export' })}>Ekspor</Button>}
+      {job && <button type="button" className="btn job-chip" onClick={() => setUi({ dialog: mine && !waiting ? 'export' : 'queue' })}><Spinner /><span className="num">{job.type === 'export' ? 'Mengekspor' : 'Mengonversi'} {Math.round(job.progress * 100)}%{waiting > 0 && `, ${waiting} menunggu`}</span><i style={{ width: `${job.progress * 100}%` }} /></button>}
+      {!job && busy.length > 0 && <Button tone="ghost" icon={ListOrdered} onClick={() => setUi({ dialog: 'queue' })}>Antrean dijeda ({busy.length})</Button>}
+      <Button tone="primary" icon={Download} disabled={empty} onClick={() => setUi({ dialog: 'export' })}>Ekspor</Button>
     </header>
   );
 }

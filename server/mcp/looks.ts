@@ -1,7 +1,9 @@
 /** Bentuk masukan AI agent untuk warna lanjutan, efek, zoom media biasa, dan gerak teks/gambar, beserta terjemahannya ke data proyek. */
 import { z } from 'zod';
 import { FLAT_MOVES, cameraMove, overlayMove } from '../../shared/moves.ts';
-import { ColorPlus, EASES, LOOKS, type CameraKeyframe, type Clip, type Hue, type Overlay, type OverlayKey } from '../../shared/project.ts';
+import { blendLook, plainLayer } from '../../shared/color.ts';
+import { pickFrom } from '../../shared/mask.ts';
+import { ColorPlus, EASES, Grade, LOOKS, MASK_SHAPES, MaskGrade, type CameraKeyframe, type Clip, type ColorPick, type Hue, type LookLayer, type Mask, type Overlay, type OverlayKey } from '../../shared/project.ts';
 import { overlayPose, type Pose } from '../../shared/timeline.ts';
 import { ToolError } from './scenario.ts';
 
@@ -33,14 +35,58 @@ export function colorPatch(filter: string | undefined, own: ColorSpec | undefine
 const ENGLISH = Object.fromEntries(Object.entries(HUE).map(([en, id]) => [id, en]));
 const NONE = JSON.stringify(ColorPlus.parse({}).wheels.mids);
 /** Ringkasan warna lanjutan dan efek untuk daftar scene. */
-export function lookText(c: Pick<Clip, 'color' | 'fx'>): string {
-  const { lut, curves, wheels, hues } = c.color;
+export function lookText(c: Pick<Clip, 'color' | 'fx'> & Partial<Pick<Clip, 'masks' | 'group'>>): string {
+  const { lut, curves, wheels, hues, white } = c.color;
   return [
+    white && 'white balance corrected', c.masks?.length && `colour areas ${c.masks.map(areaText).join('; ')}`, c.group && `colour group ${c.group}`,
     lut && `LUT "${lut.name}" ${lut.amount}`, ...Object.entries(curves).map(([k, v]) => v.length > 0 && `curve ${k} ${JSON.stringify(v)}`),
     ...Object.entries(wheels).map(([k, v]) => JSON.stringify(v) !== NONE && `${k} wheel hue ${v.hue} amount ${v.amount}${v.level ? ` level ${v.level}` : ''}`),
     ...Object.entries(hues).map(([k, v]) => v && (v.hue || v.saturation || v.light) && `${ENGLISH[k]} ${JSON.stringify(v)}`), ...Object.entries(c.fx).map(([k, v]) => v > 0 && `${k} ${v}`),
   ].filter(Boolean).join(', ');
 }
+
+// --- Warna sebagian dan warna seluruh video ----------------------------------------------------------------------------
+
+const degrees = z.number().min(0.5).max(360), plain = <T extends z.ZodRawShape>(shape: T) => Object.fromEntries(Object.entries(shape).map(([k, v]) => [k, (v as unknown as z.ZodDefault<z.ZodNumber>).unwrap().meta({ description: undefined })])) as unknown as { [K in keyof T]: z.ZodNumber };
+/** Field area warna; sengaja memakai nama dan satuan yang sama dengan censor. */
+export const areaInput = {
+  shape: z.enum(MASK_SHAPES).optional().describe('ellipse, box, line = everything ABOVE a line (sky), all = the whole picture, use it together with only_color'),
+  yaw: z.number().min(-3600).max(3600).optional().describe('centre (normal video: percent from the centre, + = right)'), pitch: z.number().min(-90).max(90).optional().describe('centre, + = up; for line = where the line is, e.g. the horizon'),
+  width: degrees.optional().describe('degrees (normal video: percent of the picture width)'), height: degrees.optional().describe('same unit; for line = how gradual the change is'), turn: z.number().min(-180).max(180).optional().describe('tilt in degrees'),
+  soft: unit.optional().describe('soft edge: 0 = hard, 1 = fades from the middle; default 0.5'), invert: z.boolean().optional().describe('change everything OUTSIDE the area'),
+  only_color: z.string().regex(/^#[0-9a-f]{6}$/i).nullable().optional().describe('limit to one colour inside the area: a hex colour read from the frame, e.g. "#6fa8dc" for blue sky, or skin; null = all colours'),
+  color_range: z.number().min(1).max(180).optional().describe('how many degrees of hue around only_color, default 20'),
+  grade: z.strictObject(plain(MaskGrade.shape)).partial().optional().describe('what changes there: exposure 0.2-3, contrast, saturation (1 = unchanged); temperature, tint, highlights, shadows -1..1'),
+  hue: z.number().min(-180).max(180).optional().describe('turn the colours, degrees, e.g. make a red shirt blue'), amount: unit.optional().describe('strength'), name: z.string().max(100).optional(),
+};
+type AreaIn = z.infer<z.ZodObject<typeof areaInput>>;
+/** Masukan AI agent menjadi perubahan pada satu area. */
+export function areaPatch(a: AreaIn, old?: Mask): Partial<Omit<Mask, 'id'>> {
+  const { yaw, pitch, only_color, color_range, grade, ...rest } = a, first = old?.keys[0], out: Partial<Omit<Mask, 'id'>> = Object.fromEntries(Object.entries(rest).filter(([k, v]) => k in areaInput && v !== undefined));
+  if (grade) out.grade = MaskGrade.parse({ ...old?.grade, ...grade });
+  if (yaw !== undefined || pitch !== undefined) {
+    const dy = (yaw ?? first?.yaw ?? 0) - (first?.yaw ?? 0), dp = (pitch ?? first?.pitch ?? 0) - (first?.pitch ?? 0);
+    out.keys = (old?.keys ?? [{ t: 0, yaw: 0, pitch: 0 }]).map((k) => ({ t: k.t, yaw: k.yaw + dy, pitch: Math.min(90, Math.max(-90, k.pitch + dp)) }));
+  }
+  let pick: ColorPick | null | undefined = only_color === null || only_color === undefined ? only_color : pickFrom([1, 3, 5].map((i) => parseInt(only_color.slice(i, i + 2), 16) / 255) as [number, number, number]);
+  if (color_range !== undefined) { const now = pick === undefined ? old?.pick : pick; if (!now) throw new ToolError('color_range needs only_color.'); pick = { ...now, range: color_range }; }
+  if (pick !== undefined) out.pick = pick;
+  return out;
+}
+export const areaText = (m: Mask) => `${m.id}${m.name ? ` "${m.name}"` : ''} ${m.shape}${m.on ? '' : ' OFF'}${m.keys.length > 1 ? ' following' : ''}`;
+
+export const LayerSpec = z.strictObject({
+  filter: z.enum(Object.keys(LOOKS) as [string, ...string[]]).optional().describe('ready-made look, the same names as the filter of update_scene; asli = remove the look'),
+  strength: unit.optional().describe('0-1, default 1; 0.4-0.7 usually looks best'),
+  grade: z.strictObject(plain(Grade.shape)).partial().optional(), color: ColorSpec.optional(), small_videos: z.boolean().optional().describe('also colour the small videos (default true)'),
+}).describe('one look for the WHOLE video, applied after the colour of each scene, so scene corrections stay. First make the scenes match (match_colors), then set this');
+export function layerPatch(a: z.infer<typeof LayerSpec>): Partial<LookLayer> & { small?: boolean } {
+  const look = a.filter === undefined ? null : LOOKS[a.filter]!, grade = look ? Grade.parse({ ...look.grade, ...a.grade }) : a.grade;
+  return { ...(grade ? { grade: grade as Grade } : {}), ...(look ? { name: a.filter === 'asli' ? '' : look.label } : {}), ...(colorPatch(a.filter, a.color) as { color?: ColorPlus }), ...(a.strength === undefined ? {} : { amount: a.strength }), ...(a.small_videos === undefined ? {} : { small: a.small_videos }) };
+}
+export const layerText = (l: LookLayer & { small?: boolean }) => (plainLayer(l) ? '' : `${l.name || 'custom'} at ${Math.round(l.amount * 100)}%${l.small === false ? ', not on small videos' : ''}`);
+/** Warna hasil penyamaan dengan kekuatan tertentu. */
+export const diluted = (m: { grade: Grade; color: ColorPlus }, k: number) => { const b = blendLook(m.grade, m.color, k); return { grade: b.grade, color: { ...b.color, lut: m.color.lut } }; };
 
 // --- Zoom video dan foto biasa ---------------------------------------------------------------------------------------
 

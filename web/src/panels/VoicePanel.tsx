@@ -1,8 +1,9 @@
-import { AudioLines, Mic, RotateCcw, Square, TypeOutline, Upload } from 'lucide-react';
+import { AudioLines, Mic, Pause, Play, RotateCcw, Square, TypeOutline, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Media } from '../../../shared/project.ts';
 import { player } from '../engine/player.ts';
 import { extensionOf, micError, Recorder } from '../engine/recorder.ts';
+import { NeedsExtra } from '../features/setup/ExtraCard.tsx';
 import { addAudio } from '../lib/actions.ts';
 import { api, type Voices } from '../lib/api.ts';
 import { clock } from '../lib/format.ts';
@@ -11,7 +12,7 @@ import { commit, select, useEditor } from '../state/editor.ts';
 import { setUi, toast, toastError, useUi } from '../state/ui.ts';
 import { ACCEPT_AUDIO, pickFiles, uploadAll, uploadFile, useUploads } from '../state/uploads.ts';
 import { Button, Progress, Segmented, Slider, Spinner, Switch } from '../ui/kit.tsx';
-import { AudioRow, stopListening } from './AudioRow.tsx';
+import { AudioRow, listen, stopListening, useListen } from './AudioRow.tsx';
 import { Ducking } from './Ducking.tsx';
 import { isVoice, VOICE_NAME } from './MusicPanel.tsx';
 
@@ -164,14 +165,21 @@ function RecordVoice() {
 // ---------- ketik naskah ----------
 let voicesCache: Voices | null = null;
 const WORDS_PER_SECOND = 2.3;
-/** Lisensi suara dijelaskan dengan kalimat biasa; teks aslinya tetap disertakan. */
-const licenseNote = (license?: string) => !license ? '' : /\bNC\b|non-?\s?(commercial|komersial)/i.test(license) ? `Suara ini hanya untuk video non-komersial (${license.split(',')[0]}).` : `Lisensi suara: ${license}.`;
+/** Boleh tidaknya untuk video berbayar ditulis di daftar pilihannya, supaya terlihat sebelum suaranya dipakai. */
+const PAID: { paid: boolean | null; title: string; note: string }[] = [
+  { paid: true, title: 'Boleh untuk video berbayar', note: 'Boleh untuk video yang menghasilkan uang.' },
+  { paid: false, title: 'Hanya untuk video non-komersial', note: 'Hanya untuk video yang tidak menghasilkan uang. Jangan dipakai di iklan atau video bermonetisasi.' },
+  { paid: null, title: 'Lisensi belum diketahui', note: 'Cek dulu lisensi suara ini di tempat kamu mengunduhnya.' },
+];
+const LANGS: Record<string, string> = { id: 'Indonesia', en: 'Inggris' };
+const speaks = (lang: string) => lang.split(',').map((l) => LANGS[l.trim().slice(0, 2)] ?? l.trim()).join(' dan ');
 
 function TypeVoice() {
   const script = useUi((s) => s.script), [voices, setVoices] = useState(voicesCache), [voice, setVoice] = useState(() => localStorage.getItem('editor360.voice') ?? ''), [speed, setSpeed] = useState(1), [busy, setBusy] = useState(false);
   const load = () => void api.voices().then((v) => { voicesCache = v; setVoices(v); }).catch(toastError);
   useEffect(() => { if (!voicesCache?.ready) load(); }, []);
-  const license = licenseNote((voices?.voices.find((v) => v.id === voice) ?? voices?.voices[0])?.license);
+  const now = voices?.voices.find((v) => v.id === voice) ?? voices?.voices[0], playing = useListen((s) => !!now && s.id === now.id), [loading, setLoading] = useState(false);
+  const sample = async () => { if (!now) return; setLoading(true); await listen(now.id, api.voiceSample(now.id)); setLoading(false); };
   const words = script.trim() ? script.trim().split(/\s+/).length : 0;
   const make = async () => {
     setBusy(true);
@@ -189,13 +197,18 @@ function TypeVoice() {
       }
     } catch (e) { toastError(e); } finally { setBusy(false); }
   };
-  if (voices && !voices.ready) return <div className="stack"><p className="problem">{voices.hint || 'Suara otomatis belum terpasang di komputer ini.'}</p><Button block onClick={load}>Cek lagi</Button></div>;
+  if (voices && !voices.ready) return <NeedsExtra id="voices" onReady={load} />;
   return (
     <div className="stack">
       <textarea className="field" rows={6} aria-label="Naskah" placeholder="Tulis kalimat yang mau dibacakan, misalnya: Pagi ini kita jalan-jalan ke kampung." value={script} onChange={(e) => setUi({ script: e.target.value })} />
       <span className="hint num">{words ? `${words} kata, kira-kira ${clock(words / WORDS_PER_SECOND / speed, 0)}` : 'Satu paragraf pendek per scene biasanya paling enak didengar.'}</span>
-      {voices && <select className="field" aria-label="Suara" value={voice || voices.voices[0]?.id} onChange={(e) => { setVoice(e.target.value); localStorage.setItem('editor360.voice', e.target.value); }}>{voices.voices.map((v) => <option key={v.id} value={v.id}>{v.label} ({v.lang})</option>)}</select>}
-      {license && <p className="hint">{license}</p>}
+      {voices && now && <div className="row">
+        <select className="field grow" aria-label="Suara" value={now.id} onChange={(e) => { stopListening(); setVoice(e.target.value); localStorage.setItem('editor360.voice', e.target.value); }}>
+          {PAID.map((g) => { const list = voices.voices.filter((v) => (v.paid ?? null) === g.paid); return list.length > 0 && <optgroup key={g.title} label={g.title}>{list.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</optgroup>; })}
+        </select>
+        <Button icon={playing ? Pause : Play} busy={loading} onClick={() => void sample()}>{playing && !loading ? 'Berhenti' : 'Contoh'}</Button>
+      </div>}
+      {now && <p className="hint">Bahasa {speaks(now.lang)}. {PAID.find((g) => g.paid === (now.paid ?? null))!.note}{now.id.startsWith('supertonic-') ? ' Beri tahu penonton bahwa suaranya buatan AI, misalnya di deskripsi; menu YouTube menuliskannya otomatis.' : ''}</p>}
       <Slider label="Kecepatan bicara" value={speed} min={0.5} max={2} step={0.05} digits={2} unit="×" origin={1} onChange={setSpeed} />
       <Button tone="primary" size="big" block icon={AudioLines} busy={busy} disabled={!words || !voices} onClick={() => void make()}>{busy ? 'Membuat suara' : 'Buat suara'}</Button>
     </div>

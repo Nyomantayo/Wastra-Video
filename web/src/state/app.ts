@@ -13,8 +13,10 @@ interface AppState {
   health: Health | null;
   storage: StorageStatus | null;
   online: boolean;
+  /** perubahan yang masih tertahan di halaman ini karena server tidak menjawab */
+  unsaved: number;
 }
-export const useApp = create<AppState>(() => ({ media: [], mediaLoaded: false, jobs: [], projects: null, library: null, health: null, storage: null, online: true }));
+export const useApp = create<AppState>(() => ({ media: [], mediaLoaded: false, jobs: [], projects: null, library: null, health: null, storage: null, online: true, unsaved: 0 }));
 const set = useApp.setState;
 
 export const getMedia = (id: string | null | undefined) => useApp.getState().media.find((m) => m.id === id);
@@ -51,12 +53,23 @@ export async function refresh() {
   });
 }
 
-export function startSync() {
+/** Siaran server untuk fitur tambahan; daftarkan sebelum startSync(). */
+export const listeners = new Map<string, (data: never) => void>();
+/** Server yang menyala ulang tidak ingat pekerjaan sebelumnya. Tanpa ini batang kemajuannya berhenti selamanya. */
+function closeLostJobs(before: readonly Job[]): void {
+  const now = useApp.getState().jobs, lost = before.filter((j) => (j.status === 'running' || j.status === 'queued') && !now.some((x) => x.id === j.id));
+  if (!lost.length) return;
+  set({ jobs: [...now, ...lost.map((j) => ({ ...j, status: 'error' as const, message: 'Gagal', error: j.type === 'export' ? 'Aplikasi sempat berhenti. Klik ekspor lagi: bagian yang sudah jadi dipakai ulang.' : 'Aplikasi sempat berhenti. Jalankan lagi.' }))] });
+}
+
+export function startSync(dropped = false) {
   const source = new EventSource('/api/events');
   const on = <T>(name: string, fn: (data: T) => void) => source.addEventListener(name, (e) => fn(JSON.parse((e as MessageEvent<string>).data)));
   on<Media>('media', putMedia);
   on<{ id: string }>('media-removed', ({ id }) => set((s) => ({ media: s.media.filter((m) => m.id !== id) })));
   on<Job>('job', putJob);
+  for (const [name, fn] of listeners) on(name, fn);
+  on<string[]>('jobs-removed', (ids) => set((s) => ({ jobs: s.jobs.filter((j) => !ids.includes(j.id)) })));
   on<ProjectSummary[]>('projects', (projects) => set({ projects }));
   on<ProjectEvent>('project', (e) => onProject?.(e));
   on<StorageBrief>('storage', (now) => {
@@ -69,15 +82,20 @@ export function startSync() {
     else if (now.error && before?.moving) toast(now.error, { tone: 'error' });
     void refresh().then(() => { if (changed) onReconnect?.(); });
   });
-  let dropped = false;
   source.onopen = () => {
     set({ online: true });
-    void refresh();
+    const before = useApp.getState().jobs;
+    void refresh().then(() => { if (before.length) closeLostJobs(before); });
     if (dropped) onReconnect?.();
     dropped = false;
   };
-  source.onerror = () => { dropped = true; set({ online: false }); };
-  void refresh();
+  source.onerror = () => {
+    dropped = true;
+    set({ online: false });
+    // Browser berhenti mencoba bila jawabannya bukan siaran, misalnya server yang belum selesai menyala.
+    if (source.readyState === EventSource.CLOSED) setTimeout(() => startSync(true), 2000);
+  };
+  if (!dropped) void refresh();
 }
 
 /** Menunggu media selesai diproses (kemajuan datang lewat SSE). */

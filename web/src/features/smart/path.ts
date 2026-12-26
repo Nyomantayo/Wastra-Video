@@ -1,8 +1,10 @@
 /** Mengubah hasil pelacakan (ratusan titik) menjadi sedikit keyframe yang gerakannya halus. */
 import { cameraAt, type CameraState } from '../../../../shared/camera.ts';
-import { clipBox } from '../../../../shared/layers.ts';
+import { calmPoint, clipBox, flatView } from '../../../../shared/layers.ts';
 import { clamp, DEG } from '../../../../shared/math.ts';
 import type { CameraKeyframe, Clip, Media } from '../../../../shared/project.ts';
+import { smoothPath, tautPath } from '../../../../shared/steady.ts';
+import { pointAt } from '../../../../shared/timeline.ts';
 
 export interface PathPoint { t: number; yaw: number; pitch: number }
 export type Feel = 'santai' | 'normal' | 'rapat';
@@ -73,14 +75,48 @@ export function followCamera(keys: readonly PathPoint[], view: CameraState, feel
   return out;
 }
 
+/** room = sejauh mana objek boleh keluar dari tengah sebelum bingkai ikut bergeser (bagian dari lebar bingkai), tau = lembutnya mulai dan berhenti (detik) */
+const OPERATOR: Record<Feel, { room: number; tau: number }> = { santai: { room: 0.17, tau: 0.9 }, normal: { room: 0.1, tau: 0.6 }, rapat: { room: 0.04, tau: 0.3 } };
+type FlatClip = Pick<Clip, 'scale' | 'fit'> & Partial<Pick<Clip, 'steady' | 'optics'>>;
+type FlatMedia = Pick<Media, 'id' | 'is360' | 'width' | 'height'>;
+
 /**
- * Video biasa yang bingkainya harus mengikuti objek: dibuat memenuhi layar, dan bila seluruh gambar sudah terlihat,
+ * Bingkai video biasa yang mengikuti objek seperti juru kamera: diam selama objek masih di bagian tengah, bergeser lembut bila perlu,
+ * dan sudah melambat sebelum sampai di tepi rekaman. Titik lacak dibaca pada gambar yang sudah dihaluskan goyangannya,
+ * karena di sanalah zoom dan geser bekerja; kalau tidak, bingkainya ikut bergoyang bersama rekaman aslinya.
+ */
+export function followFlat(keys: readonly PathPoint[], view: CameraState, feel: Feel, clip: FlatClip, m: FlatMedia, W: number, H: number, maxKeys = 300): CameraKeyframe[] {
+  if (!keys.length) return [];
+  const f = OPERATOR[feel], { crop } = clipBox(clip, m, W, H), edge = flatView({ ...view, yaw: 50, pitch: -50 }, crop, m), tall = m.height / m.width;
+  const calm = keys.map((k) => ({ t: k.t, ...calmPoint(clip, m, k.t, k) })), t0 = calm[0]!.t, span = calm.at(-1)!.t - t0, n = Math.max(2, Math.round(span / 0.1) + 1), step = span / (n - 1);
+  const axis = (k: 'yaw' | 'pitch', limit: number, seen: number): Float64Array => {
+    const want = Float64Array.from({ length: n }, (_, i) => clamp(pointAt(calm, t0 + i * step)[k], -limit, limit)), r = new Float64Array(n).fill(f.room * seen);
+    return span < 0.3 ? new Float64Array(n).fill(want[n >> 1]!) : smoothPath(tautPath(want, r), f.tau / step, want.map((v, i) => v - r[i]!), want.map((v, i) => v + r[i]!)).map((v) => clamp(v, -limit, limit));
+  };
+  const wide = edge.w * 100, high = (edge.h / tall) * 100, x = axis('yaw', edge.x * 100, wide), y = axis('pitch', (edge.y / tall) * 100, high);
+  const make = (i: number): CameraKeyframe => ({ t: r3(t0 + i * step), yaw: r2(x[i]!), pitch: r2(y[i]!), roll: view.roll, fov: view.fov, lens: view.lens, ease: 'smooth' });
+  const off = (c: Pick<CameraState, 'yaw' | 'pitch'>, i: number) => Math.hypot((c.yaw - x[i]!) / wide, (c.pitch - y[i]!) / high), still = make(n >> 1);
+  if (x.every((_, i) => off(still, i) < 0.012)) return [make(0)];
+  const chosen = [0, n - 1], build = () => chosen.sort((a, b) => a - b).map(make);
+  let out = build();
+  while (chosen.length < Math.min(maxKeys, n)) {
+    let worst = -1, error = 0.008;
+    for (let i = 0; i < n; i++) { const e = off(cameraAt(out, t0 + i * step), i); if (e > error && !chosen.some((j) => Math.abs(j - i) * step < 0.25)) { error = e; worst = i; } }
+    if (worst < 0) break;
+    chosen.push(worst);
+    out = build();
+  }
+  return out;
+}
+
+/**
+ * Cara kamera mengikuti objek pada rekaman ini. Video biasa dibuat memenuhi layar, dan bila seluruh gambar sudah terlihat,
  * diperbesar sedikit supaya ada ruang untuk bergeser.
  */
-export function roomToFollow(clip: Pick<Clip, 'scale' | 'fit'>, m: Pick<Media, 'is360' | 'width' | 'height'>, W: number, H: number): { patch: { fit?: 'cover' }; view: (v: CameraState) => CameraState } {
-  if (m.is360) return { patch: {}, view: (v) => v };
+export function roomToFollow(clip: FlatClip, m: FlatMedia, W: number, H: number): { patch: { fit?: 'cover' }; view: (v: CameraState) => CameraState; camera: (keys: readonly PathPoint[], view: CameraState, feel?: Feel) => CameraKeyframe[] } {
+  if (m.is360) return { patch: {}, view: (v) => v, camera: followCamera };
   const { crop } = clipBox({ ...clip, fit: 'cover' }, m, W, H), tight = Math.min(...crop) > 0.9;
-  return { patch: clip.fit === 'contain' ? { fit: 'cover' } : {}, view: (v) => ({ ...v, fov: tight ? Math.min(v.fov, 72) : Math.min(v.fov, 100) }) };
+  return { patch: clip.fit === 'contain' ? { fit: 'cover' } : {}, view: (v) => ({ ...v, fov: tight ? Math.min(v.fov, 72) : Math.min(v.fov, 100) }), camera: (keys, view, feel = 'normal') => followFlat(keys, view, feel, { ...clip, fit: 'cover' }, m, W, H) };
 }
 
 /** Jarak terjauh (derajat) antara kamera hasil dan jalur asli; untuk uji. */

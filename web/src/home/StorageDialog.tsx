@@ -37,7 +37,7 @@ function MovingNow({ storage }: { storage: StorageStatus }) {
 
 function Overview({ storage, onMove }: { storage: StorageStatus; onMove: () => void }) {
   const health = useApp((s) => s.health), [files, setFiles] = useState<ExportFile[] | null>(null), [busy, setBusy] = useState(false);
-  const rendering = useApp((s) => s.jobs.some((j) => j.status === 'running' || j.status === 'queued'));
+  const rendering = useApp((s) => s.jobs.some((j) => j.type !== 'install' && (j.status === 'running' || j.status === 'queued')));
   useEffect(() => { void api.exports().then(setFiles).catch(() => setFiles([])); }, [storage.path]);
   const clear = async () => {
     setBusy(true);

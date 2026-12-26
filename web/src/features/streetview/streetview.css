@@ -1,0 +1,5 @@
+.sv-pano { position: relative; aspect-ratio: 2.6; border-radius: var(--r); background-color: var(--stage); background-repeat: repeat-x; background-size: 100% auto; background-position-y: 50%; cursor: ew-resize; touch-action: none; user-select: none; overflow: hidden; }
+.sv-pano::after { content: ''; position: absolute; inset: 0 auto 0 50%; width: 2px; margin-left: -1px; background: var(--accent); box-shadow: 0 0 0 1px rgb(0 0 0 / 45%); }
+.sv-pano > span { position: absolute; left: 50%; bottom: 10px; z-index: 1; padding: 3px 10px; border-radius: var(--r-s); background: rgb(12 14 15 / 82%); color: #fff; font-size: 12px; transform: translateX(-50%); white-space: nowrap; }
+.sv-two { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; align-items: start; }
+@media (max-width: 760px) { .sv-two { grid-template-columns: 1fr; } }

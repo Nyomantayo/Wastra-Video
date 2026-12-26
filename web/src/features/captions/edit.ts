@@ -40,7 +40,7 @@ export function mergeOps(a: CaptionItem, b: CaptionItem): OpInput[] {
   const exact = (c: CaptionItem) => c.wordStarts?.length === captionWords(c.text).length;
   return [
     { op: 'caption.remove', id: b.id },
-    { op: 'caption.update', id: a.id, patch: { end: Math.max(a.end, b.end), text: `${a.text} ${b.text}`.slice(0, 500), wordStarts: exact(a) && exact(b) ? [...a.wordStarts!, ...b.wordStarts!] : [] } },
+    { op: 'caption.update', id: a.id, patch: { end: Math.max(a.end, b.end), text: `${a.text} ${b.text}`.slice(0, 500), wordStarts: exact(a) && exact(b) ? [...a.wordStarts!, ...b.wordStarts!] : [], ...(a.translation && b.translation && { translation: `${a.translation} ${b.translation}`.slice(0, 500) }) } },
   ];
 }
 

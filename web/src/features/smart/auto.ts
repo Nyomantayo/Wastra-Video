@@ -62,8 +62,8 @@ export async function fixColors(scope: Scope) {
     for (const [i, c] of list.entries()) {
       x.say(list.length > 1 ? `Menilai warna klip ${i + 1} dari ${list.length}` : 'Menilai warna', list.length > 1 ? i / list.length : null);
       const t = cur?.clip.id === c.id ? cur.source : (c.in + c.out) / 2, v = cameraAt(c.camera, t);
-      const { grade } = await v2.autoGrade(c.mediaId, { t, yaw: v.yaw, pitch: v.pitch, fov: v.fov });
-      ops.push({ op: 'clip.update', id: c.id, patch: { grade } });
+      const { grade, color } = await v2.autoGrade(c.mediaId, { t, yaw: v.yaw, pitch: v.pitch, fov: v.fov });
+      ops.push({ op: 'clip.update', id: c.id, patch: { grade, color } });
     }
     x.guard();
     const ready = ops.filter((o) => alive((o as { id: string }).id));

@@ -88,6 +88,8 @@ test('warna otomatis: gelap diangkat, terang diturunkan, yang sudah pas nyaris t
 });
 test('warna otomatis: gambar kebiruan dihangatkan, kemerahan didinginkan, dan selalu secukupnya', () => {
   const blue = autoGrade(measure(image(20, 200, [-14, 0, 22]))), warm = autoGrade(measure(image(20, 200, [22, 0, -14])));
-  assert.ok(blue.temperature > 0.03 && warm.temperature < -0.03, `${blue.temperature} ${warm.temperature}`);
-  assert.ok(Math.abs(blue.temperature) <= 0.5 && Math.abs(blue.tint) <= 0.1 && Math.abs(warm.tint) <= 0.1);
+  // Pembetulannya kini berupa pengali per warna (color.white), bukan geseran suhu.
+  assert.ok(blue.white && blue.white[0] > 1.02 && blue.white[2] < 0.98 && warm.white && warm.white[0] < 0.98 && warm.white[2] > 1.02, `${blue.white} ${warm.white}`);
+  for (const v of [...blue.white, ...warm.white]) assert.ok(v > 0.7 && v < 1.4, `${v}`);
+  assert.equal(autoGrade(measure(image(20, 200))).white, null);
 });

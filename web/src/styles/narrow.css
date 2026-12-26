@@ -1,0 +1,42 @@
+/* Jendela sempit: setengah layar laptop, tablet, atau ponsel. Dimuat paling akhir. */
+.scrim { grid-template-columns: minmax(0, 1fr); }
+/* Tinggi timeline yang disimpan di monitor besar tidak boleh menghabiskan layar laptop. */
+.timeline { height: min(var(--timeline), max(160px, 100vh - 330px)); }
+/* Yang jarang dipakai mengalah lebih dulu; waktu, bisukan, dan layar penuh tetap ada. */
+@container (max-width: 480px) {
+  .transport { gap: 4px; padding: 0 6px; }
+  .transport-end .icon-btn:nth-last-child(n + 2):not(.time + .icon-btn) { display: none; }
+  .keys > :not(.key-btn) { display: none; }
+}
+
+@media (max-width: 1000px) {
+  .editor-bar { overflow-x: auto; scrollbar-width: none; }
+  .editor-bar > * { flex: none; }
+  .editor-bar > .grow { flex: 1 0 0; }
+  .editor-bar .btn:not(.primary, .job-chip) { font-size: 0; gap: 3px; }
+  .editor-bar > .btn.primary { position: sticky; right: 0; }
+  .name-field { max-width: 150px; }
+  .canvas-picker { margin-right: 0; }
+  .canvas-picker .menu { position: fixed; top: 44px; right: 8px; }
+
+  .workspace { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .workspace > .splitter { display: none; }
+  .center { grid-row: 1; height: min(56.25vw + 46px, 42vh); }
+  .rail { grid-row: 2; flex-direction: row; overflow-x: auto; scrollbar-width: none; padding: 4px 6px; border: 0; border-bottom: 1px solid var(--line); }
+  .rail button { flex: 1 0 62px; }
+  /* Panel alat dan panel pengaturan bergantian di tempat yang sama, mengikuti ada tidaknya yang dipilih. */
+  .left, .right { grid-row: 3; grid-column: 1; }
+  .workspace[data-side='left'] > .right, .workspace[data-side='right'] > .left { display: none; }
+  .timeline { height: min(var(--timeline), 32vh); }
+  .tl-tools { overflow-x: auto; scrollbar-width: none; }
+  .tl-tools > * { flex: none; }
+}
+@media (max-width: 620px) {
+  .home-bar .btn { font-size: 0; gap: 0; }
+  .home-bar .brand { white-space: nowrap; }
+  .dialog > footer { flex-wrap: wrap; }
+  .dialog .seg button { min-width: 0; }
+  .steps button:not(.on) { font-size: 0; gap: 0; }
+  .steps li:has(.on) { flex: 0 0 auto; }
+  .dialog .thumb-picks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

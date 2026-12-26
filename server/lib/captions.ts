@@ -1,11 +1,12 @@
 /** Teks otomatis: memberi waktu pada tiap kata, memotong menjadi teks yang enak dibaca, dan membaca/menulis SRT. */
 import type { CaptionItem, Captions, Project } from '../../shared/project.ts';
+import type { Lang } from '../../shared/language.ts';
 import { UserError } from './errors.ts';
 import { normalizeEnglish, normalizeIndonesian, splitSegments } from './tts-text.ts';
 
 /** by = asal ucapan; satu tampilan teks tidak pernah mencampur dua asal. */
 export interface Word { text: string; start: number; end: number; by?: string }
-export type Lang = 'id' | 'en';
+export { guessLanguage, type Lang } from '../../shared/language.ts';
 
 // ---------- waktu tiap kata ----------
 /** Lamanya sebuah kata diucapkan, kira-kira sebanding jumlah suku katanya ("25" dibaca "dua puluh lima"). */
@@ -104,12 +105,6 @@ export function buildCaptions(words: readonly Word[], maxChars: number, total = 
     return { start: r(start), end: r(Math.max(end, start + 0.1)), text, wordStarts: part.map((w) => r(w.start)) };
   });
 }
-/** Tebak bahasa dari kata-kata umum. */
-export function guessLanguage(text: string): Lang {
-  const count = (re: RegExp) => (text.match(re) ?? []).length;
-  return count(/\b(the|and|is|are|you|this|that|with|for|of|we|it|to|was)\b/gi) > count(/\b(yang|dan|di|ini|itu|kita|aku|saya|ke|dari|untuk|dengan|nih|ya|ada)\b/gi) ? 'en' : 'id';
-}
-
 // ---------- SRT ----------
 const stampSrt = (t: number) => { const ms = Math.round(t * 1000), p = (v: number, w = 2) => String(Math.floor(v)).padStart(w, '0'); return `${p(ms / 3600000)}:${p((ms / 60000) % 60)}:${p((ms / 1000) % 60)},${p(ms % 1000, 3)}`; };
 /** Dua baris seimbang bila lebih dari 42 huruf. */
@@ -120,7 +115,17 @@ function twoLines(text: string): string {
   for (let i = 1; i < w.length; i++) { const d = Math.abs(w.slice(0, i).join(' ').length - w.slice(i).join(' ').length) + (CLINGY.test(w[i - 1]!) ? 6 : 0); if (d < off) { off = d; best = i; } }
   return w.length > 1 ? `${w.slice(0, best).join(' ')}\n${w.slice(best).join(' ')}` : text;
 }
-export const toSrt = (items: readonly Pick<CaptionItem, 'start' | 'end' | 'text'>[]) => items.map((c, i) => `${i + 1}\n${stampSrt(c.start)} --> ${stampSrt(c.end)}\n${twoLines(c.text.replace(/\s+/g, ' ').trim())}\n`).join('\n');
+type Cue = Pick<CaptionItem, 'start' | 'end' | 'text'>;
+/** Tiap baris di `text` (asli dan terjemahannya) dibagi sendiri-sendiri. */
+const cueText = (text: string) => text.split('\n').map((l) => twoLines(l.replace(/\s+/g, ' ').trim())).filter(Boolean).join('\n');
+export const toSrt = (items: readonly Cue[]) => items.map((c, i) => `${i + 1}\n${stampSrt(c.start)} --> ${stampSrt(c.end)}\n${cueText(c.text)}\n`).join('\n');
+/** WebVTT, untuk pemutar di situs web. Tanda < dan & punya arti sendiri di format ini. */
+export const toVtt = (items: readonly Cue[]) => `WEBVTT\n\n${items.map((c) => `${stampSrt(c.start).replace(',', '.')} --> ${stampSrt(c.end).replace(',', '.')}\n${cueText(c.text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}\n`).join('\n')}`;
+/** Isi file subtitle: tulisan asli, terjemahannya, atau keduanya (asli di atas). Yang belum diterjemahkan memakai aslinya. */
+export const captionText = (items: readonly CaptionItem[], which: 'main' | 'second' | 'both'): Cue[] => items.map((c) => {
+  const text = c.text.replace(/\s+/g, ' ').trim(), tr = c.translation?.trim();
+  return { start: c.start, end: c.end, text: !tr || which === 'main' ? text : which === 'second' ? tr : `${text}\n${tr}` };
+});
 
 const TIME = String.raw`(?:(\d{1,2}):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})`;
 export function parseSrt(srt: string): { start: number; end: number; text: string }[] {
@@ -134,7 +139,7 @@ export function parseSrt(srt: string): { start: number; end: number; text: strin
     while (i + 1 < lines.length && lines[i + 1]!.trim() && !arrow.test(lines[i + 1]!)) text.push(lines[++i]!);
     // Tanpa baris kosong di antaranya, nomor urut berikutnya ikut terbaca; buang.
     if (i + 1 < lines.length && arrow.test(lines[i + 1]!) && /^\s*\d+\s*$/.test(text.at(-1) ?? '')) text.pop();
-    const clean = text.join(' ').replace(/<[^>]*>|\{\\[^}]*\}/g, '').replace(/\s+/g, ' ').trim().slice(0, 500), start = sec(m, 1), end = sec(m, 5);
+    const clean = text.join(' ').slice(0, 5000).replace(/<[^>]*>|\{\\[^}]*\}/g, '').replace(/&(amp|lt|gt|nbsp);/g, (_, k: 'amp' | 'lt' | 'gt' | 'nbsp') => ({ amp: '&', lt: '<', gt: '>', nbsp: ' ' })[k]).replace(/\s+/g, ' ').trim().slice(0, 500), start = sec(m, 1), end = sec(m, 5);
     if (clean && end - start >= 0.05) out.push({ start, end, text: clean });
   }
   if (!out.length) throw new UserError('Tidak ada teks yang bisa dibaca. Pastikan isinya file .srt atau .vtt, dengan baris waktu seperti 00:00:01,000 --> 00:00:03,500.');

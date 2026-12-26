@@ -1,6 +1,6 @@
 /**
  * Membuat elemen media berjalan mengikuti jam timeline.
- * Selisih kecil dikejar dengan mengubah kecepatan sedikit (tidak terdengar), selisih besar dengan seek.
+ * Selisih kecil dikejar dengan mengubah kecepatan sedikit, selisih besar dengan seek.
  */
 const correcting = new WeakSet<HTMLMediaElement>();
 
@@ -13,7 +13,7 @@ export function follow(el: HTMLMediaElement, want: number, speed: number, exact 
   }
   if (Math.abs(diff) > 0.045 * Math.max(1, speed)) correcting.add(el);
   else if (Math.abs(diff) < 0.012 * Math.max(1, speed)) correcting.delete(el);
-  // Dua tingkat saja: mengganti playbackRate terus-menerus membuat suara tersendat.
+  // Dua tingkat saja: mengganti playbackRate terus-menerus membuat gambar tersendat.
   const step = Math.abs(diff) > 0.12 * Math.max(1, speed) ? 0.08 : 0.04;
   const nudge = correcting.has(el) ? 1 - Math.sign(diff) * step : 1;
   const rate = Math.max(0.0625, Math.min(16, speed * nudge));

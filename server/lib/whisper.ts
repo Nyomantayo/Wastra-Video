@@ -1,13 +1,13 @@
 /** Mengenali ucapan dengan Whisper (whisper.cpp di dalam FFmpeg, memakai GPU lewat Vulkan). Semua berjalan di komputer ini. */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { UserError } from './errors.ts';
+import { installHint, UserError } from './errors.ts';
 import { ffmpeg } from './ffmpeg.ts';
-import { ROOT } from './paths.ts';
+import { TOOLS } from './paths.ts';
 import { speechProbability, speechSpans, type Span } from './vad.ts';
 
 const REPO = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/', VAD_REPO = 'https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/';
-/** Alamat relatif terhadap folder project: filter FFmpeg sulit menerima spasi dan titik dua pada nama berkas. */
+/** Alamat relatif terhadap folder TOOLS: filter FFmpeg sulit menerima spasi dan titik dua pada nama berkas. */
 const FOLDER = 'assets/models/whisper';
 export const WHISPER_FILES = [
   { name: 'ggml-large-v3-turbo-q5_0.bin', url: `${REPO}ggml-large-v3-turbo-q5_0.bin`, size: 574041195, sha256: '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2', license: 'MIT (OpenAI Whisper, dikonversi oleh whisper.cpp)' },
@@ -15,7 +15,7 @@ export const WHISPER_FILES = [
   // Model kecil khusus mencari waktu tiap kata (scripts/align_worker.py); teks otomatis tetap jalan tanpanya.
   { name: 'ggml-base-q5_1.bin', url: `${REPO}ggml-base-q5_1.bin`, size: 59707625, sha256: '422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898', license: 'MIT (OpenAI Whisper, dikonversi oleh whisper.cpp)' },
 ] as const;
-export const WHISPER_DIR = join(ROOT, FOLDER);
+export const WHISPER_DIR = join(TOOLS, FOLDER);
 const MODEL = `${FOLDER}/${WHISPER_FILES[0].name}`, VAD = join(WHISPER_DIR, WHISPER_FILES[1].name);
 export const whisperReady = () => WHISPER_FILES.slice(0, 2).every((f) => existsSync(join(WHISPER_DIR, f.name)));
 export const ALIGN_MODEL = join(WHISPER_DIR, WHISPER_FILES[2].name);
@@ -76,7 +76,7 @@ async function recognize(parts: readonly Float32Array[], language: Language, o: 
   };
   await ffmpeg({
     args: ['-f', 'f32le', '-ar', String(RATE), '-ac', '1', '-i', 'pipe:0', '-af', `asetnsamples=1600,whisper=model=${MODEL}:language=${language}:queue=${WINDOW}:destination=-:format=json`, '-f', 'null', process.platform === 'win32' ? 'NUL' : '/dev/null'],
-    cwd: ROOT, signal: o.signal, input: feed(),
+    cwd: TOOLS, signal: o.signal, input: feed(),
     onStdout: (c) => { const lines = (text + c.toString('utf8')).split('\n'); text = lines.pop()!; lines.forEach(read); },
   });
   read(text);
@@ -86,7 +86,7 @@ async function recognize(parts: readonly Float32Array[], language: Language, o: 
 export interface Transcript { said: Said[]; spans: Span[] }
 /** Kenali ucapan dalam beberapa rekaman. Waktu hasil dihitung dari awal tiap rekaman. */
 export async function transcribe(sources: readonly Float32Array[], language: Language, o: { signal?: AbortSignal; onProgress?: (p: number) => void } = {}): Promise<Transcript[]> {
-  if (!whisperReady()) throw new UserError('Pengenal ucapan belum terpasang. Jalankan sekali: npm run setup-whisper (mengunduh sekitar 635 MB).', 503);
+  if (!whisperReady()) throw new UserError(installHint('Pengenal ucapan'), 503, 'whisper');
   const out: Transcript[] = [], jobs: { src: number; from: number; pcm: Float32Array }[] = [];
   for (const [src, pcm] of sources.entries()) {
     const prob = await speechProbability(pcm, VAD, { signal: o.signal, onProgress: (p) => o.onProgress?.((0.3 * (src + p)) / sources.length) });

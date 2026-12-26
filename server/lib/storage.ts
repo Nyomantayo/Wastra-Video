@@ -10,8 +10,8 @@ import { pipeline } from 'node:stream/promises';
 import { UserError } from './errors.ts';
 import { publish } from './events.ts';
 import { rescanFonts } from './fonts.ts';
-import { listJobs } from './jobs.ts';
-import { DEFAULT_WORKSPACE, DISK_RESERVE, LOCKED, makeFolders, readSettings, ROOT, setWorkspace, WORKSPACE, workspaceReady, writeSettings, type OldCopy } from './paths.ts';
+import { listJobs, working } from './jobs.ts';
+import { APP_DIR, DEFAULT_WORKSPACE, DISK_RESERVE, LOCKED, makeFolders, readSettings, RENDER_HELPER, RENDER_LEFTOVER, setWorkspace, WORKSPACE, workspaceReady, writeSettings, type OldCopy } from './paths.ts';
 import { listMedia, loadStore, projectSummaries, writeMedia } from './store.ts';
 
 const FOLDER = 'Wastra Video', CACHE = 'render-cache';
@@ -82,7 +82,7 @@ export async function inspect(input: unknown): Promise<Target> {
   if (path === root) path = join(root, FOLDER);
   for (;;) {
     if (samePath(path, WORKSPACE) && workspaceReady()) return { path, state: 'same', freeBytes: room(path), needBytes: 0, projects: 0 };
-    if (within(path, WORKSPACE) || (within(path, ROOT) && !samePath(path, DEFAULT_WORKSPACE)) || samePath(path, ROOT)) throw new UserError('Folder itu bagian dari aplikasi. Pilih folder lain di luarnya.');
+    if (within(path, WORKSPACE) || (within(path, APP_DIR) && !samePath(path, DEFAULT_WORKSPACE)) || samePath(path, APP_DIR)) throw new UserError('Folder itu bagian dari aplikasi. Pilih folder lain di luarnya.');
     if (!existsSync(path)) break;
     if (!statSync(path).isDirectory()) throw new UserError(`${path} adalah file, bukan folder.`);
     const names = readdirSync(path).filter((n) => !/^(desktop\.ini|thumbs\.db|\$recycle\.bin|system volume information)$/i.test(n));
@@ -115,7 +115,7 @@ async function copyFile(from: string, to: string, mtime: number, signal: AbortSi
 
 function assertIdle(): void {
   if (moving) throw new UserError('Pemindahan sebelumnya masih berjalan.', 409);
-  if (listJobs().some((j) => j.status === 'running' || j.status === 'queued')) throw new UserError('Tunggu ekspor atau analisis selesai dulu.', 409);
+  if (working()) throw new UserError('Tunggu ekspor atau analisis selesai dulu.', 409);
   if (listMedia().some((m) => m.status === 'processing')) throw new UserError('Tunggu semua media selesai disiapkan dulu.', 409);
   if (writes) throw new UserError('Masih ada file yang sedang ditambahkan. Tunggu selesai, atau tutup jendela pilih file.', 409);
 }
@@ -221,9 +221,9 @@ export function removeOld(path: unknown): { freed: number; kept: number } {
   for (const [rel, size, mtime] of old.files) drop(rel, (a, b) => a === size && Math.abs(b - mtime) < 2);
   // Potongan render tidak ikut disalin karena bisa dibuat ulang.
   const cache = (sub: string, name: RegExp) => { const d = join(old.path, sub); if (existsSync(d)) { folders.add(d); for (const f of readdirSync(d)) if (name.test(f)) drop(join(sub, f), () => true); } };
-  cache(join(CACHE, 'img'), /^[0-9a-f]{20}\.(png|txt|cube)(\.tmp)?$/);
-  cache(CACHE, /^([0-9a-f]{24}\.mp4(\.part\.mp4)?|prj_[a-z0-9]+\.(audio\.m4a|concat\.txt|mix\.\w+))$/);
-  for (const n of existsSync(old.path) ? readdirSync(old.path) : []) if (['uploads', 'inbox', 'media', 'projects', 'trash', 'exports', 'fonts', 'luts'].includes(n)) folders.add(join(old.path, n));
+  cache(join(CACHE, 'img'), RENDER_HELPER);
+  cache(CACHE, RENDER_LEFTOVER);
+  for (const n of existsSync(old.path) ? readdirSync(old.path) : []) if (['uploads', 'inbox', 'media', 'projects', 'trash', 'exports', 'fonts', 'luts', 'styles', 'recordings', 'versions', 'templates', 'project-examples', 'tours'].includes(n)) folders.add(join(old.path, n));
   for (const d of [...folders].sort((a, b) => b.length - a.length)) try { rmdirSync(d); } catch { /* masih berisi file yang bukan bagian dari salinan */ }
   writeSettings({ ...s, old: s.old!.filter((o) => o !== old) });
   announce();

@@ -1,11 +1,22 @@
-.timeline { --head: 118px; flex: none; height: var(--timeline); display: flex; flex-direction: column; background: var(--bg); }
+.timeline { --head: 174px; flex: none; height: var(--timeline); display: flex; flex-direction: column; background: var(--bg); }
 .tl-tools { flex: none; display: flex; align-items: center; gap: 2px; height: 38px; padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .tl-tools .zoom { width: 120px; }
 .tl-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; }
-.tl-body { position: relative; min-height: 100%; }
+.tl-body { position: relative; display: flex; flex-direction: column; min-height: 100%; }
+/* Sisa ruang di bawah trek terakhir; kolom namanya ikut supaya garis waktu tidak menembus ke kiri. */
+.tl-fill { flex: 1; display: flex; }
 
-.tl-head { position: sticky; left: 0; z-index: 14; flex: none; width: var(--head); display: flex; align-items: center; gap: 6px; padding: 0 0 0 12px; border: 0; border-right: 1px solid var(--line); background: var(--panel); color: var(--text-3); font-size: 12px; text-align: left; }
-button.tl-head:hover { color: var(--text); }
+.tl-head { position: sticky; left: 0; z-index: 14; flex: none; width: var(--head); display: flex; align-items: center; gap: 6px; padding: 0 4px 0 12px; border: 0; border-right: 1px solid var(--line); background: var(--panel); color: var(--text-3); font-size: 12px; text-align: left; }
+.track > .tl-head { gap: 0; padding-left: 0; }
+.tl-name { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 6px; padding: 0 2px 0 12px; border: 0; background: none; color: var(--text-2); font-size: 12px; text-align: left; }
+.tl-name > svg { flex: none; color: var(--text-3); }
+.tl-name:hover { color: var(--text); }
+.tl-name.dim { color: var(--text-3); text-decoration: line-through; text-decoration-color: var(--line-strong); }
+.tl-toggle { flex: none; display: grid; place-items: center; width: 21px; height: 21px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--text-3); }
+.tl-toggle:hover { background: var(--hover); color: var(--text); }
+.tl-toggle.on { color: var(--accent); }
+/* Tombol yang jarang dipakai muncul saat kepala treknya disentuh, supaya kolom nama tetap tenang. */
+@media (hover: hover) { .tl-toggle.quiet:not(.on) { opacity: 0; } .tl-head:hover .tl-toggle.quiet, .tl-head:focus-within .tl-toggle.quiet { opacity: 1; } }
 
 .ruler { position: sticky; top: 0; z-index: 12; display: flex; height: 24px; background: var(--panel); cursor: col-resize; touch-action: none; }
 .ticks { position: relative; flex: 1; overflow: hidden; background-image: linear-gradient(to right, var(--line-strong) 1px, transparent 1px); background-repeat: repeat-x; }
@@ -13,18 +24,21 @@ button.tl-head:hover { color: var(--text); }
 
 .track { display: flex; border-top: 1px solid var(--line); }
 .track.main { background: #191d1f; }
-.lanes { flex: 1; min-width: 0; }
-.lane { position: relative; flex: 1; height: 34px; }
-.main .lane { height: 100%; }
-.tl-scroll.dense .track:not(.main) .lane { height: 27px; }
-.tl-scroll.dense .item { top: 2px; height: 23px; }
-.tl-scroll.dense .item-name { line-height: 23px; }
+.lanes { position: relative; flex: 1; min-width: 0; }
+.track:not(.main) > .lanes { background-image: repeating-linear-gradient(to bottom, transparent 0 calc(var(--lane) - 1px), rgb(255 255 255 / 4%) calc(var(--lane) - 1px) var(--lane)); }
+.lanes.off > :is(.item, .clip) { opacity: .4; }
 .tl-scroll.dense .item-name.tag { top: 3px; line-height: 17px; }
 .tl-scroll.dense .item .wave { top: 2px; }
 .tl-scroll.dense .item .trim::after { height: 11px; margin-top: -5.5px; }
 .tl-scroll[data-more='1'] { mask-image: linear-gradient(#000 calc(100% - 26px), rgb(0 0 0 / 30%)); }
-.lane-add { position: sticky; left: calc(var(--head) + 10px); display: inline-flex; align-items: center; gap: 5px; height: 100%; margin-left: 10px; padding: 0 8px; border: 0; background: none; color: var(--text-3); font-size: 12px; }
+.lane-add { position: sticky; left: calc(var(--head) + 10px); display: inline-flex; align-items: center; gap: 5px; height: var(--lane); margin-left: 10px; padding: 0 8px; border: 0; background: none; color: var(--text-3); font-size: 12px; }
+.main .lane-add { height: 100%; }
 .lane-add:hover { color: var(--accent); }
+.clip.locked, .item.locked, .flag.locked { cursor: default; }
+.item.locked::after, .clip.locked::before { content: ''; position: absolute; z-index: 1; inset: 0; border-radius: inherit; background: repeating-linear-gradient(-45deg, rgb(0 0 0 / 22%) 0 3px, transparent 3px 8px); pointer-events: none; }
+.clip.tiny { background: #4b5a60; }
+.clip.tiny.on { background: var(--accent); }
+.item.tiny { min-width: 3px; border-radius: 3px; }
 
 /* ---- klip ---- */
 .clip { position: absolute; top: 5px; border-radius: 5px; background: #2b3438; overflow: visible; cursor: grab; touch-action: none; }
@@ -68,7 +82,7 @@ button.tl-head:hover { color: var(--text); }
 .joint.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
 
 /* ---- teks & audio ---- */
-.item { position: absolute; top: 3px; height: 28px; border-radius: 5px; overflow: hidden; cursor: grab; touch-action: none; }
+.item { position: absolute; border-radius: 5px; overflow: hidden; cursor: grab; touch-action: none; }
 .item:active { cursor: grabbing; }
 .item.text { background: var(--t-text); }
 .item.voice { background: var(--t-voice); }
@@ -76,7 +90,6 @@ button.tl-head:hover { color: var(--text); }
 .item.sfx { background: var(--t-sfx); }
 .item.pip { background: var(--t-pip); }
 .item.caption { background: var(--t-caption); }
-.lane.off .item { opacity: .45; }
 .item.editing { overflow: visible; z-index: 12; cursor: auto; }
 .item-name.tag { right: auto; max-width: calc(100% - 22px); top: 5px; left: 8px; display: flex; align-items: center; gap: 5px; padding: 0 6px; border-radius: 3px; background: rgb(12 14 15 / 72%); line-height: 18px; font-size: 11px; }
 .item-name.tag svg { flex: none; }
@@ -84,7 +97,7 @@ button.tl-head:hover { color: var(--text); }
 .item-pic { position: absolute; left: 0; top: 0; width: 40px; height: 100%; object-fit: cover; pointer-events: none; }
 .inline-text { position: absolute; z-index: 20; left: 0; top: 0; width: max(100%, 230px); height: 100%; min-height: 22px; padding: 0 9px; border: 0; border-radius: 4px; background: #f3f5f4; color: #15191a; font-size: 12px; box-shadow: 0 0 0 2px var(--accent); outline: none; }
 .item.on { box-shadow: 0 0 0 2px var(--accent); z-index: 2; }
-.item-name { position: absolute; left: 11px; right: 11px; top: 0; line-height: 28px; font-size: 12px; color: #fff; text-shadow: 0 1px 2px rgb(0 0 0 / 45%); pointer-events: none; }
+.item-name { position: absolute; left: 11px; right: 11px; top: 0; line-height: inherit; font-size: 12px; color: #fff; text-shadow: 0 1px 2px rgb(0 0 0 / 45%); pointer-events: none; }
 .item .wave { top: 4px; }
 .fade { position: absolute; top: 0; height: 100%; fill: rgb(0 0 0 / 40%); pointer-events: none; }
 .fade.in { left: 0; }
@@ -111,3 +124,14 @@ button.tl-head:hover { color: var(--text); }
 .playhead i { position: sticky; z-index: 13; top: 5px; display: block; width: 11px; height: 13px; margin-left: -5.5px; background: var(--text); clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%); pointer-events: auto; cursor: col-resize; }
 .snap-line, .insert-line { position: absolute; z-index: 10; top: 24px; bottom: 0; width: 1px; background: var(--accent); }
 .insert-line { width: 3px; margin-left: -1.5px; border-radius: 2px; }
+.pick-box { position: absolute; z-index: 10; border: 1px solid var(--accent); border-radius: 2px; background: rgb(242 182 50 / 12%); }
+.drag-note { position: fixed; z-index: 40; padding: 2px 7px; border-radius: 4px; background: var(--text); color: #15191a; font-size: 11px; line-height: 18px; white-space: nowrap; }
+
+/* ---- bagian yang ditandai ---- */
+.range { position: absolute; z-index: 2; top: 0; bottom: 0; background: rgb(242 182 50 / 22%); border-top: 2px solid var(--accent); pointer-events: none; }
+.range > i { position: absolute; top: -2px; bottom: 0; width: 11px; pointer-events: auto; cursor: ew-resize; touch-action: none; }
+.range > i::after { content: ''; position: absolute; inset: 0 auto 0 0; width: 5px; border: 2px solid var(--accent); border-right: 0; }
+.range > .l { left: 0; }
+.range > .r { right: 0; }
+.range > .r::after { inset: 0 0 0 auto; border: 2px solid var(--accent); border-left: 0; }
+.range-edge { position: absolute; top: 24px; bottom: 0; width: 1px; background: var(--accent); opacity: .5; }
