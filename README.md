@@ -181,6 +181,7 @@ RAM figures do not include Windows or the editor window.
 |---|---|
 | **Camera** | Automatic horizon leveling and shake removal from the camera's own sensors, keyframes, ready-made moves, tiny planet |
 | **Pinned items** | Text and logos that stay at one spot in the scene, and a nadir patch to hide the tripod |
+| **Virtual tours** | Link 360° photos with arrows and information points, then put the result on any website or open it without internet |
 | **Google Street View** | 360° photos and videos with the position data that Google Maps needs |
 | **Quick convert** | `.insv` to 360° MP4, 360° ProRes, or flat MP4 for other apps |
 

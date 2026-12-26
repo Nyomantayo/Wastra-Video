@@ -221,9 +221,9 @@ export function removeOld(path: unknown): { freed: number; kept: number } {
   for (const [rel, size, mtime] of old.files) drop(rel, (a, b) => a === size && Math.abs(b - mtime) < 2);
   // Potongan render tidak ikut disalin karena bisa dibuat ulang.
   const cache = (sub: string, name: RegExp) => { const d = join(old.path, sub); if (existsSync(d)) { folders.add(d); for (const f of readdirSync(d)) if (name.test(f)) drop(join(sub, f), () => true); } };
-  cache(join(CACHE, 'img'), /^[0-9a-f]{20}\.(png|txt|cube)(\.tmp)?$/);
+  cache(join(CACHE, 'img'), /^(?:sampul-(?:kecil-)?|tur-)?[0-9a-f]{20}(?:-\d+)?\.(png|txt|cube|jpg|json|webp)(\.tmp)?$/);
   cache(CACHE, RENDER_LEFTOVER);
-  for (const n of existsSync(old.path) ? readdirSync(old.path) : []) if (['uploads', 'inbox', 'media', 'projects', 'trash', 'exports', 'fonts', 'luts', 'styles', 'recordings', 'versions', 'templates', 'project-examples'].includes(n)) folders.add(join(old.path, n));
+  for (const n of existsSync(old.path) ? readdirSync(old.path) : []) if (['uploads', 'inbox', 'media', 'projects', 'trash', 'exports', 'fonts', 'luts', 'styles', 'recordings', 'versions', 'templates', 'project-examples', 'tours'].includes(n)) folders.add(join(old.path, n));
   for (const d of [...folders].sort((a, b) => b.length - a.length)) try { rmdirSync(d); } catch { /* masih berisi file yang bukan bagian dari salinan */ }
   writeSettings({ ...s, old: s.old!.filter((o) => o !== old) });
   announce();

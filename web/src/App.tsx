@@ -14,7 +14,7 @@ import { MenuHost } from './ui/Menu.tsx';
 import { Toasts } from './ui/Toasts.tsx';
 import { TooltipHost } from './ui/Tooltip.tsx';
 
-const Editor = lazy(() => import('./editor/Editor.tsx')), Rekam = lazy(() => import('./features/rekam/RekamPage.tsx'));
+const Editor = lazy(() => import('./editor/Editor.tsx')), Rekam = lazy(() => import('./features/rekam/RekamPage.tsx')), Tur = lazy(() => import('./features/tur/TurPage.tsx'));
 
 export function App() {
   const route = useRoute(), dialog = useUi((s) => s.dialog), close = () => setUi({ dialog: null }), missing = useApp((s) => !!s.storage?.missing);
@@ -24,6 +24,7 @@ export function App() {
       {route.page === 'convert' && <Convert />}
       {route.page === 'project' && <Suspense fallback={<div className="page-wait"><Spinner size={22} /></div>}><Editor key={route.id} id={route.id} /></Suspense>}
       {route.page === 'record' && <Suspense fallback={<div className="page-wait"><Spinner size={22} /></div>}><Rekam projectId={route.project} /></Suspense>}
+      {route.page === 'tour' && <Suspense fallback={<div className="page-wait"><Spinner size={22} /></div>}><Tur key={route.id} id={route.id} /></Suspense>}
       {missing ? <StorageMissing /> : dialog === 'storage' && <StorageDialog onClose={close} />}
       {dialog === 'queue' && <QueueDialog onClose={close} />}
       {dialog === 'agent' && <AgentDialog onClose={close} />}

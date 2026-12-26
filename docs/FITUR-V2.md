@@ -54,6 +54,21 @@ Aturan umum
 - Titik rute yang sudah dijarangkan diisi lagi tiap detik; sela yang lebih panjang dari hasil penjarangan dibiarkan, karena itu berarti GPS-nya terputus.
 - Syarat Google (dibaca Desember 2026): [foto](https://support.google.com/maps/answer/7012050) minimal 3840x1920, 2:1, maksimal 75 MB; [video](https://support.google.com/maps/answer/7662671) 2-60 menit, 5 gambar per detik sampai 45 km/jam dan 7 sampai 70 km/jam, jeda GPS maksimal 5 detik; [mengunggah video dan GPX](https://support.google.com/maps/answer/7546470); [tanda foto 360](https://developers.google.com/streetview/spherical-metadata). Halaman bantuan tidak menjelaskan cara Google mencocokkan jam; di [API-nya](https://developers.google.com/streetview/publish/reference/rest/v1/photoSequence/create) jam jejak dan jam video harus bertemu (`NO_OVERLAP_GPS`).
 
+### Tur virtual (`server/features/tour.ts`, `server/lib/tours.ts`, `shared/tour.ts`, `web/src/tur/`)
+| Rute | Isi | Hasil |
+|---|---|---|
+| `GET /api/tours` | | `[{ id, name, places, updatedAt, cover }]` |
+| `POST /api/tours` | `{ name }` | `Tour` |
+| `GET`, `PUT`, `DELETE /api/tours/:id` | `Tour` lengkap, dengan `rev` yang sedang dilihat | `Tour`; 409 bila `rev` sudah lama. Yang dihapus dipindah ke `trash` |
+| `GET /api/tours/:id/photo/:place` | `?w=kecil` | WebP equirectangular 1024 atau 4096 |
+| `GET /api/tours/:id/lihat/...` | | berkas halaman yang sama dengan isi paket, untuk pratinjau |
+| `POST /api/tours/:id/export` | | pekerjaan; `output` = ZIP, `result.folder` = folder dengan isi yang sama |
+
+- Tur tersimpan di `tours/<id>.json` di tempat penyimpanan, terpisah dari proyek video. Media yang dipakai tur tidak bisa dihapus (`mediaUsers` di `server/lib/store.ts`).
+- Halaman hasil harus jalan lewat `file://`. Di sana browser menolak `type="module"` dan `fetch`, dan WebGL menolak tekstur dari file gambar. Karena itu penampilnya satu skrip biasa (`web/dist/tur.js`, dibuat `web/tur.build.ts` saat `npm run build`), dan tiap foto adalah skrip `foto/<nomor>-<lebar>.js` yang memanggil `TUR_FOTO(nama, dataURL)`.
+- Foto kecil tampil dulu, lalu yang 4096. Yang 7680 hanya ada bila "Sertakan foto 8K" menyala, dan tidak dimuat di HP.
+- `shared/tour-page.ts` berisi semua yang boleh keluar dari komputer pemakai. Id, nama rekaman, jalur file, EXIF, dan GPS tidak ikut; `tests/tour.test.ts` memeriksanya.
+
 ### Render (`server/render.ts`, agent utama)
 | Rute | Isi | Hasil |
 |---|---|---|

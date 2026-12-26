@@ -13,7 +13,7 @@ process.env.WASTRA_SETTINGS = settings;
 mkdirSync(A);
 writeFileSync(settings, JSON.stringify({ path: A }));
 const paths = await import('../server/lib/paths.ts'), store = await import('../server/lib/store.ts'), s = await import('../server/lib/storage.ts');
-const { filterPath } = await import('../server/lib/ffmpeg.ts');
+const { filterPath } = await import('../server/lib/ffmpeg.ts'), { addTour, getTour } = await import('../server/lib/tours.ts');
 
 const wait = async () => { for (let i = 0; i < 400; i++) { const x = await s.storageStatus(); if (!x.moving) return x; await new Promise((r) => setTimeout(r, 10)); } throw new Error('tidak selesai'); };
 const video = join(A, 'uploads', 'rekaman, uji.mp4'), outside = join(base, 'di-luar.mp4');
@@ -22,7 +22,7 @@ writeFileSync(outside, 'x');
 const media = (id: string, path: string) => ({ id, name: id, path, kind: 'video', size: statSync(path).size, createdAt: '2026-01-01', status: 'ready' }) as unknown as Media;
 store.saveMedia(media('med_a', video));
 store.saveMedia(media('med_b', outside));
-const project = store.addProject('Liburan').project;
+const project = store.addProject('Liburan').project, tour = addTour('Desa');
 
 test('alamat file di dalam folder dicatat relatif, yang di luar tetap utuh', () => {
   const saved = JSON.parse(readFileSync(join(A, 'media.json'), 'utf8')) as Media[];
@@ -79,6 +79,7 @@ test('pindah: data terbaca dari tempat baru, salinan lama masih utuh', async () 
   assert.equal(store.getMedia('med_a').path, join(to, 'uploads', 'rekaman, uji.mp4'));
   assert.equal(store.getMedia('med_b').path, outside);
   assert.equal(store.getProject(project.id).project.name, 'Liburan');
+  assert.equal(getTour(tour.id).name, 'Desa'); assert.ok(existsSync(join(to, 'tours', `${tour.id}.json`)));
   assert.ok(readFileSync(store.getMedia('med_a').path).equals(readFileSync(video)));
   assert.ok(Math.abs(statSync(store.getMedia('med_a').path).mtimeMs - statSync(video).mtimeMs) < 2);
   assert.ok(!existsSync(join(to, '.wastra-belum-selesai')) && !existsSync(join(to, 'render-cache', `${'a'.repeat(24)}.mp4`)));
@@ -95,7 +96,7 @@ test('salinan lama: hanya file yang sudah tersalin yang dihapus', () => {
   const r = s.removeOld(A);
   assert.equal(r.kept, 1);
   assert.ok(r.freed > 3_000_000);
-  assert.ok(existsSync(join(A, 'inbox', 'baru-ditaruh.mp4')) && !existsSync(join(A, 'uploads')) && !existsSync(join(A, 'render-cache')) && !existsSync(join(A, 'media.json')));
+  assert.ok(existsSync(join(A, 'inbox', 'baru-ditaruh.mp4')) && !existsSync(join(A, 'uploads')) && !existsSync(join(A, 'render-cache')) && !existsSync(join(A, 'tours')) && !existsSync(join(A, 'media.json')));
   assert.ok(existsSync(store.getMedia('med_a').path));
   assert.equal(JSON.parse(readFileSync(settings, 'utf8')).old.length, 0);
 });

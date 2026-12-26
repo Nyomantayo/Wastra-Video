@@ -8,5 +8,5 @@ const newest = (path: string): number => {
   const s = statSync(path);
   return s.isDirectory() ? Math.max(0, ...readdirSync(path).map((n) => newest(join(path, n)))) : s.mtimeMs;
 };
-const sources = ['web/src', 'web/public', 'web/index.html', 'web/vite.config.ts', 'shared', 'package-lock.json'].map((p) => newest(join(root, p)));
+const sources = ['web/src', 'web/public', 'web/index.html', 'web/vite.config.ts', 'web/tur.build.ts', 'shared', 'package-lock.json'].map((p) => newest(join(root, p)));
 process.exit(existsSync(built) && statSync(built).mtimeMs >= Math.max(...sources) ? 0 : 1);

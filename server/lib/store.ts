@@ -40,10 +40,14 @@ export function saveMedia(m: Media, persist = true): Media {
   publish('media', m);
   return m;
 }
+/** Bagian lain yang memakai media: mengembalikan nama pemakainya. */
+export const mediaUsers: ((id: string) => string[])[] = [];
 export function removeMedia(id: string): void {
   getMedia(id);
   const used = listProjects().filter((p) => mediaIds(p).includes(id));
   if (used.length) throw new UserError(`Media masih dipakai di proyek: ${used.map((p) => p.name).join(', ')}`, 409);
+  const other = mediaUsers.flatMap((f) => f(id));
+  if (other.length) throw new UserError(`Media masih dipakai di ${other.join(', ')}`, 409);
   media.delete(id);
   writeMedia();
   publish('media-removed', { id });

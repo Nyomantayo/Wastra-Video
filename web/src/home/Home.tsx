@@ -10,6 +10,7 @@ import { Dialog } from '../ui/Dialog.tsx';
 import { GoalIcon, goalOps, GOALS, Ratio, type Goal } from '../ui/Goal.tsx';
 import { MoveDialog, OpenPackage } from '../features/versions/MoveDialog.tsx';
 import { examples, lastGoal, rememberGoal } from '../features/contoh/api.ts';
+import { TourSection } from '../features/tur/TourSection.tsx';
 import { RecordStart } from '../features/rekam/Entry.tsx';
 import { Button, Empty, IconButton, Spinner } from '../ui/kit.tsx';
 import { openMenu } from '../ui/Menu.tsx';
@@ -71,6 +72,7 @@ export function Home() {
             {!all && projects.length > FIRST && <Button tone="ghost" className="more-projects" onClick={() => setAll(true)}>Tampilkan semua ({projects.length})</Button>}
             {samples}
           </>}
+        <TourSection />
       </main>
       {moving && <MoveDialog id={moving.id} name={moving.name} onClose={() => setMoving(null)} />}
       {renaming && <RenameDialog p={renaming} onClose={() => setRenaming(null)} />}

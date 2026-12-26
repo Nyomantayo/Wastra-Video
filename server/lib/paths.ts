@@ -75,6 +75,8 @@ const INSIDE = {
   kits: 'project-examples',
   /** gaya warna yang disimpan pengguna */
   styles: 'styles',
+  /** tur virtual */
+  tours: 'tours',
 } as const;
 /** Semua yang ditulis aplikasi berada di sini. Bisa berubah saat aplikasi berjalan, jadi jangan disalin ke konstanta. */
 export let WORKSPACE = '';
