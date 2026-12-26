@@ -84,7 +84,7 @@ export const CONTOH: Contoh[] = [
       { name: 'Tips singkat', hint: 'Kamu memberi satu atau dua tips: jam terbaik, biaya, atau yang perlu dibawa.', seconds: 10, titles: [{ use: 'daftar-centang', text: ['Yang perlu dibawa', 'Air minum', 'Topi atau payung', 'Uang tunai'], at: 0.5, seconds: 7 }], chapter: 'Tips' },
       { name: 'Penutup', hint: 'Matahari terbenam atau kamu berpamitan. Ajak penonton menulis komentar.', seconds: 9, titles: [{ use: 'ajak-langganan', text: ['LANGGANAN'], at: 2, seconds: 5 }], enter: ['dissolve', 0.8] },
     ],
-    next: ['Pilih musik dulu, lalu pakai “Cocokkan dengan ketukan” di Efek suara.', 'Bagian yang kamu bicara bisa diberi teks otomatis.'],
+    next: ['Pilih musik dulu, lalu pakai “Paskan potongan ke ketukan” di Efek suara, bagian Ketukan musik.', 'Bagian yang kamu bicara bisa diberi teks otomatis.'],
   },
   {
     id: 'homestay', name: 'Profil homestay', about: 'Ajak calon tamu berkeliling kamar, fasilitas, dan harganya.', goal: 'landscape-1080', enter: ['dissolve', 0.6], look: 'hangat',
