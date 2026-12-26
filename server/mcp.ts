@@ -13,6 +13,7 @@ import { guessLanguage } from '../shared/language.ts';
 import { SOUND_PRESETS } from '../shared/dsp.ts';
 import { type Check, kindOf, OUTPUTS, type OutputFormat, SPLITS } from '../shared/deliver.ts';
 import { clamp } from '../shared/math.ts';
+import { THUMB_PRESETS } from '../shared/thumb.ts';
 import { applyOps, OpError, type OpInput } from '../shared/ops.ts';
 import { AUDIO_ENHANCE, Background, CANVAS_PRESETS, CAPTION_SHOW, CAPTION_STYLES, Clip, Grade, LOGS, LOOKS, Mask, MAX_CENSOR, MAX_MASK, OVERLAY_ANIMS, TextOverlay, TRACKS, TRANSITIONS, AudioFx, type AudioItem, type CanvasPreset, type Censor, type ClipMatte, type Job, type LogKind, type Matte, type Media, type Project, type Track, type VideoOverlay, type TrackId } from '../shared/project.ts';
 import type { Recording } from '../shared/rekam.ts';
@@ -1186,13 +1187,31 @@ export function createMcpServer(baseUrl: string): McpServer {
   tool('make_thumbnail', {
     title: 'Buat sampul YouTube', kind: 'add',
     input: {
-      project_id: projectId, t: sec.describe('TIMELINE time of the picture'), title: z.string().max(100).optional().describe('2-5 strong words'), style: z.enum(['tebal', 'bersih', 'kotak', 'tanpa']).default('tebal').describe('tebal = big bold, bersih = clean, kotak = box, tanpa = no title'),
+      project_id: projectId, t: sec.optional().describe('TIMELINE time of the picture. Leave out to see the sharpest, brightest moments first (nothing is saved)'),
+      title: z.string().max(100).default('').describe('2-5 strong words; *word* gets the accent colour'), subtitle: z.string().max(60).default('').describe('small line, or the place for tempat'),
+      style: z.enum(THUMB_PRESETS).default('tebal').describe('tebal = big bold at the bottom, raksasa = huge in the middle, samping = left half, kotak = boxes, bersih = clean, tempel = tilted ribbon, tempat = place name with pin, tanpa = no text'),
+      accent: z.string().regex(/^#[0-9a-f]{6}$/i).default('#ffd60a'), text_scale: z.number().min(0.4).max(2).default(1), text_move: z.object({ x: z.number().min(-1).max(1), y: z.number().min(-1).max(1) }).default({ x: 0, y: 0 }).describe('shift from the place of the style, fractions of the picture'),
       yaw: z.number().min(-3600).max(3600).optional().describe('360 scenes: another direction than the scene camera'), pitch: z.number().min(-90).max(90).optional(), fov: z.number().min(10).max(340).optional(), lens: z.number().min(0).max(1).optional(),
+      crop: z.object({ zoom: z.number().min(1).max(5), x: z.number().min(0).max(1).default(0.5), y: z.number().min(0).max(1).default(0.5) }).optional().describe('use a part of the picture; x, y = its centre'),
+      cut_out: z.object({ what: z.enum(['person', 'object']).default('person'), background: z.enum(['same', 'blur', 'dark']).or(z.string().regex(/^#[0-9a-f]{6}$/i)).default('blur'), outline: z.boolean().default(true), scale: z.number().min(0.3).max(3).default(1), x: z.number().min(-1).max(1).default(0), y: z.number().min(-1).max(1).default(0), over_text: z.boolean().default(false).describe('the subject stands in front of the title') }).optional().describe('separate the main subject from the background'),
+      marks: z.array(z.object({ kind: z.enum(['arrow', 'circle', '360', 'burst']), x: z.number().min(0).max(1), y: z.number().min(0).max(1), size: z.number().min(0.05).max(1).default(0.3).describe('fraction of the height'), turn: z.number().min(-180).max(180).default(0).describe('arrow: 0 points right, 90 down') })).max(6).default([]),
+      erase: z.array(z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), w: z.number().min(0.005).max(0.6), h: z.number().min(0.005).max(0.8) })).max(6).default([]).describe('small things to remove: ellipses (centre, width, height) on the uncropped picture'),
     },
-    description: 'Make a 1280x720 YouTube thumbnail from a moment of the project and look at it. The title sits on the left, so choose a view with the subject on the right. Calling it again replaces the previous thumbnail of this project.',
+    description: 'Make a 1280x720 YouTube thumbnail from a moment of the project and look at it. Without t it shows the best moments to choose from. Most styles put the title on the left or at the bottom, so choose a view with the subject on the right. Calling it again replaces the previous thumbnail of this project.',
   }, async (a) => {
-    const { project_id, ...b } = a, f = await api.json<ExportFile>('POST', `/api/projects/${encodeURIComponent(project_id)}/thumbnail`, b);
-    return show(await api.image(f.url, {}), `Thumbnail saved: ${f.path} (${mb(f.size)}). Is the title readable and the subject free of text? If not, try another t, yaw or style.`);
+    const at = `/api/projects/${encodeURIComponent(a.project_id)}/thumbnail`;
+    if (a.t === undefined) {
+      const { picks } = await api.json<{ picks: { t: number; file: string }[] }>('GET', `${at}/picks`), images = await Promise.all(picks.map((p) => api.image(`/api/thumb/${p.file}`, {})));
+      return { content: picks.flatMap((p, i) => [{ type: 'text' as const, text: `t = ${p.t}` }, { type: 'image' as const, data: images[i]!.toString('base64'), mimeType: 'image/jpeg' }]).concat({ type: 'text' as const, text: 'Nothing is saved yet. Call make_thumbnail again with one of these t values and a title.' } as never) };
+    }
+    const { yaw, pitch, fov, lens, cut_out: c } = a, view = Object.fromEntries(Object.entries({ yaw, pitch, fov, lens }).filter(([, v]) => v !== undefined)), back = c?.background ?? 'same';
+    const design = {
+      t: a.t, title: a.title, sub: a.subtitle, preset: a.style, accent: a.accent, scale: a.text_scale, move: a.text_move, erase: a.erase, view: Object.keys(view).length ? view : null, ...(a.crop && { crop: a.crop }),
+      ...(c && { subject: { model: c.what === 'person' ? 'orang' : 'teliti', x: c.x, y: c.y, scale: c.scale, outline: c.outline ? '#ffffff' : null, front: c.over_text } }), ...(back.startsWith('#') ? { back: 'warna', backColor: back } : { back: { same: 'asli', blur: 'buram', dark: 'gelap' }[back] }),
+      extras: a.marks.map((m) => ({ ...m, kind: { arrow: 'panah', circle: 'lingkaran', 360: '360', burst: 'ledakan' }[m.kind] })),
+    };
+    const f = await api.json<ExportFile & { notes?: string[] }>('POST', at, { design });
+    return show(await api.image(f.url, {}), `Thumbnail saved: ${f.path} (${mb(f.size)}).${f.notes?.length ? `\nCHECK THESE: ${f.notes.join(' ')}` : ''}\nIs the title readable and the subject free of text? If not, try another t, yaw or style.`);
   });
 
   tool('youtube_package', {

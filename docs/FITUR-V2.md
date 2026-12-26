@@ -37,7 +37,9 @@ Aturan umum
 ### YouTube (`server/features/youtube.ts`)
 | Rute | Isi | Hasil |
 |---|---|---|
-| `POST /api/projects/:id/thumbnail` | `{ t, title?, style?: 'tebal'|'bersih'|'kotak'|'tanpa', yaw?, pitch?, fov?, lens? }` | `{ file, path, url, size }` JPG 1280x720 di bawah 2 MB |
+| `POST /api/projects/:id/thumbnail` | `{ design }` (`ThumbDesign` di `shared/thumb.ts`) atau bentuk singkat `{ t, title?, style?, yaw?, pitch?, fov?, lens? }` | `{ file, path, url, size, notes }` JPG 1280x720 di bawah 2 MB; `notes` = hal yang membuat sampulnya sulit dibaca di HP |
+| `POST /api/projects/:id/thumbnail/base` | `{ design }` | `{ frame, subject, behind, box }`: bahan gambar untuk pratinjau (bendanya sudah dihapus, orangnya sudah dipisahkan); dibaca dari `GET /api/thumb/:file` |
+| `GET /api/projects/:id/thumbnail/picks` | | `{ picks: [{ t, score, file }] }`: sampai 6 gambar yang tajam, terang, berwarna, dan saling berbeda |
 | `POST /api/projects/:id/youtube` | `{ title?, about?, language?, is360? }` | `{ title, description, tags, chapters: [{ t, name }], checks: [{ ok, text }], srt: { file, url } atau null }` |
 
 ### Render (`server/render.ts`, agent utama)

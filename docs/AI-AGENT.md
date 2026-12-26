@@ -129,7 +129,7 @@ Salin lalu sesuaikan:
 | `apply_operations` | Perubahan khusus untuk agent yang lebih mahir |
 | **Hasil** | |
 | `export_project` | Mengekspor video jadi (biasa atau 360), seluruhnya, sebagian, atau satu file per bab. Bisa MP4, H.265, AV1, ProRes, GIF, WebP, suara saja, atau satu gambar, dan bisa dibatasi ukurannya, misalnya 16 MB untuk WhatsApp |
-| `make_thumbnail` | Membuat sampul YouTube 1280×720 |
+| `make_thumbnail` | Memilihkan gambar terbaik, lalu membuat sampul YouTube 1280×720: delapan gaya tulisan, orang dipisahkan dari latar, panah dan tanda, hapus benda kecil |
 | `youtube_package` | Menyiapkan judul, deskripsi, tag, bab, file subtitle, dan daftar periksa. Mengunggahnya tetap kamu sendiri |
 | `convert_media` | Mengubah `.insv` ke format yang bisa dibuka aplikasi lain |
 | `check_jobs`, `cancel_job` | Memantau pekerjaan dan membaca hasil pemeriksaannya, membatalkan, serta menjeda, melanjutkan, atau mengurutkan antrean ekspor |

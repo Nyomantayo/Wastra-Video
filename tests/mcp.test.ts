@@ -6,6 +6,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { screenToAngles } from '../shared/camera.ts';
 import type { Project } from '../shared/project.ts';
+import { ThumbDesign } from '../shared/thumb.ts';
 import { layoutClips, projectDuration } from '../shared/timeline.ts';
 import { cameraKeys, captionCues, fitClip, unwrapYaw } from '../server/mcp/scenario.ts';
 import { anglesToScreen, plan } from '../server/mcp/sheet.ts';
@@ -496,6 +497,10 @@ test('video 360, sampul, paket YouTube, foto, efek, dan edit otomatis', async ()
   await ok('export_project', { project_id: id, width: 5760, wait_seconds: 0 });
   assert.deepEqual(fake.log.findLast((l) => l.url.endsWith('/export'))!.body, { quality: 'high', scale: 1, width: 5760 });
   assert.equal((await ok('make_thumbnail', { project_id: id, t: 2, title: 'PARKIRAN' })).images.length, 1);
+  assert.equal((await ok('make_thumbnail', { project_id: id })).images.length, 2, 'tanpa t: pilihan gambar terbaik');
+  await ok('make_thumbnail', { project_id: id, t: 2, title: 'BALI', style: 'raksasa', yaw: 30, cut_out: { background: '#102030', over_text: true }, marks: [{ kind: 'arrow', x: 0.4, y: 0.5 }] });
+  const cover = ThumbDesign.parse(fake.log.findLast((l) => l.url.endsWith('/thumbnail'))!.body.design);
+  assert.deepEqual([cover.preset, cover.view, cover.subject!.front, cover.back, cover.backColor, cover.extras[0]!.kind], ['raksasa', { yaw: 30 }, true, 'warna', '#102030', 'panah']);
   assert.match((await ok('youtube_package', { project_id: id, title: 'Tur' })).text, /TITLE\nTur.*!! Cek musik.*a\.id\.srt.*a\.en\.srt/s);
   assert.match((await ok('save_photo', { media_id: 'med_360', t: 3, view: { yaw: 20 }, aspect: '9:16' })).text, /foto\.jpg/);
   const shot = fake.log.findLast((l) => l.url.endsWith('/photo'))!.body; assert.deepEqual([shot.w, shot.h, shot.yaw], [2160, 3840, 20]);

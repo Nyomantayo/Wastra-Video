@@ -3,11 +3,11 @@ import { create } from 'zustand';
 import type { Project } from '../../../../shared/project.ts';
 import { getMedia } from '../../state/app.ts';
 import { useEditor } from '../../state/editor.ts';
-import type { SavedFile, ThumbStyle } from '../common/api.ts';
+import { ThumbDesign, type ThumbPreset } from '../../../../shared/thumb.ts';
+import type { SavedFile } from '../common/api.ts';
 
 export type Kind = Project['output'];
 export type Width360 = 3840 | 5760 | 7680;
-export interface Look { yaw: number; pitch: number; fov: number; lens: number }
 export interface Draft {
   step: number;
   width: Width360 | null;
@@ -18,17 +18,14 @@ export interface Draft {
   autoTitle: string;
   description: string;
   tags: string;
-  thumbText: string;
-  thumbStyle: ThumbStyle;
-  thumbAt: number | null;
-  /** arah khusus untuk sampul; null = sama dengan video */
-  look: Look | null;
+  /** rancangan sampul; null = belum pernah dibuka */
+  design: ThumbDesign | null;
   thumb: SavedFile | null;
   jobId: string | null;
   /** isi proyek saat diekspor, untuk mengetahui apakah hasilnya masih yang terbaru */
   jobRev: number;
 }
-const EMPTY: Draft = { step: 0, width: null, scale: null, about: '', title: '', autoTitle: '', description: '', tags: '', thumbText: '', thumbStyle: 'tebal', thumbAt: null, look: null, thumb: null, jobId: null, jobRev: -1 };
+const EMPTY: Draft = { step: 0, width: null, scale: null, about: '', title: '', autoTitle: '', description: '', tags: '', design: null, thumb: null, jobId: null, jobRev: -1 };
 const key = (id: string) => `editor360.youtube.${id}`;
 const useDrafts = create<Record<string, Draft>>(() => ({}));
 
@@ -37,7 +34,9 @@ function load(id: string): Draft {
   if (have) return have;
   let saved: Partial<Draft> = {};
   try { saved = JSON.parse(localStorage.getItem(key(id)) ?? '{}'); } catch { /* isian rusak: mulai baru */ }
-  return { ...EMPTY, ...saved };
+  // Isian sampul dari versi sebelum ada rancangan lengkap.
+  const old = saved as { thumbText?: string; thumbStyle?: ThumbPreset; thumbAt?: number | null; look?: ThumbDesign['view'] }, design = ThumbDesign.safeParse(saved.design ?? (old.thumbText || old.thumbAt != null ? { t: old.thumbAt ?? 0, title: old.thumbText ?? '', preset: old.thumbStyle ?? 'tebal', view: old.look ?? null } : null));
+  return { ...EMPTY, ...saved, design: design.success ? design.data : null };
 }
 export function useDraft(): [Draft, (patch: Partial<Draft>) => void] {
   const id = useEditor((s) => s.project!.id), live = useDrafts((s) => s[id]);

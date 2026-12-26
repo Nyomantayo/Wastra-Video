@@ -163,12 +163,6 @@
 .steps i { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--line-strong); color: var(--text); font: 600 11px/1 var(--font); }
 .steps .on i { background: var(--accent); color: var(--accent-ink); }
 .step-body { min-height: min(400px, 52vh); }
-.thumb-step { display: grid; grid-template-columns: 1.7fr 1fr; gap: 22px; }
-.thumb-view { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r); background: var(--stage); overflow: hidden; touch-action: none; }
-.thumb-view.look { cursor: grab; }
-.thumb-view.grab { cursor: grabbing; }
-.thumb-view img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.thumb-view .wait { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: var(--r-s); background: rgb(12 14 15 / 80%); font-size: 12px; pointer-events: none; }
 .chip-grid.two { grid-template-columns: 1fr 1fr; }
 .text-step { display: grid; grid-template-columns: 1fr 1.25fr; gap: 24px; }
 .chapters { display: flex; flex-direction: column; gap: 4px; }
@@ -190,7 +184,7 @@
 .phone img { width: 100%; height: 100%; object-fit: cover; }
 .plain { padding-left: 16px; list-style: disc; color: var(--text-2); }
 .plain li { padding: 1px 0; }
-@media (max-width: 760px) { .thumb-step, .text-step { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .text-step { grid-template-columns: 1fr; } }
 
 /* ---------- gerakan ---------- */
 .curve-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }

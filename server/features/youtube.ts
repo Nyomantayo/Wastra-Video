@@ -1,127 +1,41 @@
 /** Sampul (thumbnail) dan paket unggah YouTube. Tidak ada yang diunggah: berkasnya disimpan di folder hasil. */
 import { closeSync, existsSync, openSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { createCanvas, loadImage, type SKRSContext2D } from '@napi-rs/canvas';
-import '../lib/raster.ts'; // mendaftarkan font
-import { body, on, oneOf } from '../http.ts';
+import { body, on, oneOf, sendFile } from '../http.ts';
 import { captionText, guessLanguage, toSrt, type Lang } from '../lib/captions.ts';
 import { UserError } from '../lib/errors.ts';
-import { ffmpeg } from '../lib/ffmpeg.ts';
-import { Graph } from '../lib/graph.ts';
 import { listJobs } from '../lib/jobs.ts';
-import { DIR, ROOT } from '../lib/paths.ts';
-import { findMedia, getMedia, getProject } from '../lib/store.ts';
+import { DIR } from '../lib/paths.ts';
+import { findMedia, getProject } from '../lib/store.ts';
+import { composeThumb, thumbBase, thumbFile, thumbPicks } from '../lib/thumb.ts';
 import { spokenInfo, voiceInfo } from '../lib/tts.ts';
 import { exportInfo } from '../render.ts';
-import { cameraAt } from '../../shared/camera.ts';
-import { mediaOf, type Clip, type Media, type Project } from '../../shared/project.ts';
-import { isEmptySlot, withoutEmpty } from '../../shared/slot.ts';
-import { clipsAt, layoutClips, projectDuration, toSourceTime } from '../../shared/timeline.ts';
+import { mediaOf, type Media, type Project } from '../../shared/project.ts';
+import { withoutEmpty } from '../../shared/slot.ts';
+import { THUMB_PRESETS, ThumbDesign } from '../../shared/thumb.ts';
+import { layoutClips, projectDuration } from '../../shared/timeline.ts';
 
 /** Nama berkas tetap per proyek, supaya mencoba berkali-kali tidak menumpuk berkas. */
 const fileBase = (p: Project) => `${p.name.normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'video'}_${p.id.slice(-4)}`;
 const number = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : undefined);
 
 // ---------- sampul ----------
-const W = 1280, H = 720, MARGIN = 60, MAX_BYTES = 2_000_000;
-export const THUMB_STYLES = ['tebal', 'bersih', 'kotak', 'tanpa'] as const;
-type ThumbStyle = (typeof THUMB_STYLES)[number];
-
-/** Gambar klip pada waktu t tanpa teks dan lapisan lain, dirender dua kali lebih besar supaya tajam. */
-async function cleanFrame(p: Project, t: number, view: Partial<Record<'yaw' | 'pitch' | 'fov' | 'lens', number>>): Promise<Buffer> {
-  const at = clipsAt(layoutClips(p.clips), t), on = at.mix < 0.5 && at.from ? at.from : at.to;
-  if (!on) throw new UserError('Timeline masih kosong. Tambahkan klip dulu sebelum membuat sampul.');
-  if (isEmptySlot(on.clip)) throw new UserError(`Bagian “${on.clip.name}” masih kosong. Isi dulu, atau pilih gambar dari bagian lain.`);
-  const m = getMedia(on.clip.mediaId);
-  if (m.status !== 'ready' || !existsSync(m.path)) throw new UserError(`Media "${m.name}" belum siap atau filenya tidak ada. Periksa panel Media.`, 409);
-  const src = Math.max(on.clip.in, Math.min(toSourceTime(on, t), Math.max(0, (m.kind === 'image' ? Infinity : m.duration) - 1.5 / (m.fps || 30))));
-  const clip: Clip = { ...on.clip, in: src, out: src + 1, speed: 1, speedCurve: [], motionBlur: 0, camera: [{ ...cameraAt(on.clip.camera, src), ...view, t: 0, ease: 'smooth' }] };
-  const g = await Graph.create(W * 2, H * 2, 30, 1), out = await g.clip({ canvas: { ...p.canvas, width: W * 2, height: H * 2 } }, clip, m, 0, { mode: 'flat' }), chunks: Buffer[] = [];
-  const { args, input } = g.jpeg(out, 2, true);
-  await ffmpeg({ args, input, cwd: ROOT, onStdout: (c) => chunks.push(c) });
-  if (!chunks.length) throw new UserError('Gambar pada waktu itu tidak bisa dirender. Coba geser sedikit waktunya.');
-  return Buffer.concat(chunks);
+/** Bentuk lama: judul, gaya, dan arah kamera dikirim langsung, tanpa rancangan lengkap. */
+function designOf(b: any): ThumbDesign {
+  const view = { yaw: number(b.yaw, -3600, 3600), pitch: number(b.pitch, -90, 90), fov: number(b.fov, 10, 340), lens: number(b.lens, 0, 1) }, asked = Object.values(view).some((v) => v !== undefined);
+  const r = ThumbDesign.safeParse(b.design ?? { t: Math.max(0, Number(b.t) || 0), title: String(b.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 100), preset: oneOf(b.style, THUMB_PRESETS, 'style', 'tebal') });
+  if (!r.success) throw new UserError(`Rancangan sampul tidak sesuai (${r.error.issues[0]!.path.join('.')}: ${r.error.issues[0]!.message}).`);
+  return asked && !r.data.view ? { ...r.data, view: Object.fromEntries(Object.entries(view).filter(([, v]) => v !== undefined)) } : r.data;
 }
-
-/** Pecah judul menjadi paling banyak `rows` baris dengan lebar seimbang, sebesar mungkin. */
-function fitTitle(ctx: SKRSContext2D, text: string, face: string, o: { rows: number; width: number; max: number; min: number }): { lines: string[]; size: number } {
-  const words = text.split(/\s+/), measure = (s: string) => ctx.measureText(s).width;
-  ctx.font = `100px "${face}", "Segoe UI Emoji"`;
-  let best = { lines: [text], size: 0 };
-  for (let rows = 1; rows <= Math.min(o.rows, words.length); rows++) {
-    // Cari pembagian dengan baris terlebar yang paling sempit.
-    const memo = new Map<string, { width: number; lines: string[] }>();
-    const split = (from: number, left: number): { width: number; lines: string[] } => {
-      if (left === 1) { const s = words.slice(from).join(' '); return { width: measure(s), lines: [s] }; }
-      const key = `${from}|${left}`, have = memo.get(key);
-      if (have) return have;
-      let pick = { width: Infinity, lines: [] as string[] };
-      for (let i = from + 1; i <= words.length - left + 1; i++) {
-        const head = words.slice(from, i).join(' '), tail = split(i, left - 1), width = Math.max(measure(head), tail.width);
-        if (width < pick.width) pick = { width, lines: [head, ...tail.lines] };
-      }
-      memo.set(key, pick);
-      return pick;
-    };
-    const s = split(0, rows), size = Math.min(o.max / rows ** 0.35, (100 * o.width) / s.width);
-    if (size > best.size * 1.08) best = { lines: s.lines, size };
-  }
-  return { lines: best.lines, size: Math.max(o.min, Math.round(best.size)) };
-}
-
-function drawTitle(ctx: SKRSContext2D, title: string, style: Exclude<ThumbStyle, 'tanpa'>): void {
-  const face = style === 'tebal' ? 'BebasNeue-400' : 'Poppins-700', text = style === 'tebal' ? title.toLocaleUpperCase('id') : title;
-  const { lines, size } = fitTitle(ctx, text, face, { rows: 3, width: W - MARGIN * 2 - (style === 'kotak' ? 70 : 40), max: style === 'tebal' ? 250 : 150, min: 40 });
-  const step = size * (style === 'tebal' ? 0.98 : style === 'kotak' ? 1.32 : 1.14), top = H - MARGIN - lines.length * step;
-  ctx.font = `${size}px "${face}", "Segoe UI Emoji"`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.lineJoin = 'round';
-  if (style !== 'kotak') {
-    // Bayangan lembut dari bawah supaya tulisan terbaca di atas gambar apa pun.
-    const g = ctx.createLinearGradient(0, Math.max(0, top - 160), 0, H);
-    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, `rgba(0,0,0,${style === 'bersih' ? 0.78 : 0.6})`);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-  }
-  lines.forEach((line, i) => {
-    const y = top + (i + 0.5) * step, last = i === lines.length - 1;
-    if (style === 'kotak') {
-      const w = ctx.measureText(line).width, pad = size * 0.28;
-      ctx.fillStyle = last ? '#ffd60a' : '#ffffff';
-      ctx.beginPath();
-      ctx.roundRect(MARGIN, y - step * 0.47, w + pad * 2, step * 0.94, size * 0.14);
-      ctx.fill();
-      ctx.fillStyle = '#101010';
-      ctx.fillText(line, MARGIN + pad, y + size * 0.05);
-      return;
-    }
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.65)';
-    ctx.shadowBlur = size * 0.16;
-    ctx.shadowOffsetY = size * 0.04;
-    if (style === 'tebal') { ctx.strokeStyle = '#000000'; ctx.lineWidth = size * 0.13; ctx.strokeText(line, MARGIN, y); ctx.shadowColor = 'transparent'; }
-    ctx.fillStyle = style === 'tebal' && last && lines.length > 1 ? '#ffd60a' : '#ffffff';
-    ctx.fillText(line, MARGIN, y);
-    ctx.restore();
-  });
-}
-
 on('POST', '/api/projects/:id/thumbnail', async ({ req, p }) => {
-  const b = await body(req), { project } = getProject(p[0]!), style = oneOf(b.style, THUMB_STYLES, 'style', 'tebal'), title = String(b.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 100);
-  const view = Object.fromEntries(Object.entries({ yaw: number(b.yaw, -3600, 3600), pitch: number(b.pitch, -90, 90), fov: number(b.fov, 10, 340), lens: number(b.lens, 0, 1) }).filter(([, v]) => v !== undefined));
-  const image = await loadImage(await cleanFrame(project, Math.max(0, Math.min(Number(b.t) || 0, projectDuration(project) - 0.05)), view));
-  const canvas = createCanvas(W, H), ctx = canvas.getContext('2d');
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(image, 0, 0, W, H);
-  if (title && style !== 'tanpa') drawTitle(ctx, title, style);
-  let quality = 93, jpg = await canvas.encode('jpeg', quality);
-  while (jpg.length > MAX_BYTES && quality > 40) jpg = await canvas.encode('jpeg', (quality -= 8));
-  const name = `${fileBase(project)}_sampul.jpg`;
+  const { project } = getProject(p[0]!), { jpg, notes } = await composeThumb(project, designOf(await body(req))), name = `${fileBase(project)}_sampul.jpg`;
   writeFileSync(join(DIR.exports, name), jpg);
-  return exportInfo(name);
+  return { ...exportInfo(name), notes };
 });
+/** Bahan untuk jendela sampul; gambarnya dibaca dari /api/thumb/:file. */
+on('POST', '/api/projects/:id/thumbnail/base', async ({ req, p }) => { const d = designOf(await body(req)); return thumbBase(getProject(p[0]!).project, { t: d.t, view: d.view, erase: d.erase, model: d.subject?.model ?? null }); });
+on('GET', '/api/projects/:id/thumbnail/picks', async ({ p }) => ({ picks: await thumbPicks(getProject(p[0]!).project) }));
+on('GET', '/api/thumb/:file', ({ req, res, p }) => { if (!/^sampul-(?:kecil-)?[0-9a-f]{20}\.(?:jpg|png)$/.test(p[0]!)) throw new UserError('Gambar tidak ditemukan', 404); sendFile(req, res, thumbFile(p[0]!), { cache: 'private, max-age=86400' }); });
 
 // ---------- paket unggah ----------
 const T = {

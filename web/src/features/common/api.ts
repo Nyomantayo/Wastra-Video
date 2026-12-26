@@ -2,6 +2,7 @@
 import type { Censor, Clip, Derived, Grade, Job, Matte, Media } from '../../../../shared/project.ts';
 import type { OpInput } from '../../../../shared/ops.ts';
 import type { MediaSpeech } from '../../../../shared/speech.ts';
+import type { ThumbDesign } from '../../../../shared/thumb.ts';
 import { ApiError, CLIENT_ID, type ProjectState, type Stabilization } from '../../lib/api.ts';
 
 /** Rute belum dikenal server: biasanya aplikasi belum dimulai ulang setelah diperbarui. */
@@ -47,7 +48,9 @@ export interface YouTubePack {
   srt2: { file: string; url: string; language: 'id' | 'en' } | null;
 }
 export type EditStyle = 'santai' | 'energik' | 'sinematik';
-export type ThumbStyle = 'tebal' | 'bersih' | 'kotak' | 'tanpa';
+export interface ThumbBase { frame: string; subject: string | null; behind: string | null; box: { x: number; y: number; width: number; height: number } | null }
+export interface ThumbPick { t: number; score: number; file: string }
+export const thumbUrl = (file: string) => `/api/thumb/${file}`;
 export interface PhotoView { t: number; yaw: number; pitch: number; roll: number; fov: number; lens: number; stab: Stabilization; w: number; h: number; projection?: 'equirect' }
 
 export const v2 = {
@@ -80,7 +83,9 @@ export const v2 = {
   loudness: (p: string, ids?: string[]) => call<{ target: number; quiet: number; short: number; items: { id: string; lufs: number; volume: number }[]; ops: OpInput[] }>('POST', `/projects/${id(p)}/loudness`, { ids }),
   useSfx: (s: string) => call<Media>('POST', `/sfx/${id(s)}/use`, {}),
 
-  thumbnail: (p: string, o: { t: number; title?: string; style?: ThumbStyle; yaw?: number; pitch?: number; fov?: number; lens?: number }) => call<SavedFile>('POST', `/projects/${id(p)}/thumbnail`, o),
+  thumbnail: (p: string, design: ThumbDesign) => call<SavedFile>('POST', `/projects/${id(p)}/thumbnail`, { design }),
+  thumbBase: (p: string, design: ThumbDesign) => call<ThumbBase>('POST', `/projects/${id(p)}/thumbnail/base`, { design }),
+  thumbPicks: (p: string) => call<{ picks: ThumbPick[] }>('GET', `/projects/${id(p)}/thumbnail/picks`),
   youtube: (p: string, o: { title?: string; about?: string; language?: 'id' | 'en'; is360?: boolean }) => call<YouTubePack>('POST', `/projects/${id(p)}/youtube`, o),
   export: (p: string, o: { quality: 'high' | 'medium' | 'small'; mode: 'flat' | '360'; scale?: 0.5 | 1 | 2; width?: 3840 | 5760 | 7680 }) => call<Job>('POST', `/projects/${id(p)}/export`, o),
   photo: (m: string, o: PhotoView) => call<SavedFile>('POST', `/media/${id(m)}/photo`, o),

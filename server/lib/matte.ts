@@ -5,7 +5,7 @@
  *   matte-<kunci>.lihat.mp4  gambar kecil di atas dan topeng di bawahnya dalam satu frame, untuk preview (satu elemen video, jadi mustahil selisih waktu)
  */
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Job, Matte, Media } from '../../shared/project.ts';
 import { MATTE_PAD } from '../../shared/matte.ts';
@@ -87,6 +87,23 @@ async function run(m: Media, model: Matte['model'], first: number, count: number
     renameSync(mask, matteFile(m.id, name)); renameSync(look, matteFile(m.id, name, true));
   } finally { for (const f of [mask, look]) rmSync(f, { force: true }); }
   return { file: name, model, from: first / fps, to: (first + count) / fps };
+}
+
+/** Topeng satu gambar diam, sebagai PNG abu-abu. Gambarnya diulang beberapa kali karena model orang mengandalkan frame sebelumnya. */
+export async function matteStill(picture: string, model: Matte['model'], w: number, h: number): Promise<Buffer> {
+  if (!matteReady()) throw new UserError(MATTE_HINT, 409);
+  const out = `${picture}.${model}.png`, quiet = ['-hide_banner', '-loglevel', 'error', '-y'], count = model === 'orang' ? 6 : 1;
+  try {
+    await worker({
+      model, dir: MATTE_DIR, gpu: matteGpu() ? GPU_RUNTIME : null, w, h, count,
+      decode: [FFMPEG, ...quiet, '-nostdin', '-loop', '1', '-i', picture, '-an', '-frames:v', String(count), '-vf', `scale=${w}:${h}:out_range=pc,format=bgr24`, '-f', 'rawvideo', '-'],
+      encode: [FFMPEG, ...quiet, '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${w}x${h}`, '-r', '30', '-i', 'pipe:0', '-vf', `select=eq(n\\,${count - 1})`, '-frames:v', '1', '-update', '1', out],
+    }, new AbortController().signal, () => {});
+    return readFileSync(out);
+  } catch (e) {
+    if ((e as Error).message !== NOBODY[model]) throw e;
+    throw new UserError(model === 'orang' ? 'Tidak ada orang yang jelas di gambar ini. Pilih “Benda lain”, atau gambar yang orangnya lebih dekat ke kamera.' : 'Tidak ada benda yang menonjol di gambar ini. Pilih gambar yang bendanya lebih dekat ke kamera.');
+  } finally { rmSync(out, { force: true }); }
 }
 
 const NOBODY: Record<Matte['model'], string> = {
