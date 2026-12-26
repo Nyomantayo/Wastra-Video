@@ -31,6 +31,6 @@ jobs:
       - name: Check types
         run: npm run typecheck
       - name: Run tests
-        run: npm test
+        run: npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/ci-reporter.mjs --test-reporter-destination=stdout
       - name: Build the interface
         run: npm run build
