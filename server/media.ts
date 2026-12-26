@@ -5,7 +5,7 @@ import { basename, extname, join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { MOTION_FILE, MOTION_STRIDE } from '../shared/camera.ts';
 import { Clip, type Derived, type Media, type MediaKind } from '../shared/project.ts';
-import type { SeamTrack } from './lib/calibrate.ts';
+import { retimeSeam, type SeamTrack } from './lib/calibrate.ts';
 import { plainError, UserError } from './lib/errors.ts';
 import { ffmpeg, packetTimes, probe } from './lib/ffmpeg.ts';
 import { gpu, proxyArgs } from './lib/gpu.ts';
@@ -302,11 +302,12 @@ export async function refreshMotion(list: Media[] = listMedia()): Promise<void> 
 }
 /**
  * Media dari versi lama belum mencatat jumlah bit warna dan rentangnya. Lengkungnya sengaja tidak ditebak di sini,
- * supaya warna proyek yang sudah ada tidak berubah sendiri.
+ * supaya warna proyek yang sudah ada tidak berubah sendiri. Waktu koreksi sambungan lensa dari versi lama dibetulkan.
  */
 export async function refreshTech(list: Media[] = listMedia()): Promise<void> {
   for (const m of list) if (m.status === 'ready' && m.kind !== 'audio' && m.kind !== 'image') try {
     const file = mediaFile(m.id, 'tech.json'), tech = JSON.parse(readFileSync(file, 'utf8')) as Tech;
+    if (tech.seam && !tech.seam.timed && existsSync(m.path)) saveTech(m.id, Object.assign(tech, { seam: await retimeSeam(m.path, tech.seam, m.duration) }));
     if (tech.depth === undefined && existsSync(m.path)) saveTech(m.id, { ...tech, depth: depthOf((await probe(m.path)).streams.find((s: any) => s.codec_type === 'video')) });
     if (tech.fullRange && !m.wide) saveMedia(Object.assign(m, { wide: true }));
   } catch (e) { console.error(`Data warna ${m.name} belum bisa dilengkapi:`, (e as Error).message); }

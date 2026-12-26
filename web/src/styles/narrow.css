@@ -38,5 +38,5 @@
   .dialog .seg button { min-width: 0; }
   .steps button:not(.on) { font-size: 0; gap: 0; }
   .steps li:has(.on) { flex: 0 0 auto; }
-  .thumb-picks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dialog .thumb-picks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

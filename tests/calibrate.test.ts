@@ -9,7 +9,7 @@ import type { InsvInfo } from '../server/lib/insv.ts';
 
 const TMP = mkdtempSync(join(tmpdir(), 'wastra-sambungan-'));
 process.env.EDITOR_WORKSPACE = join(TMP, 'ws');
-const { calibrateSeam, seamAt } = await import('../server/lib/calibrate.ts'), { lensBlock, NEUTRAL_SEAM } = await import('../server/lib/params.ts'), { ffmpeg } = await import('../server/lib/ffmpeg.ts');
+const { calibrateSeam, retimeSeam, seamAt } = await import('../server/lib/calibrate.ts'), { lensBlock, NEUTRAL_SEAM } = await import('../server/lib/params.ts'), { ffmpeg } = await import('../server/lib/ffmpeg.ts');
 
 const N = 640, LENS = { xi: 1, fx: 0.4 * N, fy: 0.4 * N, cx: N / 2, cy: N / 2, yaw: 0, pitch: 0, roll: 90, k1: 0, k2: 0, k3: 0, p1: 0, p2: 0 };
 const INFO: InsvInfo = { model: 'uji', firmware: '', lenses: [LENS, LENS], calibSize: N, cropSrc: N, cropDst: N, firstFrameTs: 0, rollingShutterMs: 0, accelRangeG: 0, gyroRangeDps: 0, imu: null, shots: null };
@@ -40,4 +40,9 @@ test('koreksi sambungan berpindah di detik yang benar walau jarak keyframe tidak
   assert.ok(mean(16) - mean(0) > 0.7, `pergeserannya terbaca: ${mean(0)} -> ${mean(16)}`);
   assert.ok(Math.abs(mean(6) - mean(0)) < 0.1 && Math.abs(mean(10) - mean(16)) < 0.1, `detik 6: ${mean(6)}, detik 10: ${mean(10)}`);
   assert.ok(!existsSync(clock), 'catatan waktunya dibereskan');
+  // Rekaman yang disiapkan versi lama mencatat nomor urut sebagai detik: dibetulkan tanpa membaca ulang gambarnya.
+  const { timed, ...rest } = seam, old = { ...rest, times: seam.times.map((_, i) => i) };
+  assert.ok(timed);
+  assert.deepEqual(await retimeSeam(file, old, 16), seam);
+  await assert.rejects(retimeSeam(file, { ...old, times: [...old.times, 40] }, 16), /tidak cocok/);
 });
