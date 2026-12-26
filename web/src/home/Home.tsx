@@ -25,7 +25,7 @@ const FIRST = 10;
 
 export function Home() {
   const [all, setAll] = useState(false);
-  const projects = useApp((s) => s.projects), [creating, setCreating] = useState<Goal | null>(null), [renaming, setRenaming] = useState<ProjectSummary | null>(null), [saving, setSaving] = useState<ProjectSummary | null>(null), [moving, setMoving] = useState<ProjectSummary | null>(null), [version, setVersion] = useState(0), last = lastGoal() ?? GOALS[0]!.id;
+  const projects = useApp((s) => s.projects), [creating, setCreating] = useState<Goal | null>(null), [renaming, setRenaming] = useState<ProjectSummary | null>(null), [saving, setSaving] = useState<ProjectSummary | null>(null), [moving, setMoving] = useState<ProjectSummary | null>(null), [version, setVersion] = useState(0), last = lastGoal() ?? 'landscape-1080';
   const create = async (goal: Goal) => {
     setCreating(goal);
     rememberGoal(goal.id);
