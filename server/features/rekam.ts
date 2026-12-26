@@ -216,7 +216,8 @@ async function wrap(r: Recording, track: RecTrack, sound: RecTrack | undefined, 
       args: [
         '-i', raw(r.id, track), ...(sound ? ['-i', raw(r.id, sound)] : []),
         // Waktu frame dikembalikan tepat ke kelipatan 1/fps, supaya lajunya terbaca tetap.
-        ...(video ? ['-map', '0:v:0', '-c:v', 'copy', '-bsf:v', `setts=time_base=1/${fps}:ts=round(TS*TB*${fps}):duration=1`, ...(codec === 'hevc' ? ['-tag:v', 'hvc1'] : [])] : ['-map', '0:a:0', ...AAC]),
+        // Pilihan time_base sengaja tidak dipakai: dengan itu arti TB berubah sejak FFmpeg 9, dan rekaman 4 detik menjadi 0,04 detik.
+        ...(video ? ['-map', '0:v:0', '-c:v', 'copy', '-bsf:v', `setts=ts=round(TS*TB*${fps})/(${fps}*TB):duration=1/(${fps}*TB)`, ...(codec === 'hevc' ? ['-tag:v', 'hvc1'] : [])] : ['-map', '0:a:0', ...AAC]),
         // Suara yang lebih pendek (rekaman terputus) diisi hening sampai akhir gambar; gambar tidak pernah dipotong.
         ...(sound ? ['-map', '1:a:0', ...AAC, '-af', 'apad', '-shortest'] : []), '-map_metadata', '-1', part,
       ],
