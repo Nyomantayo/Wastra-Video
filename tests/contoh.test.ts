@@ -64,6 +64,10 @@ test('mengganti rekaman klip biasa: kurva kecepatan ikut pindah, sensor dan arah
   assert.deepEqual([c.in, c.out, c.speedCurve.map((k) => k.t), c.camera.map((k) => k.t), c.censors.length, c.grade.exposure], [25, 31, [25, 31], [25, 31], 0, 1.4]);
   assert.ok(Math.abs(projectDuration(p) - long) < 1e-9 && p.overlays[0]!.start === start);
   assert.deepEqual(run(p, { op: 'clip.replace', id: 'k', mediaId: 'bola' }).clips[0]!.camera, []);
+  // Topeng orang dihitung dari gambar rekaman lama, jadi tidak boleh ikut ke rekaman baru.
+  const cut = run(p, { op: 'clip.update', id: 'l', patch: { matte: { file: 'abcdefgh12', from: 0, to: 4 } } });
+  assert.ok(cut.clips[1]!.matte);
+  assert.equal(run(cut, { op: 'clip.replace', id: 'l', mediaId: 'panjang' }).clips[1]!.matte, null);
   assert.deepEqual(run(p, { op: 'clip.replace', id: 'k', mediaId: 'foto' }).clips[0]!.speedCurve, []);
   assert.ok(Math.abs(layoutClips(run(p, { op: 'clip.replace', id: 'l', mediaId: 'panjang', seconds: 8 }).clips)[1]!.duration - 8) < 1e-6);
 });

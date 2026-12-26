@@ -158,7 +158,7 @@ async function make(): Promise<void> {
   say('Menyalin kode');
   // Hanya file yang tercatat di git: catatan, cache, dan file pribadi di folder kerja tidak mungkin ikut.
   const tracked = execFileSync('git', ['ls-files', '-z', 'LICENSE', 'package.json', 'server', 'shared', 'scripts', 'assets', 'docs'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean);
-  const skip = /^(assets\/brand\/|docs\/images\/|scripts\/(installer|licenses|make-|check-package|ci-reporter))/;
+  const skip = /^(assets\/brand\/|docs\/images\/|scripts\/(installer|licenses|make-|check-package|ci-why))/;
   for (const f of tracked) if (!skip.test(f)) cpSync(join(ROOT, f), join(app, f));
   cpSync(dist, join(app, 'web/dist'), { recursive: true });
 

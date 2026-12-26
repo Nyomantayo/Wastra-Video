@@ -26,13 +26,22 @@ jobs:
           cache: npm
       - name: Install packages
         run: npm ci
-      - name: Install FFmpeg
-        run: choco install ffmpeg --yes --no-progress
+      - name: Install the FFmpeg build that users get
+        run: node scripts/setup-ffmpeg.ts
       - name: Check types
         run: npm run typecheck
       - name: Run tests
         shell: bash # Fails when the tests fail, not when tee does
-        run: npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/ci-reporter.mjs --test-reporter-destination=stdout 2>&1 | tee "$RUNNER_TEMP/tests.log"
+        run: npm test -- --test-reporter=spec 2>&1 | tee "$RUNNER_TEMP/tests.log"
+      # People may already have a newer FFmpeg. The Chocolatey package "ffmpeg" lacks parts that the app needs, "ffmpeg-full" has them.
+      - name: Run tests with the newest FFmpeg
+        shell: bash
+        run: |
+          choco install ffmpeg-full --yes --no-progress | tail -n 3
+          bin='C:\ProgramData\chocolatey\lib\ffmpeg-full\tools\ffmpeg\bin'
+          export FFMPEG_PATH="$bin\ffmpeg.exe" FFPROBE_PATH="$bin\ffprobe.exe"
+          "$FFMPEG_PATH" -version | grep "^ffmpeg version"
+          npm test -- --test-reporter=spec 2>&1 | tee "$RUNNER_TEMP/tests.log"
       - name: Explain the failure
         if: failure()
         shell: bash
