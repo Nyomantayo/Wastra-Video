@@ -2,9 +2,10 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import type { Writable } from 'node:stream';
 import { UserError } from './errors.ts';
+import { realProgram } from './program.ts';
 
-export const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
-export const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
+export const FFMPEG = realProgram(process.env.FFMPEG_PATH || 'ffmpeg');
+export const FFPROBE = realProgram(process.env.FFPROBE_PATH || 'ffprobe');
 const answer = (...args: string[]) => spawnSync(FFMPEG, args, { encoding: 'utf8', windowsHide: true }).stdout ?? '';
 let major: number | undefined, premultiply: string | undefined;
 /** Angka depan versi FFmpeg; build harian yang tidak bernomor dianggap yang terbaru. */
